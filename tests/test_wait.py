@@ -67,7 +67,7 @@ class WaitTest(PlylineTest):
         c = self.start("c", C)
         a = self.start("a", A)
         self.assertExit(self.plyline(c, "wait"), 0)
-        self.assertExit(self.plyline(a, "wait"), 5, "conflict")
+        self.assertExit(self.plyline(a, "wait"), 5, "resolve, test, commit, then wait again")
         self.assertBaseSound(seeded, 1)
         self.assertEqual(self.refs("refs/plyline/lock/"), {})
 
