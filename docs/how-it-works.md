@@ -47,6 +47,16 @@ Checks run in a worktree kept for each integration branch on the machine that ru
 
 **Nothing in the repo or its settings.** Plyline touches no rulesets, protected branches, CI or files in the repo. One person can use it for their own agents in a repo the rest of the team works on as before.
 
+## Compared with a merge queue
+
+A merge queue, such as GitHub's merge queue or GitLab's merge trains, runs after review: a person reviews each pull request first, and the queue tests the approved pull requests in order on the way into `main`. With several agents working at once, that still leaves one review per task unless you turn review off on `main`. Plyline runs before review: agents merge checked tasks into an integration branch on their own, and a person reviews the combined result once in `plyline deliver` before sending it on to `main`.
+
+A merge queue also stops at checking whether a branch is green and ordering its merge. Plyline covers the rest of the agents' loop: `plyline start` and `plyline list` show who took which scope and flag stalled tasks, `plyline wait` ends with exit codes that tell an agent how to handle a failure or conflict, and risky changes need a written reason and lost tests wait for a person's approval by default, so an agent can't delete or skip tests to turn a check green.
+
+GitHub's merge queue needs an organization repo with branch rules and CI, and GitLab's merge trains need Premium. Plyline needs only git and touches no repo settings, so one person can use it on a personal repo, without CI or even without a remote, while the rest of the team works as before.
+
+A merge queue does things Plyline doesn't: it runs on the forge, enforces its rules on everyone and can test several queued merges at once in speculative batches. Plyline runs on the agent's machine, tests one merge at a time behind a single lock and relies on the agents following its rules. The two can work together: Plyline combines agents' tasks onto an integration branch, and your team's merge queue takes the pull request from that branch into `main`.
+
 ## Limits
 
 - **One review means fewer rounds, not less code.** The combined diff is as long as the separate ones together. What you save is switching between branches, waiting, and checking again after they are combined. If you read every line, deliver more often to keep each version small, and start with the changes `plyline deliver` marks.
