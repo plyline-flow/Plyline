@@ -14,7 +14,7 @@ Plyline runs on your machine and can't stop you from going around it, so the per
 
 **Work**
 
-- Commit and push each time a step works.
+- Commit and push each time a step works. When `git config plyline.remote` is `.`, the repo has no remote: only commit.
 - Run `plyline status "<what you are doing>"` when your status changes, and at least once an hour while you have nothing to push. A task idle for 2 hours shows as stalled.
 - Every feature ships with tests, including one that walks through it as a user would. A failing test is the only way another agent learns it broke your feature.
 - If you stop working on a task, run `plyline drop` in its worktree, then remove the worktree from outside it: `git worktree remove <worktree>`, and `git branch -D <branch>` if the branch is still there.
