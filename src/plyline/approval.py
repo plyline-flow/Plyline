@@ -14,6 +14,8 @@ APPROVALS = "refs/plyline/approved/"
 RELAYED = "relayed by an agent"
 # Marks a merge no person approved: the agent's reason stood for the approval, and deliver points the person to it
 SELF_APPROVED = "self-approved by the task's agent"
+# wait otherwise names only how to get the change through, and an agent follows it for a change it made by accident
+UNDO = "If the task doesn't need these changes, undo them, commit and run plyline wait again."
 
 
 class Vetted(NamedTuple):
@@ -69,7 +71,7 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
             also = (f"\nAfter the reason, a person also approves this task, because it removes tests or adds markers"
                     f" that skip them.{listing(review.tests)}\n{approve_commands(branch, review.approval_digest)}")
         raise Stop(11, f"{branch} changes files whose reason goes on record before it merges:{files}\n"
-                       f"Write why the task needs these changes, then run plyline wait again:\n"
+                       f"{UNDO} Otherwise write why the task needs them, then run plyline wait again:\n"
                        f'  plyline status --risk "{review.reason_digest} <reason>"{also}')
     if not review.approval_digest:
         return Vetted(head, None)
@@ -84,8 +86,8 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
         if tests.markers:
             why.append("adds markers that skip tests or run only some")
         raise Stop(10, f"{branch} {' and '.join(why)}, so a person approves it before it merges.{listing(tests)}\n"
-                       f"Tell the person who gave you the task what is listed and why. Once they approve it in the"
-                       f" conversation, record their approval with:\n"
+                       f"{UNDO} Otherwise tell the person who gave you the task what is listed and why. Once they"
+                       f" approve it in the conversation, record their approval with:\n"
                        f"{approve_commands(branch, review.approval_digest)}\nThen run plyline wait again")
     who = git.out("log", "-1", "--format=%an", approved_sha)
     relayed = f" {RELAYED}" if RELAYED in git.message(approved_sha).splitlines() else ""
