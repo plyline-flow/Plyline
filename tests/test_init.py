@@ -176,6 +176,27 @@ class FirstTimeMessagesTest(PlylineTest):
         self.assertExit(result, 8, "not allowed with")
         self.assertEqual(git(self.repo, "config", "--get-all", "plyline.check", check=False), "")
 
+    def test_init_with_self_approve_turns_it_on_and_says_what_that_means(self):
+        git(self.repo, "init", "-q")
+        result = self.plyline(self.repo, "init", "--check", "true", "--self-approve")
+        self.assertExit(result, 0, "[self-approved]")
+        self.assertEqual(git(self.repo, "config", "--get", "plyline.selfApprove"), "true")
+        self.assertIn("[self-approved]", self.plyline(self.repo, "init").out)
+
+    def test_init_with_no_self_approve_turns_it_off_again(self):
+        git(self.repo, "init", "-q")
+        self.plyline(self.repo, "init", "--check", "true", "--self-approve")
+        result = self.plyline(self.repo, "init", "--no-self-approve")
+        self.assertExit(result, 0)
+        self.assertNotIn("self", result.out.lower())
+        self.assertEqual(git(self.repo, "config", "--get", "plyline.selfApprove", check=False), "")
+
+    def test_init_with_both_self_approve_and_no_self_approve_ends_with_8_and_sets_nothing(self):
+        git(self.repo, "init", "-q")
+        result = self.plyline(self.repo, "init", "--self-approve", "--no-self-approve")
+        self.assertExit(result, 8, "not allowed with")
+        self.assertEqual(git(self.repo, "config", "--get", "plyline.selfApprove", check=False), "")
+
     def test_a_missing_remote_says_how_to_add_it_or_to_do_without(self):
         git(self.repo, "init", "-q")
         for args in (("list",), ("start", "task", "Title", "Scope")):

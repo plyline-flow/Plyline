@@ -17,6 +17,7 @@ UNITS = {"": 1, "s": 1, "m": 60, "h": 3600}
 # plyline.check set to this alone: the person chose to merge without checks, and each merge records that. It stays a
 # value of plyline.check so that the setting agents look for still says Plyline is on
 NO_CHECK = "none"
+SELF_APPROVE = "plyline.selfApprove"
 
 
 def seconds(text):
@@ -35,6 +36,7 @@ class Settings(NamedTuple):
     turn: float
     stale: float
     timeout: float
+    self_approve: bool
 
     @property
     def unchecked(self):
@@ -46,6 +48,16 @@ class Settings(NamedTuple):
         return [command for command in self.checks if command != NO_CHECK]
 
 
+def self_approve(git: Git):
+    """Whether the reason an agent writes for lost tests stands for a person's approval"""
+    found = git.run("config", "--type=bool", "--get", SELF_APPROVE, check=False)
+    # git ends with 1 when the setting isn't there, and with another code when its value is no boolean
+    if found.returncode not in (0, 1):
+        raise ValueError(f"{SELF_APPROVE} is neither true nor false; set it with plyline init --self-approve or"
+                         f" --no-self-approve, or remove it with git config --unset {SELF_APPROVE}")
+    return found.stdout.strip() == "true"
+
+
 def load(git: Git):
     def value(name):
         return git.config(f"plyline.{name}", DEFAULTS[name])
@@ -53,4 +65,5 @@ def load(git: Git):
     # Setting any risky path replaces the defaults, so a repo can also drop one of them
     risk_paths = git.config_all("plyline.riskPath") or risk.RISK_PATHS
     return Settings(value("remote"), value("base"), git.config_all("plyline.check"), risk_paths,
-                    seconds(value("every")), seconds(value("turn")), seconds(value("stale")), seconds(value("timeout")))
+                    seconds(value("every")), seconds(value("turn")), seconds(value("stale")), seconds(value("timeout")),
+                    self_approve(git))

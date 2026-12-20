@@ -26,7 +26,7 @@ plyline deliver                                    # what the integration branch
 
 `plyline drop` deletes the task's branch and record on the remote. Remove the worktree afterwards from outside it with `git worktree remove <worktree>`, then delete the local branch with `git branch -D <branch>` if it is still there. The worktree has it checked out, so `plyline drop` can't delete it. Until it is gone, `plyline start` refuses the name and says it is a local branch.
 
-`plyline init` writes `--base`, `--check` and `--remote` into `plyline.base`, `plyline.check` and `plyline.remote`, then prints every `plyline.*` setting. `--check` replaces every check set before. `--no-check` sets `plyline.check` to `none` instead, and can't go with `--check`; see [Merging without checks](#merging-without-checks). The first `plyline init` in a repo, while no `plyline.*` setting exists yet, also writes a section between `<!-- plyline:start -->` and `<!-- plyline:end -->` that points agents to `plyline rules`. It goes at the end of `AGENTS.md` and `CLAUDE.md` at the root of the repo, whichever exist, or into a new `AGENTS.md`, and skips a `CLAUDE.md` that imports `@AGENTS.md` when `AGENTS.md` exists. Without an `AGENTS.md`, the import leads nowhere, so the section goes into `CLAUDE.md`. Later runs only rewrite the section where it already is, so a deleted section stays deleted until you pass `--rules`. `init` runs no git command: commit the section or delete it yourself, as [Tell your agents](../README.md#tell-your-agents) describes.
+`plyline init` writes `--base`, `--check` and `--remote` into `plyline.base`, `plyline.check` and `plyline.remote`, then prints every `plyline.*` setting. `--check` replaces every check set before. `--no-check` sets `plyline.check` to `none` instead, and can't go with `--check`; see [Merging without checks](#merging-without-checks). `--self-approve` sets `plyline.selfApprove` to true and `--no-self-approve` removes it; see [Letting agents approve lost tests](#letting-agents-approve-lost-tests). The first `plyline init` in a repo, while no `plyline.*` setting exists yet, also writes a section between `<!-- plyline:start -->` and `<!-- plyline:end -->` that points agents to `plyline rules`. It goes at the end of `AGENTS.md` and `CLAUDE.md` at the root of the repo, whichever exist, or into a new `AGENTS.md`, and skips a `CLAUDE.md` that imports `@AGENTS.md` when `AGENTS.md` exists. Without an `AGENTS.md`, the import leads nowhere, so the section goes into `CLAUDE.md`. Later runs only rewrite the section where it already is, so a deleted section stays deleted until you pass `--rules`. `init` runs no git command: commit the section or delete it yourself, as [Tell your agents](../README.md#tell-your-agents) describes.
 
 ## What wait does
 
@@ -47,7 +47,7 @@ The merge commit's message holds the task's title, scope, reason, approval and t
 | 4 | Timed out after `plyline.timeout` | Tells the person |
 | 5 | The branch conflicts with the integration branch | Merges the integration branch into its own, resolves, tests, pushes and waits again |
 | 8 | Plyline couldn't go on; the message says why, such as a branch that isn't a registered task, uncommitted changes, commits on the remote branch the worktree lacks, a push of the task's commits the remote refused (its reason follows), a merge that failed without a conflict (git's output follows), a shallow clone, a git older than 2.31, no check set, or an integration branch the remote protects from pushes | Fixes what the message names, or tries once more and then tells the person |
-| 10 | The task loses tests or adds markers that skip tests, and no person approved that | Undoes it, or asks the person to approve |
+| 10 | The task loses tests or adds markers that skip tests, and no person approved that. It doesn't come up while `plyline.selfApprove` is true: the reason asked for with 11 then stands for the approval | Undoes it, or asks the person to approve |
 | 11 | The task changes risky files and its record has no reason for that | Undoes it, or writes the reason |
 
 The other commands end with 0 when they did what they were asked, 1 when the request can't be done, such as a branch name already taken, no task registered for the branch or, for `start`, an integration branch that doesn't exist, and 8 when Plyline itself failed or can't reach the remote. `plyline rules` gives the agents the full instructions for each code.
@@ -67,11 +67,23 @@ Before it waits for the lock, `plyline wait` looks at what the task itself chang
 
 Tests are counted in Python, JavaScript and TypeScript, Go, Rust, Ruby, Java and Kotlin. Test files in other languages only need a reason when they lose lines.
 
+### Letting agents approve lost tests
+
+When nobody is there to approve, such as with agents that run for hours or from a board, a task that ends with 10 stays where it is until you come back, and so does every task that depends on it. `plyline init --self-approve` sets `plyline.selfApprove` to true, and the reason the agent writes for those changes then stands for your approval:
+
+- `wait` no longer ends with 10. A task that removes more tests than it adds, or adds a marker, still ends with 11 until its record has a reason with the digest of those changes. The message lists the tests and markers and tells the agent to say, for each removed test, which test replaces it or that none does, and for each marker why the test can't run.
+- The merge commit records the approval as `self-approved by the task's agent`. `plyline deliver` marks the merge `[self-approved]` and counts it in its first line, with the reason and the tests removed below it.
+- An approval you gave anyway, at a terminal or through the agent, is recorded as yours.
+
+`plyline init --no-self-approve` turns it off again. `wait` reads the setting when it runs, so a task whose reason was written while it was on needs your approval once it is off.
+
+Nobody reads the reason before the task merges. Until you read it in `plyline deliver`, the tests that went no longer catch what later tasks break. Leave the setting off while you are there to answer: an approval in the conversation takes one line.
+
 ## Deliver
 
 `plyline deliver` lists what the integration branch brings since it forked from the remote's default branch, one entry per commit on its first-parent line. The first line names the branch, the commit the list ends at, and how many tasks and other commits it holds. The `check set here` lines under it show your `plyline.check` commands, or say that none is set or that it is `none`.
 
-- Each merge made by `plyline wait`, with its title, branch, scope, reason and approval. It is marked `[risk]` when it changes risky paths, files the checks name or tests, and the files to read first follow. When it ran no check, it is marked `[no check]`, and the first line counts it. When the checks it ran aren't the same commands in the same order as yours, it is marked `[checks differ]` and lists them. With no check set, every merge lists its checks and none is marked.
+- Each merge made by `plyline wait`, with its title, branch, scope, reason and approval. It is marked `[risk]` when it changes risky paths, files the checks name or tests, and the files to read first follow. When it ran no check, it is marked `[no check]`, and the first line counts it. When the agent's reason stood for a person's approval of lost tests, it is marked `[self-approved]`, and the first line counts it too. When the checks it ran aren't the same commands in the same order as yours, it is marked `[checks differ]` and lists them. With no check set, every merge lists its checks and none is marked.
 - Each commit that reached the branch without `plyline wait`, marked `[without plyline wait]`: no check vouches for it. Besides a direct push, that covers a commit with the subject of a plyline merge but without the two parents and the `check:` lines that `plyline wait` always writes.
 
 | Option | Purpose |
@@ -127,6 +139,7 @@ Settings live in git config, so they stay out of the repo's files. Set a value f
 | `plyline.base` | `plyline/beta` | The integration branch `start` uses; `--base` overrides it for one task |
 | `plyline.check` | none | Commands the merge must pass, run in order at the root of the merge; set one or more, or `none` to merge without checks (`plyline init --no-check`). `wait` ends with 8 while none is set |
 | `plyline.riskPath` | `.github/` and `.gitlab-ci.yml` at the root, and test runner configs (`conftest.py`, `pytest.ini`, `jest.config.*`, `vitest.config.*`) at any depth | Git pathspecs whose changes need a reason; setting any replaces the defaults |
+| `plyline.selfApprove` | `false` | `true` lets the reason an agent writes for lost tests or skip markers stand for a person's approval; set it with `plyline init --self-approve`, see [Letting agents approve lost tests](#letting-agents-approve-lost-tests) |
 | `plyline.remote` | `origin` | Where the refs live; `.` keeps everything in this repo, for agents in worktrees of one clone |
 | `plyline.turn` | `60` | Seconds a lock may go unrenewed before its holder counts as gone |
 | `plyline.every` | `10` | Seconds between looks at a lock someone else holds |
