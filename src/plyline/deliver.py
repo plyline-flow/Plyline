@@ -6,6 +6,7 @@ merge commit say, and anything that came in without plyline wait, marked, becaus
 import re
 
 from . import risk
+from .approval import SELF_APPROVED
 from .errors import Stop
 from .git import Git, GitError
 from .settings import NO_CHECK, Settings
@@ -75,6 +76,7 @@ def entry(git: Git, settings: Settings, commit):
     # wait always merges with two parents and records the checks it ran; a subject alone is easy to write by hand
     merged = MERGE_SUBJECT.match(subject) if len(parents) == 2 and found.get("check") else None
     unchecked = bool(merged) and found["check"] == [NO_CHECK]
+    self_approved = bool(merged) and any(SELF_APPROVED in approved for approved in found.get("approved", []))
     lines = []
     if merged:
         title = next((line for line in body.splitlines() if line.strip()), merged[1])
@@ -85,7 +87,8 @@ def entry(git: Git, settings: Settings, commit):
             differ = "  [checks differ]"
         else:
             differ = ""
-        lines.append(f"{commit[:7]} {title} ({merged[1]}){differ}{flag}")
+        own = "  [self-approved]" if self_approved else ""
+        lines.append(f"{commit[:7]} {title} ({merged[1]}){differ}{own}{flag}")
         lines += [f"    scope: {scope}" for scope in found.get("scope", [])]
         # The digest told the agent which changes the reason covers; it tells the person nothing
         lines += [f"    Risk: {reason.partition(' ')[2]}" for reason in found.get("risk", [])]
@@ -95,7 +98,7 @@ def entry(git: Git, settings: Settings, commit):
     else:
         lines.append(f"{commit[:7]} [without plyline wait] {subject}{flag}")
     lines += [f"    {hit}" for hit in hits]
-    return bool(merged), unchecked, lines
+    return bool(merged), unchecked, self_approved, lines
 
 
 def deliver(git: Git, settings: Settings, base, since=None, into=None, until=None):
@@ -117,12 +120,15 @@ def deliver(git: Git, settings: Settings, base, since=None, into=None, until=Non
         print(f"{base} {base_sha[:7]} has nothing to deliver since {described}")
         return
     entries = [entry(git, settings, commit) for commit in commits]
-    tasks = sum(merged for merged, _, _ in entries)
-    unchecked = sum(unchecked for _, unchecked, _ in entries)
+    tasks = sum(merged for merged, _, _, _ in entries)
+    unchecked = sum(unchecked for _, unchecked, _, _ in entries)
+    self_approved = sum(self_approved for _, _, self_approved, _ in entries)
     around = len(entries) - tasks
     counts = [f"{tasks} task{'' if tasks == 1 else 's'}"]
     if unchecked:
         counts[0] += f", {unchecked} without checks"
+    if self_approved:
+        counts[0] += f", {self_approved} self-approved"
     if around:
         counts.append(f"{around} commit{'' if around == 1 else 's'} without plyline wait")
     print(f"{base} {end[:7]} since {described}: {', '.join(counts)}")
@@ -133,5 +139,5 @@ def deliver(git: Git, settings: Settings, base, since=None, into=None, until=Non
         print("\n".join(f"check set here: {command}" for command in settings.checks))
     else:
         print("no plyline.check set here, so each merge lists the checks it ran")
-    for _, _, lines in entries:
+    for _, _, _, lines in entries:
         print("\n".join(f"  {line}" for line in lines))

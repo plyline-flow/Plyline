@@ -160,6 +160,72 @@ class RiskTest(Reasons, PlylineTest):
         self.assertNotIn("refs/plyline/approved/lost", self.refs())
         self.assertExit(self.plyline(worktree, "wait"), 10)
 
+    def self_approve(self, on=True):
+        git(self.main, "config", "plyline.selfApprove", "true" if on else "false")
+
+    def test_with_self_approve_on_the_reason_for_a_lost_test_stands_for_the_approval_and_the_merge_says_so(self):
+        self.self_approve()
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        stopped = self.plyline(worktree, "wait")
+        self.assertExit(stopped, 11, "Tests removed:\n  test_lib.py: test_three")
+        self.assertIn("plyline.selfApprove", stopped.out)
+        self.assertNotIn("plyline approve", stopped.out)
+        self.assertExit(self.plyline(worktree, "status", "--risk", f"{digest_in(stopped)} test_two covers it"), 0)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        message = git(self.store, "log", "-1", "--format=%B", BASE)
+        self.assertRegex(message, r"approved: [0-9a-f]{8} \(1 test lost\) self-approved by the task's agent")
+        self.assertIn("test_two covers it", message)
+
+    def test_with_self_approve_on_a_skip_marker_merges_on_its_reason(self):
+        self.self_approve()
+        skipped = TESTS.replace("    def test_one", "    @unittest.skip('flaky')\n    def test_one")
+        worktree = self.start("skip", {"test_lib.py": skipped})
+        self.give_reason(worktree)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        message = git(self.store, "log", "-1", "--format=%B", BASE)
+        self.assertRegex(message, r"approved: [0-9a-f]{8} \(1 marker added\) self-approved by the task's agent")
+
+    def test_with_self_approve_on_more_lost_tests_need_a_new_reason(self):
+        self.self_approve()
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        self.give_reason(worktree)
+        write(worktree, {"test_lib.py": DROP_TWO_AND_THREE}, "drop another")
+        self.push(worktree)
+        self.assertExit(self.plyline(worktree, "wait"), 11, "test_two")
+
+    def test_self_approve_turned_off_before_the_merge_leaves_the_approval_to_a_person(self):
+        self.self_approve()
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        self.give_reason(worktree)
+        self.self_approve(on=False)
+        self.assertExit(self.plyline(worktree, "wait"), 10, "plyline approve lost")
+
+    def test_with_self_approve_on_a_persons_approval_is_still_recorded_as_theirs(self):
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        self.give_reason(worktree)
+        stopped = self.plyline(worktree, "wait")
+        digest = re.search(r"plyline approve lost --digest ([0-9a-f]{8})", stopped.out)[1]
+        self.assertExit(self.plyline(worktree, "approve", "lost", "--digest", digest), 0)
+        self.self_approve()
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        message = git(self.store, "log", "-1", "--format=%B", BASE)
+        self.assertIn("relayed by an agent", message)
+        self.assertNotIn("self-approved", message)
+
+    def test_with_self_approve_on_a_task_that_loses_no_tests_records_no_approval(self):
+        self.self_approve()
+        worktree = self.start("ci", {**FEATURE, **WORKFLOW})
+        stopped = self.plyline(worktree, "wait")
+        self.assertExit(stopped, 11, ".github/workflows/ci.yml")
+        self.assertNotIn("selfApprove", stopped.out)
+        self.assertExit(self.plyline(worktree, "status", "--risk", f"{digest_in(stopped)} CI runs on push"), 0)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        self.assertNotIn("approved:", git(self.store, "log", "-1", "--format=%B", BASE))
+
+    def test_a_self_approve_setting_that_is_neither_true_nor_false_ends_with_8_and_names_it(self):
+        git(self.main, "config", "plyline.selfApprove", "maybe")
+        self.assertExit(self.plyline(self.main, "list"), 8, "plyline.selfApprove")
+
 
 if hasattr(os, "openpty"):
     class ApprovalTest(Reasons, PlylineTest):
