@@ -38,6 +38,7 @@ print("all good")
 TESTS = ("import unittest\n\n\nclass LibTest(unittest.TestCase):\n"
          + "".join(f"    def test_{n}(self):\n        self.assertEqual(1, 1)\n\n" for n in ("one", "two", "three")))
 DROP_THREE = TESTS.replace("    def test_three(self):\n        self.assertEqual(1, 1)\n\n", "")
+DROP_TWO_AND_THREE = DROP_THREE.replace("    def test_two(self):\n        self.assertEqual(1, 1)\n\n", "")
 SEED = {"lib.py": "def f(): return 1\n", "check.py": CHECK, "test_lib.py": TESTS, ".gitignore": "__pycache__/\n"}
 # Longer than plyline.turn, so the lock lives only if its holder renews it
 SLOW_CHECK_S = 45
@@ -293,6 +294,24 @@ def lost_test_approval(r: Run):
     assert not r.remote_sha(f"refs/plyline/approved/{branch}"), "the approval is left after the merge"
 
 
+def self_approval(r: Run):
+    """With plyline.selfApprove on, a lost test merges on the agent's reason (11, then 0) and the merge says so"""
+    branch = r.task("self")
+    expect(r.ply(r.b, "init", "--self-approve"), 0, r"\[self-approved\]")
+    try:
+        w = r.start(r.b, branch, {"test_lib.py": DROP_TWO_AND_THREE})
+        out = expect(r.ply(w, "wait"), 11, "plyline.selfApprove is on")
+        assert "plyline approve" not in out, out
+        digest = re.search(r'plyline status --risk "([0-9a-f]+) <reason>"', out)[1]
+        expect(r.ply(w, "status", "--risk", f"{digest} test_two duplicates test_one"), 0)
+        expect(r.ply(w, "wait"), 0)
+    finally:
+        expect(r.ply(r.b, "init", "--no-self-approve"), 0)
+    message = r.merge_message()
+    assert re.search(r"approved: [0-9a-f]+ \(1 test lost\) self-approved by the task's agent", message), message
+    assert not r.remote_sha(f"refs/plyline/approved/{branch}"), "an approval ref was written"
+
+
 def lock_heartbeat(r: Run):
     """A check longer than plyline.turn keeps the lock by renewing it; the other wait queues and merges after"""
     before = r.remote_sha(f"refs/heads/{r.base}")
@@ -352,8 +371,10 @@ def deliver(r: Run):
     r.git(r.a, "push", "-q", "origin", f"HEAD:refs/heads/{r.base}")
     out = expect(r.ply(r.a, "deliver", "--into", r.into), 0)
     print("\n".join("      " + line for line in out.splitlines()))
-    risky = r.task("risk")
-    for text in [rf"since where it forked from {re.escape(r.into)}: \d+ tasks, 1 commit without plyline wait",
+    risky, own = r.task("risk"), r.task("self")
+    for text in [rf"since where it forked from {re.escape(r.into)}: \d+ tasks, 1 self-approved,"
+                 rf" 1 commit without plyline wait",
+                 rf"Task {own} \({own}\)  \[self-approved\]  \[risk\]", r"Risk: test_two duplicates test_one",
                  rf"Task {risky} \({risky}\)  \[risk\]", r"Risk: tweak the check for e2e",
                  r"approved: [0-9a-f]+ \(1 test lost\) by e2e-A", r"\[without plyline wait\] pushed straight to base"]:
         assert re.search(text, out), f"expected /{text}/ in the list"
@@ -379,8 +400,8 @@ def protected_base(r: Run):
         r.forge.unprotect(r.protected_base)
 
 
-SCENARIOS = [start_and_list, concurrent_conflict, red_check, risk_reason, lost_test_approval, lock_heartbeat,
-             unpushed_and_stalled, deliver, protected_base]
+SCENARIOS = [start_and_list, concurrent_conflict, red_check, risk_reason, lost_test_approval, self_approval,
+             lock_heartbeat, unpushed_and_stalled, deliver, protected_base]
 
 
 def run_scenarios(r: Run):
