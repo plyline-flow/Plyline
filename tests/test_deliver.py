@@ -108,6 +108,19 @@ class DeliverTest(PlylineTest):
         self.assertNotIn("[without plyline wait]", line)
         self.assertNotIn("check: none", unchecked)
 
+    def test_a_self_approved_merge_is_marked_and_counted_and_shows_its_reason_and_the_lost_test(self):
+        self.merge("kept", {"feature_kept.py": "def main(): pass\n"}, title="Kept task")
+        git(self.main, "config", "plyline.selfApprove", "true")
+        self.merge("lost", {"test_lib.py": DROP_THREE}, title="Drop a duplicate test", reason="test_two covers it")
+        result = self.plyline(self.main, "deliver")
+        self.assertExit(result, 0, "2 tasks, 1 self-approved")
+        out = result.out
+        kept, lost = out[out.index("Kept task"):out.index("Drop a duplicate test")], out[out.index("Drop a duplicate test"):]
+        self.assertNotIn("[self-approved]", kept)
+        self.assertIn("[self-approved]", lost.splitlines()[0])
+        self.assertIn("Risk: test_two covers it", lost)
+        self.assertIn("tests removed: test_three", lost)
+
     def test_a_reader_with_check_none_is_told_merges_here_run_no_check(self):
         git(self.main, "config", "--replace-all", "plyline.check", "none")
         self.merge("unchecked", {"feature_unchecked.py": "def main(): pass\n"}, title="Unchecked task")

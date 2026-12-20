@@ -1,16 +1,19 @@
-"""What a task needs before it merges: a reason for risky changes, a person's approval for lost tests"""
+"""What a task needs before it merges: a reason for risky changes, and for lost tests a person's approval, or the
+agent's reason alone where plyline.selfApprove is on"""
 import sys
 from typing import NamedTuple, Optional
 
 from . import risk
 from .errors import Stop
 from .git import Git, Push
-from .settings import Settings
+from .settings import SELF_APPROVE, Settings
 from .tasks import WORK, Record
 
 APPROVALS = "refs/plyline/approved/"
 # Marks an approval the person gave in a conversation and their agent recorded, for whoever reads the merge
 RELAYED = "relayed by an agent"
+# Marks a merge no person approved: the agent's reason stood for the approval, and deliver points the person to it
+SELF_APPROVED = "self-approved by the task's agent"
 
 
 class Vetted(NamedTuple):
@@ -45,7 +48,7 @@ def approve_commands(branch, digest):
 
 def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[Record], approved_sha):
     """Ends with 11 when risky changes have no reason with their digest, with 10 when lost tests or new markers have
-    no approval of their digest; otherwise what the merge records about it"""
+    no approval of their digest and the reason doesn't stand for one; otherwise what the merge records about it"""
     review = risk.review(git, base_sha, head, settings.risk_paths, settings.commands)
     reason = record.fields.get("risk") if record else None
     wanted = f"{risk.APPROVED} {review.approval_digest}"
@@ -54,14 +57,25 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
     if review.reason_digest and not risk.reason_given(reason, review.reason_digest):
         files = "".join(f"\n  {line}" for line in review.record.values())
         # The person's yes comes after the reason anyway, so the agent can ask for both in one turn
-        also = (f"\nAfter the reason, a person also approves this task, because it removes tests or adds markers"
-                f" that skip them.{listing(review.tests)}\n{approve_commands(branch, review.approval_digest)}"
-                if needs_approval else "")
+        if not needs_approval:
+            also = ""
+        elif settings.self_approve:
+            also = (f"\nThis task removes tests or adds markers that skip them.{listing(review.tests)}\n"
+                    f"{SELF_APPROVE} is on here, so your reason stands for a person's approval and nobody reads it"
+                    f" before the merge; plyline deliver marks the merge [self-approved]. In the reason, say for each"
+                    f" removed test which test replaces it, or that none does, and for each marker why the test"
+                    f" can't run.")
+        else:
+            also = (f"\nAfter the reason, a person also approves this task, because it removes tests or adds markers"
+                    f" that skip them.{listing(review.tests)}\n{approve_commands(branch, review.approval_digest)}")
         raise Stop(11, f"{branch} changes files whose reason goes on record before it merges:{files}\n"
                        f"Write why the task needs these changes, then run plyline wait again:\n"
                        f'  plyline status --risk "{review.reason_digest} <reason>"{also}')
     if not review.approval_digest:
         return Vetted(head, None)
+    if needs_approval and settings.self_approve:
+        # The reason was asked for above: every file that makes a person approve is among those it covers
+        return Vetted(head, f"approved: {review.approval_digest} ({summary(review.tests)}) {SELF_APPROVED}")
     if needs_approval:
         why = []
         tests = review.tests

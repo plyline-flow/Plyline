@@ -2,7 +2,7 @@
 
 A task that changes a risky path, or whose test files lose lines, needs a reason on its record that names the digest
 of those changes. One that removes more tests than it adds, or adds a marker that skips tests or runs only some, needs
-a person's approval of its digest.
+a person's approval of its digest, unless plyline.selfApprove lets that reason stand for it.
 """
 import hashlib
 import re
