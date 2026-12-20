@@ -5,6 +5,10 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://pypi.org/project/plyline/"><img src="https://img.shields.io/pypi/v/plyline" alt="PyPI version"></a>
+</p>
+
 # Plyline
 
 A flow for several AI agents developing in the same repo at once, with nothing but git.
