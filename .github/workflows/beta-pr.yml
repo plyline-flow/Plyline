@@ -2,6 +2,7 @@ name: beta-pr
 on:
   push:
     branches: [beta]
+  workflow_dispatch:
 
 # Serialize updates so back-to-back pushes to beta can't race to open two PRs
 concurrency:
