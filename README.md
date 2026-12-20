@@ -5,6 +5,10 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://pypi.org/project/plyline/"><img src="https://img.shields.io/pypi/v/plyline" alt="PyPI version"></a>
+</p>
+
 # Plyline
 
 A flow for several AI agents developing in the same repo at once, with nothing but git.
@@ -45,6 +49,8 @@ Without Plyline, a person reviews each branch and then checks the combined resul
 </p>
 
 With one feature at a time there is nothing to combine, so Plyline saves no review and you don't need it. Fewer rounds still leave the same amount of code to read; see [Limits](#limits).
+
+A merge queue, such as GitHub's merge queue or GitLab's merge trains, tests pull requests in order after a person has already reviewed each one, and needs that forge and CI. Plyline runs before review with nothing but git: agents register their scopes, merge checked tasks into one branch while Plyline checks for risky changes and lost tests, and you review the combined result once. See [Compared with a merge queue](docs/how-it-works.md#compared-with-a-merge-queue).
 
 ## How it works
 
@@ -145,7 +151,7 @@ It lists each task merged since the branch forked from the remote's default bran
 ## Docs
 
 - [Commands and settings](docs/commands.md), with every exit code
-- [How it works](docs/how-it-works.md): design choices and limits
+- [How it works](docs/how-it-works.md): design choices, comparison with a merge queue and limits
 - [Ways to run your agents](docs/dispatch.md): one agent per task, a lead with subagents, or a board
 - [Across several repos](docs/multi-repo.md): a check against the other repo, or an umbrella repo
 - [CI as a check](docs/ci.md): letting GitHub Actions or GitLab CI decide

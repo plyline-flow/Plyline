@@ -1,8 +1,9 @@
 name: ci
 on:
-  # A version of beta on its way into main
+  # A version of beta on its way into main; draft PRs skip CI until marked ready for review
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   # scripts/ci-check.sh pushes the merge plyline wait is checking to such a branch, and beta moves to that commit
   # only if this run passes. beta itself runs nothing: every commit on it already ran here
   push:
@@ -17,6 +18,7 @@ concurrency:
 jobs:
   # Real git and local repos only, so it runs as is on each system agents use
   test-core:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: test-core (${{ matrix.os }}, shares ${{ matrix.shares }} of ${{ matrix.of }})
     strategy:
       fail-fast: false
@@ -61,8 +63,9 @@ jobs:
         run: plyline rules
 
   tests-passed:
-    # If this job were skipped after an upstream failure, GitHub would count it as passing
-    if: always()
+    # If this job were skipped after an upstream failure, GitHub would count it as passing;
+    # only draft PRs skip it, and ready_for_review runs CI before the PR can merge
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs: [test-core]
     runs-on: ubuntu-latest
     permissions:

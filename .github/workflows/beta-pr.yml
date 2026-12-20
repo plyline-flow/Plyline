@@ -1,0 +1,53 @@
+name: beta-pr
+on:
+  push:
+    branches: [beta]
+  workflow_dispatch:
+
+# Serialize updates so back-to-back pushes to beta can't race to open two PRs
+concurrency:
+  group: beta-pr
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  beta-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # plyline deliver walks commits back to where beta forked from main
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/beta:refs/remotes/origin/beta
+          if [ "$(git rev-list --count origin/main..origin/beta)" -eq 0 ]; then
+            echo "beta has no commits ahead of main"
+            exit 0
+          fi
+
+          # Match this repo's check setting so deliver flags any task that ran different checks or touched ci-check.sh
+          git config plyline.check "bash scripts/ci-check.sh"
+          body=$(mktemp)
+          trap 'rm -f "$body"' EXIT
+          {
+            echo 'Updated on pushes to `beta`. Mark this pull request ready for review to run CI before merging with a merge commit.'
+            echo
+            echo '~~~~text'
+            PYTHONPATH=src python3 -m plyline deliver --base beta --into main
+            echo '~~~~'
+          } > "$body"
+
+          pr=$(gh pr list --base main --head beta --state open --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --body-file "$body"
+          else
+            gh pr create --draft --base main --head beta --title "Deliver beta to main" --body-file "$body"
+          fi
