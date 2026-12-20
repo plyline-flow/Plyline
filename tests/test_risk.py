@@ -92,6 +92,12 @@ class RiskTest(Reasons, PlylineTest):
             self.give_reason(worktree)
             self.assertExit(self.plyline(worktree, "wait"), 10, "test_three")
 
+    def test_wait_says_to_undo_a_change_the_task_doesnt_need_before_asking_for_a_reason_or_an_approval(self):
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        self.assertExit(self.plyline(worktree, "wait"), 11, "If the task doesn't need these changes, undo them")
+        self.give_reason(worktree)
+        self.assertExit(self.plyline(worktree, "wait"), 10, "If the task doesn't need these changes, undo them")
+
     def test_a_lost_test_pushed_while_waiting_for_the_lock_is_caught_before_the_merge(self):
         worktree = self.start("sneaky", FEATURE)
 

@@ -188,7 +188,7 @@ class Waiter:
             merged = gate.merge(base_sha, head, message)
             if merged is None:
                 raise Stop(5, f"{self.branch} conflicts with {self.base}: merge {self.base} into it, resolve, test,"
-                              " push, then wait again")
+                              " commit, then wait again")
             if self.settings.unchecked:
                 print(f"Warning: plyline.check is none, so nothing tests {self.branch} {head[:7]} merged with"
                       f" {self.base} {base_sha[:7]}; the merge records that it ran no check")
