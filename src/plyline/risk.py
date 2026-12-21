@@ -1,9 +1,9 @@
 """The changes a person reads first, because an agent can turn its own task green with them.
 
 A task that changes a risky path, or whose test files lose lines, needs a reason on its record that names the digest
-of those changes. One that removes more tests than it adds, adds a marker that skips tests or runs only some, or
-leaves hollow tests (empty test bodies or tautological assertions), needs a person's approval of its digest, unless
-plyline.selfApprove lets that reason stand for it.
+of those changes. One that removes more tests than it adds or adds a marker that skips tests or runs only some needs
+a person's approval of its digest, unless plyline.selfApprove lets that reason stand for it. Hollow tests (empty test
+bodies or tautological boolean assertions) always need a person's approval, even with plyline.selfApprove on.
 """
 import ast
 import hashlib

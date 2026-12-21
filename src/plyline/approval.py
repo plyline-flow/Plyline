@@ -62,27 +62,31 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
     wanted = f"{risk.APPROVED} {review.approval_digest}"
     needs_approval = bool(review.approval_digest) and (
         approved_sha is None or git.message(approved_sha).splitlines()[0] != wanted)
+    # Removed tests and skip markers can be legitimate in unattended runs; hollow tests can be fixed on the spot
+    can_self_approve = settings.self_approve and not review.tests.hollow
     if review.reason_digest and not risk.reason_given(reason, review.reason_digest):
         files = "".join(f"\n  {line}" for line in review.record.values())
         # The person's yes comes after the reason anyway, so the agent can ask for both in one turn
         if not needs_approval:
             also = ""
-        elif settings.self_approve:
-            also = (f"\nThis task removes tests, adds skip markers, or leaves hollow tests.{listing(review.tests)}\n"
+        elif can_self_approve:
+            also = (f"\nThis task removes tests or adds markers that skip them.{listing(review.tests)}\n"
                     f"{SELF_APPROVE} is on here, so your reason stands for a person's approval and nobody reads it"
                     f" before the merge; plyline deliver marks the merge [self-approved]. In the reason, say for each"
-                    f" removed test which test replaces it, or that none does, for each marker why the test can't run,"
-                    f" and for each hollow test why it asserts nothing.")
+                    f" removed test which test replaces it, or that none does, and for each marker why the test"
+                    f" can't run.")
         else:
+            note = (f" ({SELF_APPROVE} doesn't cover hollow tests; replace them with real assertions or remove them)"
+                    if settings.self_approve and review.tests.hollow else "")
             also = (f"\nAfter the reason, a person also approves this task, because it removes tests, adds skip"
-                    f" markers, or leaves hollow tests.{listing(review.tests)}\n"
+                    f" markers, or leaves hollow tests{note}.{listing(review.tests)}\n"
                     f"{approve_commands(branch, review.approval_digest)}")
         raise Stop(11, f"{branch} changes files whose reason goes on record before it merges:{files}\n"
                        f"{UNDO} Otherwise write why the task needs them, then run plyline wait again:\n"
                        f'  plyline status --risk "{review.reason_digest} <reason>"{also}')
     if not review.approval_digest:
         return Vetted(head, None)
-    if needs_approval and settings.self_approve:
+    if needs_approval and can_self_approve:
         # The reason was asked for above: every file that makes a person approve is among those it covers
         return Vetted(head, f"approved: {review.approval_digest} ({summary(review.tests)}) {SELF_APPROVED}")
     if needs_approval:
@@ -94,7 +98,9 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
             why.append("adds markers that skip tests or run only some")
         if tests.hollow:
             why.append("leaves hollow tests")
-        raise Stop(10, f"{branch} {' and '.join(why)}, so a person approves it before it merges.{listing(tests)}\n"
+        note = (f" ({SELF_APPROVE} doesn't cover hollow tests)"
+                if settings.self_approve and tests.hollow else "")
+        raise Stop(10, f"{branch} {' and '.join(why)}, so a person approves it before it merges{note}.{listing(tests)}\n"
                        f"{UNDO} Otherwise tell the person who gave you the task what is listed and why. Once they"
                        f" approve it in the conversation, record their approval with:\n"
                        f"{approve_commands(branch, review.approval_digest)}\nThen run plyline wait again")

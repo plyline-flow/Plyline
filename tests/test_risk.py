@@ -256,18 +256,26 @@ class RiskTest(Reasons, PlylineTest):
             self.give_reason(worktree)
             self.assertExit(self.plyline(worktree, "wait"), 10, shown)
 
-    def test_with_self_approve_on_a_hollow_test_merges_on_its_reason_and_deliver_marks_it(self):
+    def test_with_self_approve_on_a_hollow_test_still_needs_a_person(self):
         self.self_approve()
         taut = TESTS + "    def test_four(self):\n        self.assertTrue(True)\n\n"
         worktree = self.start("hollow-self", {"test_lib.py": taut})
         stopped = self.plyline(worktree, "wait")
         self.assertExit(stopped, 11, "Hollow tests:\n  test_lib.py: self.assertTrue(True)")
+        self.assertIn("plyline.selfApprove doesn't cover hollow tests", stopped.out)
+        self.assertIn("plyline approve hollow-self", stopped.out)
         self.assertExit(self.plyline(worktree, "status", "--risk", f"{digest_in(stopped)} smoke placeholder"), 0)
+        blocked = self.plyline(worktree, "wait")
+        self.assertExit(blocked, 10, "plyline.selfApprove doesn't cover hollow tests")
+        # A person can still explicitly approve it as an escape hatch, and deliver records it as theirs
+        digest = re.search(r"plyline approve hollow-self --digest ([0-9a-f]{8})", blocked.out)[1]
+        self.assertExit(self.plyline(worktree, "approve", "hollow-self", "--digest", digest), 0)
         self.assertExit(self.plyline(worktree, "wait"), 0)
         message = git(self.store, "log", "-1", "--format=%B", BASE)
-        self.assertRegex(message, r"approved: [0-9a-f]{8} \(1 hollow test\) self-approved by the task's agent")
+        self.assertRegex(message, rf"approved: {digest} \(1 hollow test\) by \S+ relayed by an agent")
+        self.assertNotIn("self-approved", message)
         delivered = self.plyline(self.main, "deliver", "--into", "main").out
-        self.assertIn("[self-approved]", delivered)
+        self.assertNotIn("[self-approved]", delivered)
         self.assertIn("hollow test: self.assertTrue(True)", delivered)
 
     def test_legitimate_assertions_comments_and_untouched_empty_tests_do_not_trigger_hollow_checks(self):
