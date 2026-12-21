@@ -10,7 +10,7 @@ A repo can keep the scripts it has: they don't depend on this repo and keep work
 
 | 0.5.0 | Now |
 |---|---|
-| `start.py` | `plyline start`, and `plyline list` to see who is working on what |
+| `start.py` | `plyline start`, and `plyline list` to see who is working on what. Both announce a newer release, as `start.py` did |
 | `wait.py` | `plyline wait`, with its own [exit codes](commands.md#exit-codes) |
 | `pr-line.py` | `plyline status` |
 | `risk.py` | Built into `plyline wait` and `plyline deliver` |

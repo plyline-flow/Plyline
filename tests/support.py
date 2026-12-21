@@ -45,6 +45,11 @@ _EMPTY_CONFIG = Path(tempfile.mkdtemp(prefix="plyline-gitconfig-")) / "config"
 _EMPTY_CONFIG.write_text("")
 os.environ["GIT_CONFIG_GLOBAL"] = str(_EMPTY_CONFIG)
 os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+# list and start look for a newer plyline: here they find none at once, without the network, and keep that in a cache
+# of the tests' own instead of the user's
+_CACHE = Path(tempfile.mkdtemp(prefix="plyline-cache-"))
+os.environ["XDG_CACHE_HOME"] = os.environ["LOCALAPPDATA"] = str(_CACHE)
+os.environ["PLYLINE_UPDATE_URL"] = (_CACHE / "no-pypi.json").as_uri()
 
 # Short enough for the tests to run quickly, long enough for a slow Windows runner to renew the lock in time
 FAST = {"plyline.every": "0.2", "plyline.turn": "4", "plyline.timeout": "120"}
