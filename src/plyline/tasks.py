@@ -3,6 +3,7 @@ import time
 from pathlib import Path
 from typing import Dict, NamedTuple
 
+from . import agent_section
 from .errors import Stop
 from .git import Git, GitError, Push
 from .settings import Settings
@@ -85,6 +86,10 @@ def start(git: Git, settings: Settings, branch, title, scope, base):
         git.run("config", f"branch.{branch}.merge", head_ref)
     print(f"Started {branch} from {base} {base_sha[:7]}")
     print(f"Worktree: {path}")
+    copied = agent_section.carry(Path(git.common_dir()).parent, path)
+    if copied:
+        print(f"Wrote the section that points agents to `plyline rules` into {' and '.join(copied)} there, since {base}"
+              " lacks it: commit it with this task.")
 
 
 def set_status(git: Git, branch, **fields):
