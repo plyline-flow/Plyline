@@ -79,7 +79,7 @@ uv tool install plyline
 pipx install plyline
 ```
 
-Either gives you a `plyline` command. To try what is on `beta` before it is released, install from git instead: `uv tool install git+https://github.com/plyline-flow/Plyline@beta`.
+Either gives you a `plyline` command. To try what is on `plyline/beta` before it is released, install from git instead: `uv tool install git+https://github.com/plyline-flow/Plyline@plyline/beta`.
 
 Installing from PyPI over a `plyline` you installed from git leaves the git version in place: uv keeps it because it already counts as `plyline`, and pipx says it is already installed. To move to the release, reinstall it: `uv tool install --reinstall plyline`, or `pipx uninstall plyline` and then `pipx install plyline`.
 

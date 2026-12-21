@@ -1,10 +1,10 @@
 name: beta-pr
 on:
   push:
-    branches: [beta]
+    branches: ["plyline/beta"]
   workflow_dispatch:
 
-# Serialize updates so back-to-back pushes to beta can't race to open two PRs
+# Serialize updates so back-to-back pushes to plyline/beta can't race to open two PRs
 concurrency:
   group: beta-pr
   cancel-in-progress: false
@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # plyline deliver walks commits back to where beta forked from main
+      # plyline deliver walks commits back to where plyline/beta forked from main
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -26,9 +26,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/beta:refs/remotes/origin/beta
-          if [ "$(git rev-list --count origin/main..origin/beta)" -eq 0 ]; then
-            echo "beta has no commits ahead of main"
+          git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/plyline/beta:refs/remotes/origin/plyline/beta
+          if [ "$(git rev-list --count origin/main..origin/plyline/beta)" -eq 0 ]; then
+            echo "plyline/beta has no commits ahead of main"
             exit 0
           fi
 
@@ -37,17 +37,17 @@ jobs:
           body=$(mktemp)
           trap 'rm -f "$body"' EXIT
           {
-            echo 'Updated on pushes to `beta`. Mark this pull request ready for review to run CI before merging with a merge commit.'
+            echo 'Updated on pushes to `plyline/beta`. Mark this pull request ready for review to run CI before merging with a merge commit.'
             echo
             echo '~~~~text'
-            PYTHONPATH=src python3 -m plyline deliver --base beta --into main
+            PYTHONPATH=src python3 -m plyline deliver --base plyline/beta --into main
             echo '~~~~'
           } > "$body"
 
-          pr=$(gh pr list --base main --head beta --state open --json number,isCrossRepository \
+          pr=$(gh pr list --base main --head plyline/beta --state open --json number,isCrossRepository \
             --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
           if [ -n "$pr" ]; then
             gh pr edit "$pr" --body-file "$body"
           else
-            gh pr create --draft --base main --head beta --title "Deliver beta to main" --body-file "$body"
+            gh pr create --draft --base main --head plyline/beta --title "Deliver plyline/beta to main" --body-file "$body"
           fi

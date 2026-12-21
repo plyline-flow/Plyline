@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The check plyline wait runs in this repo. It pushes the merge being checked to a branch CI runs on and passes
-# only if that run passes. beta then moves to the commit CI ran on, so CI doesn't run again after the merge
+# only if that run passes. plyline/beta then moves to the commit CI ran on, so CI doesn't run again after the merge
 set -euo pipefail
 workflow=ci.yml
 branch="plyline-try/$PLYLINE_BRANCH"
