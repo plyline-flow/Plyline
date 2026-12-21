@@ -23,7 +23,7 @@ When you give the lead its task, tell it how to split:
 
 The rules are written for an agent that talks to a person, and a subagent's task comes from the lead:
 
-- What the rules say to tell the person, a subagent tells the lead: a stalled task, a `wait` that ended with 4, a check that failed twice for no reason it can find. Ask the lead to pass each of these on to you when it arrives, without waiting for the other subagents.
+- What the rules and Plyline's output say to tell the person, a subagent tells the lead: a stalled task, a `wait` that ended with 4, a check that failed twice for no reason it can find. Ask the lead to pass each of these on to you when it arrives, without waiting for the other subagents.
 - A task that loses tests ends with 10 and waits for your approval. The rules count only a yes you gave in the agent's own conversation, and never another agent's word, so the lead can't approve for you. Run `plyline approve <branch>` at a terminal, then have the lead tell the subagent to run `plyline wait` again. To let the subagents go on without you, run `plyline init --self-approve` before you start the lead: a subagent's reason then stands for your approval, and `plyline deliver` marks the merge `[self-approved]`; see [Letting agents approve lost tests](commands.md#letting-agents-approve-lost-tests).
 - A subagent that ends early leaves its task registered. The rules let another agent continue a task only when you hand it over yourself, so tell the lead which tasks to give to a new subagent and which to drop.
 

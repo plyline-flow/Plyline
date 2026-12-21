@@ -152,6 +152,7 @@ def list_tasks(git: Git, settings: Settings):
     git.fetch(*works, *branches, *locks)
     now = time.time()
     lines = []
+    any_stalled = False
     for ref in works:
         branch = ref[len(WORK):]
         present = [sha for sha in (refs[ref], refs.get(f"refs/heads/{branch}")) if sha and git.has(sha)]
@@ -159,7 +160,9 @@ def list_tasks(git: Git, settings: Settings):
             continue  # it moved between the listing and the fetch; the next list shows it
         record = Record.parse(git.message(refs[ref]))
         idle = now - max(git.commit_time(sha) for sha in present)
-        mark = f"[stalled {idle_text(idle)}]" if idle > settings.stale else "[in progress]"
+        stalled = idle > settings.stale
+        any_stalled = any_stalled or stalled
+        mark = f"[stalled {idle_text(idle)}]" if stalled else "[in progress]"
         fields = record.fields
         lines.append(f"{mark} {branch} -> {fields.get('base', '?')} | {record.title} | {fields.get('scope', '')}"
                      f" | {fields.get('status', '')} | idle {idle_text(idle)}")
@@ -167,3 +170,7 @@ def list_tasks(git: Git, settings: Settings):
         holder = git.message(refs[ref]).split()[1] if git.has(refs[ref]) else "?"
         lines.append(f"[merging] {holder} into {ref[len(LOCKS):]}")
     print("\n".join(lines) if lines else "nothing in progress")
+    if any_stalled:
+        print("Agents: a task marked [stalled ...] is still taken: never take it over on your own. Tell the person who"
+              " gave you your task its branch, status and idle time, once for each such task; only they can tell"
+              " whether its agent is gone.")
