@@ -22,7 +22,7 @@ plyline deliver                                    # what the integration branch
 
 `plyline start <branch> <title> <scope>` registers the task and creates its branch from the integration branch, both in one push that goes through only if neither exists yet, so two agents can't take the same branch name. It refuses names under `plyline/`, which are kept for Plyline, and names git can't keep beside the integration branch: with `feat/big` as the integration branch, neither `feat` nor `feat/big/part` can be a task. It also refuses a title or scope with a line break, as `plyline status` does for its text and `--risk`, since each field of the task's record is one line. These end with 1. It opens the worktree at `<repo>-worktrees/<branch>`, next to the repo, with `/` in the branch name turned into `-`, and leaves your current directory alone. `--base <branch>` merges this task into another integration branch than `plyline.base`; the task's record keeps it, so `wait` merges there from any clone or worktree of the branch. When the main checkout has the section `plyline init` writes into `AGENTS.md` or `CLAUDE.md` and the integration branch doesn't, `start` writes it into the new worktree too and says to commit it with the task.
 
-`plyline list` shows one line per task: its branch, its integration branch after the `->`, title, scope, status and how long nothing has changed. A task idle for longer than `plyline.stale` is marked `[stalled ...]`. Agents keep it fresh with `plyline status` or a push. A task being merged shows as `[merging]`.
+`plyline list` shows one line per task: its branch, its integration branch after the `->`, title, scope, status and how long nothing has changed. A task idle for longer than `plyline.stale` is marked `[stalled ...]`. Agents keep it fresh with `plyline status` or a push. A task being merged shows as `[merging]`. When a task shows as stalled, `list` ends with a line for agents: the task is still taken, and they tell you its branch, status and idle time instead of taking it over.
 
 When PyPI has a newer release of Plyline than the one installed, `list` and `start` also print one line to stderr with both versions and the upgrade commands, and ask agents to tell you once and leave the upgrade to you. Their stdout stays the same. They ask PyPI at most once a day and keep the answer in the user's cache folder (`$XDG_CACHE_HOME` or `~/.cache` on Linux and macOS, `%LOCALAPPDATA%` on Windows). A failed lookup is kept too, so an offline machine doesn't wait on every command. `plyline.updateCheck` set to `false` turns the lookup off.
 
@@ -52,7 +52,7 @@ The merge commit's message holds the task's title, scope, reason, approval and t
 | 10 | The task loses tests, adds markers that skip tests, or leaves hollow tests (empty test bodies or tautological boolean assertions), and no person approved that. While `plyline.selfApprove` is true, the reason asked for with 11 stands for lost tests and skip markers, but hollow tests still stop here for a person | Undoes it, or asks the person to approve |
 | 11 | The task changes risky files and its record has no reason for that | Undoes it, or writes the reason |
 
-The other commands end with 0 when they did what they were asked, 1 when the request can't be done, such as a branch name already taken, no task registered for the branch or, for `start`, an integration branch that doesn't exist, and 8 when Plyline itself failed or can't reach the remote. `plyline rules` gives the agents the full instructions for each code.
+The other commands end with 0 when they did what they were asked, 1 when the request can't be done, such as a branch name already taken, no task registered for the branch or, for `start`, an integration branch that doesn't exist, and 8 when Plyline itself failed or can't reach the remote. `plyline wait` ends with what the agent does next for its exit code, with the branch, worktree and commands filled in, so `plyline rules` doesn't list the codes.
 
 ## Reasons and approvals
 
@@ -100,7 +100,7 @@ A target that shares no history with the integration branch has no fork point, s
 
 The worktrees of one clone share its git config. An agent that changes `plyline.check` there and doesn't change it back changes your checks too, so its merges match them, and the change shows only in the `check set here` lines.
 
-Sending the branch on, such as opening a pull request into `main`, is up to your team's own process. The rules tell agents to pass the whole list on and never to merge it themselves.
+Sending the branch on, such as opening a pull request into `main`, is up to your team's own process. The rules tell agents never to merge it themselves, and `deliver` ends with a line on stderr that tells them to pass the whole list on, naming the marks it shows. Its stdout holds only the list, so a pull request body made from it doesn't get that line.
 
 ## Undoing a task
 

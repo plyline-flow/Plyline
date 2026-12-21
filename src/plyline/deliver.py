@@ -4,6 +4,7 @@ One entry per commit on the integration branch's first-parent line: each plyline
 merge commit say, and anything that came in without plyline wait, marked, because no check vouches for it.
 """
 import re
+import sys
 
 from . import risk
 from .approval import SELF_APPROVED
@@ -14,6 +15,9 @@ from .settings import NO_CHECK, Settings
 MERGE_SUBJECT = re.compile(r"Merge (\S+) into (\S+)$")
 # Lines the merge commit carries from the task's record and the wait that made it
 FIELDS = ("scope", "risk", "approved", "check")
+RISK, NO_CHECK_MARK, CHECKS_DIFFER, SELF_APPROVED_MARK, WITHOUT_WAIT = (
+    "[risk]", "[no check]", "[checks differ]", "[self-approved]", "[without plyline wait]")
+MARKS = (RISK, NO_CHECK_MARK, CHECKS_DIFFER, SELF_APPROVED_MARK, WITHOUT_WAIT)
 
 
 def default_target(git: Git):
@@ -86,24 +90,24 @@ def marks(git: Git, settings: Settings, commit):
 def entry(git: Git, settings: Settings, commit):
     subject, _, body = git.message(commit).partition("\n")
     hits = list(marks(git, settings, commit).values())
-    flag = "  [risk]" if hits else ""
+    risky = [RISK] if hits else []
     found = fields(body)
     parents = git.out("log", "-1", "--format=%P", commit).split()
     merged = wait_merge(subject, found, parents)
-    unchecked = bool(merged) and found["check"] == [NO_CHECK]
-    self_approved = bool(merged) and any(SELF_APPROVED in approved for approved in found.get("approved", []))
     lines = []
     if merged:
         title = next((line for line in body.splitlines() if line.strip()), merged[1])
         checks = found.get("check", [])
+        unchecked = checks == [NO_CHECK]
+        shown = []
         if unchecked:
-            differ = "  [no check]"
+            shown.append(NO_CHECK_MARK)
         elif settings.checks and checks != settings.checks:
-            differ = "  [checks differ]"
-        else:
-            differ = ""
-        own = "  [self-approved]" if self_approved else ""
-        lines.append(f"{commit[:7]} {title} ({merged[1]}){differ}{own}{flag}")
+            shown.append(CHECKS_DIFFER)
+        if any(SELF_APPROVED in approved for approved in found.get("approved", [])):
+            shown.append(SELF_APPROVED_MARK)
+        shown += risky
+        lines.append(f"{commit[:7]} {title} ({merged[1]})" + "".join(f"  {mark}" for mark in shown))
         lines += [f"    scope: {scope}" for scope in found.get("scope", [])]
         # The digest told the agent which changes the reason covers; it tells the person nothing
         lines += [f"    Risk: {reason.partition(' ')[2]}" for reason in found.get("risk", [])]
@@ -111,9 +115,10 @@ def entry(git: Git, settings: Settings, commit):
         if checks != settings.checks and not unchecked:
             lines += [f"    check: {check}" for check in checks]
     else:
-        lines.append(f"{commit[:7]} [without plyline wait] {subject}{flag}")
+        shown = [WITHOUT_WAIT] + risky
+        lines.append(f"{commit[:7]} {WITHOUT_WAIT} {subject}" + "".join(f"  {mark}" for mark in risky))
     lines += [f"    {hit}" for hit in hits]
-    return bool(merged), unchecked, self_approved, lines
+    return bool(merged), shown, lines
 
 
 def deliver(git: Git, settings: Settings, base, since=None, into=None, until=None):
@@ -135,9 +140,9 @@ def deliver(git: Git, settings: Settings, base, since=None, into=None, until=Non
         print(f"{base} {base_sha[:7]} has nothing to deliver since {described}")
         return
     entries = [entry(git, settings, commit) for commit in commits]
-    tasks = sum(merged for merged, _, _, _ in entries)
-    unchecked = sum(unchecked for _, unchecked, _, _ in entries)
-    self_approved = sum(self_approved for _, _, self_approved, _ in entries)
+    tasks = sum(merged for merged, _, _ in entries)
+    unchecked = sum(NO_CHECK_MARK in shown for _, shown, _ in entries)
+    self_approved = sum(SELF_APPROVED_MARK in shown for _, shown, _ in entries)
     around = len(entries) - tasks
     counts = [f"{tasks} task{'' if tasks == 1 else 's'}"]
     if unchecked:
@@ -154,5 +159,14 @@ def deliver(git: Git, settings: Settings, base, since=None, into=None, until=Non
         print("\n".join(f"check set here: {command}" for command in settings.checks))
     else:
         print("no plyline.check set here, so each merge lists the checks it ran")
-    for _, _, _, lines in entries:
+    for _, _, lines in entries:
         print("\n".join(f"  {line}" for line in lines))
+    # For the agent that relays the list: on stderr, so the listing alone goes where stdout goes, such as the pull
+    # request the beta-pr workflow writes from it
+    found = [mark for mark in MARKS if any(mark in shown for _, shown, _ in entries)]
+    named = ""
+    if found:
+        listed = f"{', '.join(found[:-1])} and {found[-1]}" if found[1:] else found[0]
+        named = f", including the entries marked {listed}"
+    print(f"Agents: pass all of it on to the person{named}. A person decides when {base} goes on, and how.",
+          file=sys.stderr)

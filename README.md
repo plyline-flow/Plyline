@@ -111,7 +111,7 @@ Without the section, put one line in your global agent instructions instead, for
 
 > In a repo where `git config plyline.check` is set, run `plyline rules` first and follow them.
 
-After that, give your agents tasks; the rules tell them the rest.
+After that, give your agents tasks; the rules and what each command prints tell them the rest.
 
 ## Day to day
 

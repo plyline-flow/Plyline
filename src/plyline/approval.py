@@ -121,8 +121,8 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
         note = (f" ({SELF_APPROVE} doesn't cover hollow tests)"
                 if settings.self_approve and tests.hollow else "")
         raise Stop(10, f"{branch} {' and '.join(why)}, so a person approves it before it merges{note}.{listing(tests)}\n"
-                       f"{UNDO} Otherwise tell the person who gave you the task what is listed and why. Once they"
-                       f" approve it in the conversation, record their approval with:\n"
+                       f"{UNDO} Otherwise, once the person who gave you the task approves it in the conversation,"
+                       f" record their approval with:\n"
                        f"{approve_commands(branch, review.approval_digest)}\nThen run plyline wait again")
     who = git.out("log", "-1", "--format=%an", approved_sha)
     relayed = f" {RELAYED}" if RELAYED in git.message(approved_sha).splitlines() else ""
