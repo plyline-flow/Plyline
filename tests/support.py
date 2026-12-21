@@ -77,6 +77,25 @@ def plyline_command(*args):
     return [PYTHON, "-m", "plyline", *args], {**environ, "PYTHONPATH": str(SRC)}
 
 
+def _put_on_path():
+    """git runs the pre-commit hook init installs, and the hook runs whichever plyline is on PATH: here, the one under
+    test, never one the person running the tests has installed"""
+    folder = Path(tempfile.mkdtemp(prefix="plyline-bin-"))
+    command, environ = plyline_command()
+    # Forward slashes and single quotes, since the sh that runs hooks on Windows reads a backslash as an escape
+    words = " ".join(f"'{Path(word).as_posix() if i == 0 else word}'" for i, word in enumerate(command))
+    path = f"export PYTHONPATH='{SRC.as_posix()}'\n" if "PYTHONPATH" in environ and not INSTALLED else ""
+    with open(folder / "plyline", "w", newline="\n") as launcher:
+        launcher.write(f"#!/bin/sh\n{path}exec {words} \"$@\"\n")
+    os.chmod(folder / "plyline", 0o755)
+    os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ['PATH']}"
+    return folder
+
+
+# Where the plyline under test is on PATH; shutil.which can't find it on Windows, which looks only at PATHEXT names
+PLYLINE_ON_PATH = _put_on_path()
+
+
 def git(cwd, *args, check=True, env=None):
     result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
                             env={**os.environ, **(env or {})})

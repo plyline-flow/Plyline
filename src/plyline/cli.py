@@ -4,7 +4,7 @@ import sys
 from importlib import resources
 from pathlib import Path
 
-from . import VERSION, agent_section, approval, deliver, settings as settings_module, tasks, update, wait
+from . import VERSION, agent_section, approval, deliver, hook, settings as settings_module, tasks, update, wait
 from .errors import Stop
 from .git import Git, GitError
 
@@ -38,9 +38,11 @@ def build_parser():
                            help="have a person approve lost tests again, as by default")
     init.add_argument("--remote", help='where the refs live: a remote name, or "." for this repo itself')
     init.add_argument("--rules", action="store_true",
-                      help="add the section that points agents to plyline rules, even if it was deleted")
+                      help="add the section that points agents to plyline rules and the pre-commit hook, even if"
+                           " they were deleted")
 
     commands.add_parser("rules", help="print the rules agents follow")
+    commands.add_parser("hook", help="for the pre-commit hook: stop a commit made outside a task's worktree")
 
     start = commands.add_parser("start", help="register a task and open a worktree for it")
     start.add_argument("branch")
@@ -117,6 +119,7 @@ def init(git: Git, args):
                       f" reaches the branch this checkout pulls, undo them here first, or git pull refuses to"
                       f" overwrite {name}.")
         print("To leave it out, delete it. plyline init adds it again only with --rules.")
+    hook.install(Git(root), add=first or args.rules)
 
 
 def check_base(git: Git, base):
@@ -172,6 +175,8 @@ def main(argv=None):
             update.notice(settings)
         elif args.command == "wait":
             return wait.run(git, settings)
+        elif args.command == "hook":
+            hook.check(git, settings)
         elif args.command == "deliver":
             deliver.deliver(git, settings, args.base or settings.base, args.since, args.into, args.until)
         return 0
