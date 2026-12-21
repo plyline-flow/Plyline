@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from support import BASE, CHECK_COMMAND, PlylineTest, Result, _remove_read_only, git, identify, write
+from support import BASE, CHECK_COMMAND, PLYLINE_ON_PATH, PlylineTest, Result, _remove_read_only, git, identify, write
 
 
 class HookVerdictTest(PlylineTest):
@@ -75,7 +75,8 @@ class HookInstallTest(PlylineTest):
         environ = dict(os.environ)
         if not with_plyline:
             folders = environ["PATH"].split(os.pathsep)
-            environ["PATH"] = os.pathsep.join(f for f in folders if not shutil.which("plyline", path=f))
+            environ["PATH"] = os.pathsep.join(f for f in folders
+                                              if f != str(PLYLINE_ON_PATH) and not shutil.which("plyline", path=f))
         result = subprocess.run(["git", "commit", "-q", "-m", f"add {name}", *options], cwd=cwd, capture_output=True,
                                 text=True, env=environ)
         return Result(result.returncode, result.stdout + result.stderr)

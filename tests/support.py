@@ -89,9 +89,11 @@ def _put_on_path():
         launcher.write(f"#!/bin/sh\n{path}exec {words} \"$@\"\n")
     os.chmod(folder / "plyline", 0o755)
     os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ['PATH']}"
+    return folder
 
 
-_put_on_path()
+# Where the plyline under test is on PATH; shutil.which can't find it on Windows, which looks only at PATHEXT names
+PLYLINE_ON_PATH = _put_on_path()
 
 
 def git(cwd, *args, check=True, env=None):
