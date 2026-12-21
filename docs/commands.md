@@ -164,19 +164,37 @@ Checks get these environment variables:
 
 They run in a worktree kept for each integration branch, `<repo>-worktrees/_gate/<base>`, where files git ignores survive between merges, so installed dependencies and build caches are reused. That includes ignored files left by a task whose checks failed and that didn't merge, so a check that needs a clean state cleans what it needs first, for example with `git clean -fdX <path>`. The lock is held while they run, so write checks that install dependencies only when they changed. Each check's output goes to a log under the repo's `.git/plyline/logs/`.
 
-For Python, keep a venv in the gate worktree, which survives because `.venv` is ignored. `uv pip install` does almost nothing when the requirements are already met:
+Each check command runs directly without a shell (split into arguments, not passed to `sh -c` or `cmd /c`), so shell syntax such as `&&`, `||`, `|`, or `$VAR` expansion is not interpreted. Use multiple `--check` commands to run steps in order, or keep a multi-step check in a script in the repo, such as `bash scripts/check.sh`.
+
+For Python, keep a venv in the gate worktree, which survives because `.venv` is ignored. `uv pip install` does almost nothing when the requirements are already met (`scripts/check.sh`):
 
 ```bash
-plyline init --check '{ [ -x .venv/bin/python ] || uv venv -q; } && uv pip install -q -p .venv -r requirements.txt && .venv/bin/python -m pytest -q'
+#!/usr/bin/env bash
+set -euo pipefail
+[ -x .venv/bin/python ] || uv venv -q
+uv pip install -q -p .venv -r requirements.txt
+.venv/bin/python -m pytest -q
 ```
 
-For Node, keep a copy of the lockfile in `node_modules`, and run `npm ci` only when the lockfile differs from it:
+For Node, keep a copy of the lockfile in `node_modules`, and run `npm ci` only when the lockfile differs from it (`scripts/check.sh`):
 
 ```bash
-plyline init --check '{ cmp -s package-lock.json node_modules/.plyline-lock || { npm ci && cp package-lock.json node_modules/.plyline-lock; }; } && npm test'
+#!/usr/bin/env bash
+set -euo pipefail
+if ! cmp -s package-lock.json node_modules/.plyline-lock; then
+  npm ci
+  cp package-lock.json node_modules/.plyline-lock
+fi
+npm test
 ```
 
-A long check is easier to keep in a script in the repo, such as `bash scripts/check.sh`. The script is then a file the check names, so a task that changes it needs a reason, see [Reasons and approvals](#reasons-and-approvals). The same goes for any file written in the command, such as `requirements.txt` and `package-lock.json` above, so a dependency bump needs one too. A script keeps those out of the command: files it reads without the command naming them don't count.
+Then point `plyline init` at the script:
+
+```bash
+plyline init --check "bash scripts/check.sh"
+```
+
+The script is then a file the check names, so a task that changes it needs a reason, see [Reasons and approvals](#reasons-and-approvals). Files the script reads without the command naming them (such as `requirements.txt` or `package-lock.json`) don't count, so a dependency bump doesn't require one unless you add them to `plyline.riskPath`.
 
 With `plyline.remote` set to `.`, git won't move a branch that a worktree has checked out, so keep the integration branch checked out nowhere.
 
