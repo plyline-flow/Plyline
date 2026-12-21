@@ -4,7 +4,7 @@ import sys
 from importlib import resources
 from pathlib import Path
 
-from . import VERSION, agent_section, approval, deliver, settings as settings_module, tasks, wait
+from . import VERSION, agent_section, approval, deliver, settings as settings_module, tasks, update, wait
 from .errors import Stop
 from .git import Git, GitError
 
@@ -120,6 +120,7 @@ def main(argv=None):
             init(git, args)
         elif args.command == "start":
             tasks.start(git, settings, args.branch, args.title, args.scope, args.base or settings.base)
+            update.notice(settings)
         elif args.command == "status":
             fields = {key: value for key, value in (("status", args.text), ("risk", args.risk)) if value}
             if not fields:
@@ -131,6 +132,7 @@ def main(argv=None):
             tasks.drop(git, tasks.current_task(git))
         elif args.command == "list":
             tasks.list_tasks(git, settings)
+            update.notice(settings)
         elif args.command == "wait":
             return wait.run(git, settings)
         elif args.command == "deliver":

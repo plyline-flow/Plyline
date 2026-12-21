@@ -83,6 +83,8 @@ Either gives you a `plyline` command. To try what is on `beta` before it is rele
 
 Installing from PyPI over a `plyline` you installed from git leaves the git version in place: uv keeps it because it already counts as `plyline`, and pipx says it is already installed. To move to the release, reinstall it: `uv tool install --reinstall plyline`, or `pipx uninstall plyline` and then `pipx install plyline`.
 
+To upgrade, run `uv tool upgrade plyline` or `pipx upgrade plyline`. `plyline list` and `plyline start` print a line when PyPI has a newer release than the one installed. They look it up at most once a day, and without a network they print nothing. To pin a version, turn the lookup off with `git config --global plyline.updateCheck false`.
+
 ## Set up a repo
 
 In the repo, set the checks every merge must pass:
