@@ -57,6 +57,64 @@ class GuardParseTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     guard._parse('python "unclosed', windows=windows)
 
+    def test_refuses_unquoted_shell_operators(self):
+        commands = ("npm ci && npm test", "make lint; make test", "pytest || true", "pytest | tee log",
+                    "pytest > out.log", "pytest 2>&1", "python check.py <input", "pytest &")
+        for windows in (False, True):
+            for command in commands:
+                with self.subTest(windows=windows, command=command):
+                    with mock.patch.object(guard.shutil, "which", return_value=None):
+                        with self.assertRaisesRegex(ValueError, "shell syntax"):
+                            guard._parse(command, windows=windows)
+
+    def test_names_the_whole_operator(self):
+        with self.assertRaisesRegex(ValueError, "^'&&' is shell syntax"):
+            guard._parse("npm ci && npm test")
+
+    def test_allows_quoted_operators(self):
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                with mock.patch.object(guard.shutil, "which", return_value=None):
+                    self.assertEqual(
+                        guard._parse('python -c "import sys; print(1 | 2 & 3 > 0)"', windows=windows),
+                        ["python", "-c", "import sys; print(1 | 2 & 3 > 0)"],
+                    )
+
+    def test_posix_allows_single_quoted_and_escaped_operators(self):
+        self.assertEqual(
+            guard._parse(r"""python -c 'print(1 & 2)' a\;b "say \"a|b\"" """),
+            ["python", "-c", "print(1 & 2)", "a;b", 'say "a|b"'],
+        )
+
+    def test_windows_allows_operators_after_escaped_quotes(self):
+        with mock.patch.object(guard.shutil, "which", return_value=None):
+            self.assertEqual(
+                guard._parse(r'python -c "print(\"a&b\")"', windows=True),
+                ["python", "-c", 'print("a&b")'],
+            )
+
+    def test_windows_refuses_batch_arguments_cmd_would_act_on(self):
+        for command in ('npm test "a^b"', 'npm test "%PATH%"', r'npm test "say \"hi\""', 'npm test "a&b"',
+                        'npm test "a|b"', 'npm test "a>b"'):
+            with self.subTest(command=command):
+                with mock.patch.object(guard.shutil, "which", return_value=r"C:\nodejs\npm.CMD"):
+                    with self.assertRaisesRegex(ValueError, "batch file"):
+                        guard._parse(command, windows=True)
+
+    def test_windows_passes_safe_batch_arguments(self):
+        with mock.patch.object(guard.shutil, "which", return_value=r"C:\nodejs\npm.cmd"):
+            self.assertEqual(
+                guard._parse('npm run "unit tests" -- --grep=a-b', windows=True),
+                [r"C:\nodejs\npm.cmd", "run", "unit tests", "--", "--grep=a-b"],
+            )
+
+    def test_windows_allows_cmd_characters_for_programs(self):
+        with mock.patch.object(guard.shutil, "which", return_value=r"C:\Python\python.exe"):
+            self.assertEqual(
+                guard._parse('python -c "print(\'100%^\')"', windows=True),
+                [r"C:\Python\python.exe", "-c", "print('100%^')"],
+            )
+
 
 class GuardRunTest(unittest.TestCase):
     def run_guard(self, command, env=None):
@@ -84,12 +142,16 @@ class GuardRunTest(unittest.TestCase):
         self.assertEqual(result.returncode, 3)
         self.assertEqual(result.stdout.strip(), "hello world")
 
-    def test_does_not_interpret_shell_metacharacters(self):
-        result = self.run_guard(
-            f'"{sys.executable}" -c "import sys; print(sys.argv[1:])" a && echo injected'
-        )
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.strip(), "['a', '&&', 'echo', 'injected']")
+    def test_refuses_shell_operators_instead_of_passing_them_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "marker"
+            result = self.run_guard(
+                f'"{sys.executable}" -c "print(1)" && "{sys.executable}" -c "open(r\'{marker}\', \'w\')"'
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("'&&' is shell syntax", result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertFalse(marker.exists())
 
     def test_invalid_quoting_exits_with_error(self):
         result = self.run_guard('python "unclosed')
