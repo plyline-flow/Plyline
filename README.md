@@ -21,6 +21,8 @@ Plyline needs no GitHub or GitLab, no rulesets and no CI. Its settings live in g
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=XFqS5-m9fPs"><img src="https://img.youtube.com/vi/XFqS5-m9fPs/maxresdefault.jpg" width="640" alt="Video: Plyline: several AI agents, one repo, nothing but git (YouTube)"></a>
+  <br>
+  <a href="https://www.youtube.com/watch?v=XFqS5-m9fPs"><b>Watch the video on YouTube</b></a>
 </p>
 
 ## Why
