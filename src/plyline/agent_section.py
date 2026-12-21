@@ -63,6 +63,30 @@ def carry(main: Path, worktree: Path):
     return update(worktree, add=True)
 
 
+def retract(worktree: Path, committed):
+    """Undoes carry in a worktree whose task is given up, so that git worktree remove finds nothing to lose there.
+    committed(name) gives the file's text in the worktree's commit, or None. Only a file that still reads exactly as
+    carry left it is touched: anything else is the agent's own work. Returns the files changed"""
+    changed = []
+    for name in FILES:
+        path = worktree / name
+        if not path.exists():
+            continue
+        # Line endings are left out of the comparison: git may hand the committed text over with other ones
+        text = _read(path).replace("\r\n", "\n")
+        before = committed(name)
+        if before is None:
+            if text != _with_section(""):
+                continue
+            path.unlink()
+        else:
+            before = before.replace("\r\n", "\n")
+            if SECTION.search(before) or text != _with_section(before):
+                continue
+        changed.append(name)
+    return changed
+
+
 def update(root: Path, add):
     """Rewrites the section where it is; with add, also puts it where agents would miss it. Returns the files changed"""
     targets = _targets(root) if add else []

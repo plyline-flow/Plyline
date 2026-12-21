@@ -125,8 +125,21 @@ def drop(git: Git, branch):
         if git.local:
             git.run("switch", "-q", branch)
         raise Stop(8, f"{branch} changed while dropping it, or {git.remote} can't be reached; try again")
+    root = Git(git.out("rev-parse", "--show-toplevel"))
+
+    def committed(name):
+        shown = root.run("show", f"HEAD:{name}", check=False)
+        return shown.stdout if shown.returncode == 0 else None
+
+    cleared = agent_section.retract(Path(root.cwd), committed)
+    # git writes the file back with the line endings it was checked out with
+    tracked = [name for name in cleared if committed(name) is not None]
+    if tracked:
+        root.run("checkout", "HEAD", "--", *tracked)
+    if cleared:
+        print(f"Took the section plyline start wrote out of {' and '.join(cleared)} in the worktree again.")
     print(f"Dropped {branch}. From outside the worktree, run:")
-    print(f"  git worktree remove {git.out('rev-parse', '--show-toplevel')}")
+    print(f"  git worktree remove {root.cwd}")
     if not git.local:
         # The worktree still has the local branch checked out, so it can only be deleted after the worktree is gone
         print(f"  git branch -D {branch}")
