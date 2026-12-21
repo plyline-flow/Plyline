@@ -47,7 +47,7 @@ The merge commit's message holds the task's title, scope, reason, approval and t
 | 4 | Timed out after `plyline.timeout` | Tells the person |
 | 5 | The branch conflicts with the integration branch | Merges the integration branch into its own, resolves, tests, pushes and waits again |
 | 8 | Plyline couldn't go on; the message says why, such as a branch that isn't a registered task, uncommitted changes, commits on the remote branch the worktree lacks, a push of the task's commits the remote refused (its reason follows), a merge that failed without a conflict (git's output follows), a shallow clone, a git older than 2.31, no check set, or an integration branch the remote protects from pushes | Fixes what the message names, or tries once more and then tells the person |
-| 10 | The task loses tests, adds markers that skip tests, or leaves hollow tests (empty test bodies or tautological boolean assertions), and no person approved that. It doesn't come up while `plyline.selfApprove` is true: the reason asked for with 11 then stands for the approval | Undoes it, or asks the person to approve |
+| 10 | The task loses tests, adds markers that skip tests, or leaves hollow tests (empty test bodies or tautological boolean assertions), and no person approved that. While `plyline.selfApprove` is true, the reason asked for with 11 stands for lost tests and skip markers, but hollow tests still stop here for a person | Undoes it, or asks the person to approve |
 | 11 | The task changes risky files and its record has no reason for that | Undoes it, or writes the reason |
 
 The other commands end with 0 when they did what they were asked, 1 when the request can't be done, such as a branch name already taken, no task registered for the branch or, for `start`, an integration branch that doesn't exist, and 8 when Plyline itself failed or can't reach the remote. `plyline rules` gives the agents the full instructions for each code.
@@ -69,9 +69,10 @@ Tests and hollow test checks cover Python, JavaScript and TypeScript, Go, Rust, 
 
 ### Letting agents approve lost tests
 
-When nobody is there to approve, such as with agents that run for hours or from a board, a task that ends with 10 stays where it is until you come back, and so does every task that depends on it. `plyline init --self-approve` sets `plyline.selfApprove` to true, and the reason the agent writes for those changes then stands for your approval:
+When nobody is there to approve, such as with agents that run for hours or from a board, a task that ends with 10 stays where it is until you come back, and so does every task that depends on it. `plyline init --self-approve` sets `plyline.selfApprove` to true, and the reason the agent writes for removed tests or skip markers then stands for your approval:
 
-- `wait` no longer ends with 10. A task that removes more tests than it adds, adds a marker, or leaves hollow tests still ends with 11 until its record has a reason with the digest of those changes. The message lists the tests, markers and hollow tests and tells the agent to say, for each removed test, which test replaces it or that none does, for each marker why the test can't run, and for each hollow test why it asserts nothing.
+- `wait` no longer ends with 10 for removed tests or skip markers. A task that removes more tests than it adds, or adds a marker, still ends with 11 until its record has a reason with the digest of those changes. The message lists the tests and markers and tells the agent to say, for each removed test, which test replaces it or that none does, and for each marker why the test can't run.
+- Hollow tests (empty test bodies or tautological boolean assertions) are **never** self-approved: `wait` still ends with 10 even with `plyline.selfApprove` on, so an unattended agent must replace them with real assertions or remove them rather than waving them through.
 - The merge commit records the approval as `self-approved by the task's agent`. `plyline deliver` marks the merge `[self-approved]` and counts it in its first line, with the reason and the tests removed below it.
 - An approval you gave anyway, at a terminal or through the agent, is recorded as yours.
 
