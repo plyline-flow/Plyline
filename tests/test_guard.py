@@ -1,6 +1,8 @@
 """Tests for guard.py running check commands directly without a shell"""
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -57,13 +59,15 @@ class GuardParseTest(unittest.TestCase):
 
 
 class GuardRunTest(unittest.TestCase):
-    def run_guard(self, command):
+    def run_guard(self, command, env=None):
+        environ = {**os.environ, **env} if env else None
         process = subprocess.Popen(
             [sys.executable, "-I", str(GUARD), command],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=environ,
         )
         try:
             stdout = process.stdout.read()
@@ -96,6 +100,23 @@ class GuardRunTest(unittest.TestCase):
         result = self.run_guard("plyline-nonexistent-command-xyz")
         self.assertEqual(result.returncode, 127)
         self.assertIn("check command not found", result.stderr)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows .cmd execution test")
+    def test_windows_runs_cmd_script_from_path_with_spaces(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "dir with spaces"
+            bindir.mkdir()
+            script = bindir / "mycheck.cmd"
+            script.write_text("@echo off\r\necho %~1:%~2\r\nexit /b 4\r\n", encoding="utf-8")
+            env = {"PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+            via_path = self.run_guard('mycheck "hello world" ok', env=env)
+            self.assertEqual(via_path.returncode, 4, via_path.stdout + via_path.stderr)
+            self.assertEqual(via_path.stdout.strip(), "hello world:ok")
+
+            direct = self.run_guard(f'"{script}" "hello world"')
+            self.assertEqual(direct.returncode, 4, direct.stdout + direct.stderr)
+            self.assertEqual(direct.stdout.strip(), "hello world:")
 
 
 if __name__ == "__main__":
