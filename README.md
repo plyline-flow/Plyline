@@ -93,13 +93,17 @@ plyline init --check "npm run lint" --check "npm test"
 
 The integration branch is `plyline/beta` unless you pick another with `--base`, and it has to exist first: `git push origin main:plyline/beta`. The default has a name of its own so that it doesn't collide with a `beta` the rest of your team uses. Don't pick a branch people push to without Plyline: their commits would reach it unchecked. Agents in worktrees of one clone with no remote can keep everything in the repo itself with `--remote .`. In a repo with no commits, make the first commit and then create the integration branch with `git branch plyline/beta`.
 
+`plyline init` looks the integration branch up on the remote and warns, with the command that creates it, when it isn't there yet.
+
+In a new repo the check often needs something the integration branch doesn't have yet, such as a Makefile, a script or a test runner config. Until a task brings it, the check fails on every merge, so no task can merge. Land it first, in a task of its own, then start the others. `plyline wait` points this out when a check fails before anything has merged through it, or when the check command isn't found.
+
 A repo with no tests yet can start with `plyline init --no-check`: tasks then merge one at a time without anything testing them, and each merge is marked as unchecked; see [Merging without checks](docs/commands.md#merging-without-checks). The checks run on the merge, in a worktree Plyline keeps on your machine. To have CI decide instead, see [CI as a check](docs/ci.md). [Commands and settings](docs/commands.md) lists every setting.
 
 ## Tell your agents
 
 `plyline rules` prints the rules agents follow. The first `plyline init` in a repo adds a short section to `AGENTS.md` and `CLAUDE.md`, whichever the repo has, or creates `AGENTS.md` when it has neither. It leaves a `CLAUDE.md` that imports `@AGENTS.md` alone when `AGENTS.md` exists; without that import, Claude Code reads only `CLAUDE.md` when both exist. If there is no `AGENTS.md`, the section goes into `CLAUDE.md`. The section tells agents to run `plyline rules` and follow them when `git config plyline.check` is set in their clone. The rules they get then match the installed version, and the agents of teammates who don't use Plyline skip the section.
 
-`plyline init` commits nothing. To keep the section, commit it to the branch you create the integration branch from, or, once the integration branch exists, as a task through `plyline start` and `plyline wait`. Agents in task worktrees read the copy on the integration branch. To leave it out, delete it: a later `plyline init` only updates the section where it already is once a `plyline.*` setting exists (an `init` without `--check` in a new repo sets none, so the next one still counts as the first), and `plyline init --rules` adds it again.
+`plyline init` commits nothing. While the integration branch lacks the section, `plyline start` copies it from your checkout into the new task's worktree, and that task commits it and brings it to the integration branch. Agents in task worktrees read the copy on the integration branch. Once the section reaches the branch your checkout pulls, delete the untracked copy `init` left there first, or `git pull` refuses to overwrite it. To leave it out, delete it: a later `plyline init` only updates the section where it already is once a `plyline.*` setting exists (an `init` without `--check` in a new repo sets none, so the next one still counts as the first), and `plyline init --rules` adds it again.
 
 Without the section, put one line in your global agent instructions instead, for example in `~/.claude/CLAUDE.md`:
 

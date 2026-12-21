@@ -72,6 +72,7 @@ def build_parser():
 def init(git: Git, args):
     # Only the first init adds the section, so deleting it is how a person says they don't want it
     first = not git.run("config", "--get-regexp", r"^plyline\.", check=False).stdout.strip()
+    first_check = not git.config_all("plyline.check") and args.check
     if args.base:
         git.run("config", "plyline.base", args.base)
     if args.remote:
@@ -95,11 +96,47 @@ def init(git: Git, args):
         print(f"\n{settings_module.SELF_APPROVE} is true: a task that loses tests or adds markers that skip them merges"
               " once its agent wrote the reason, without a person's approval, and plyline deliver marks each"
               " [self-approved]")
-    changed = agent_section.update(Path(git.out("rev-parse", "--show-toplevel")), add=first or args.rules)
+    base = git.config("plyline.base", settings_module.DEFAULTS["base"])
+    check_base(Git(git.cwd, git.config("plyline.remote", settings_module.DEFAULTS["remote"])), base)
+    if first_check:
+        print(f"\nIf {base} can't run the check yet, because the Makefile, script or test runner config it needs isn't"
+              " on it, land that first in a task of its own before starting others: no task merges until it does.")
+    root = Path(git.out("rev-parse", "--show-toplevel"))
+    changed = agent_section.update(root, add=first or args.rules)
     if changed:
         print(f"\nWrote the section that points agents to `plyline rules` into {' and '.join(changed)}.")
-        print("To keep it, commit it: agents in task worktrees see it once it is on the integration branch.")
+        print(f"The next plyline start copies it into its task's worktree, for that task to commit and bring to {base}.")
+        for line in Git(root).out("status", "--porcelain", "--", *changed).splitlines():
+            name = line[3:]
+            # Once the section comes back through a pull, git won't overwrite the copy init left here
+            if line.startswith("??"):
+                print(f"{name} isn't tracked here: once the section reaches the branch this checkout pulls, delete"
+                      f" {name} here first, or git pull refuses to overwrite it.")
+            else:
+                print(f"{name} has changes here that aren't committed, the section among them: once the section"
+                      f" reaches the branch this checkout pulls, undo them here first, or git pull refuses to"
+                      f" overwrite {name}.")
         print("To leave it out, delete it. plyline init adds it again only with --rules.")
+
+
+def check_base(git: Git, base):
+    """init writes the settings either way; plyline start is what needs the base, and it stops without it"""
+    try:
+        found = git.remote_sha(f"refs/heads/{base}")
+    except GitError as error:
+        print(f"\nWarning: can't check whether {base} exists on {git.remote}, which plyline start needs:\n{error}")
+        return
+    if found:
+        return
+    if git.local:
+        create = f"create it with git branch {base}"
+        if not git.ok("rev-parse", "--verify", "-q", "HEAD"):
+            create += " after the first commit"
+    else:
+        target = deliver.default_target(git)
+        create = (f"create it from {target} with git push {git.remote} {target}:{base}" if target
+                  else f"create it by pushing a branch to it: git push {git.remote} <branch>:{base}")
+    print(f"\nWarning: {base} doesn't exist on {git.remote}, and plyline start needs it; {create}")
 
 
 def main(argv=None):

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from . import approval
+from . import approval, deliver
 from . import gate as gates
 from .approval import APPROVALS, Vetted
 from .errors import Stop
@@ -23,6 +23,8 @@ CONFIRM_TRIES = 5
 CONFIRM_WAIT = 2.0
 # How long the remote may stay out of reach while waiting for the lock before the wait gives up with 8
 OUTAGE_LIMIT = 300
+# The exit status a shell, and the guard, give a command that isn't there
+NOT_FOUND = 127
 
 
 def merge_message(branch, base, record: Optional[Record], vetted: Vetted, checks):
@@ -202,8 +204,21 @@ class Waiter:
             print(f"{self.branch}: lost the lock while checking; queueing again")
             return None
         if not result.passed:
-            raise Stop(2, f"check failed: {result.command}\nOutput: {result.log}\n{gates.tail(result.log)}")
+            raise Stop(2, f"check failed: {result.command}\nOutput: {result.log}\n{gates.tail(result.log)}"
+                          + self.bootstrap_hint(result, base_sha))
         return self.land(lock, refs, merged)
+
+    def bootstrap_hint(self, result, base_sha):
+        """In a new repo the check may fail only because the task that brings what it runs hasn't merged yet, which
+        the agent can't fix in its own task"""
+        if result.status == NOT_FOUND:
+            return ("\nThe check command was not found on the merge result. If another task brings it, that task has"
+                    " to merge first; then run plyline wait again.")
+        if not deliver.merged_through_wait(self.git, base_sha):
+            return (f"\nNothing has merged into {self.base} through plyline wait yet. If the check command itself,"
+                    f" such as its Makefile, script or test runner config, isn't on {self.base} yet, the task that"
+                    " brings it has to merge first, and this one waits for it; then run plyline wait again.")
+        return ""
 
     def gone(self, base_sha):
         """The branch is no longer there: fine if its last commit is already in the base"""

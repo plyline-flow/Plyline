@@ -50,6 +50,19 @@ def _targets(root: Path):
     return present
 
 
+def _has(root: Path):
+    return any(SECTION.search(_read(path)) for path in (root / name for name in FILES) if path.exists())
+
+
+def carry(main: Path, worktree: Path):
+    """init writes the section into the main checkout, which can't reach the integration branch: a task worktree
+    whose base lacks it gets a copy to commit. A main checkout without it means the person deleted it. Returns the
+    files changed"""
+    if not _has(main) or _has(worktree):
+        return []
+    return update(worktree, add=True)
+
+
 def update(root: Path, add):
     """Rewrites the section where it is; with add, also puts it where agents would miss it. Returns the files changed"""
     targets = _targets(root) if add else []

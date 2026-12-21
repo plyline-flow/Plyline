@@ -60,6 +60,22 @@ def fields(body):
     return found
 
 
+def wait_merge(subject, found, parents):
+    """The subject's match when plyline wait made the commit. wait always merges with two parents and records the
+    checks it ran; a subject alone is easy to write by hand"""
+    return MERGE_SUBJECT.match(subject) if len(parents) == 2 and found.get("check") else None
+
+
+def merged_through_wait(git: Git, sha):
+    """Whether the first-parent line up to sha holds a merge plyline wait made"""
+    candidates = git.out("log", "--first-parent", "--merges", "--grep=^check: ", "--format=%H", sha).split()
+    for commit in candidates:
+        subject, _, body = git.message(commit).partition("\n")
+        if wait_merge(subject, fields(body), git.out("log", "-1", "--format=%P", commit).split()):
+            return True
+    return False
+
+
 def marks(git: Git, settings: Settings, commit):
     """The changes a person reads first, from the base before this commit to after it"""
     parent = f"{commit}^1"
@@ -73,8 +89,7 @@ def entry(git: Git, settings: Settings, commit):
     flag = "  [risk]" if hits else ""
     found = fields(body)
     parents = git.out("log", "-1", "--format=%P", commit).split()
-    # wait always merges with two parents and records the checks it ran; a subject alone is easy to write by hand
-    merged = MERGE_SUBJECT.match(subject) if len(parents) == 2 and found.get("check") else None
+    merged = wait_merge(subject, found, parents)
     unchecked = bool(merged) and found["check"] == [NO_CHECK]
     self_approved = bool(merged) and any(SELF_APPROVED in approved for approved in found.get("approved", []))
     lines = []
