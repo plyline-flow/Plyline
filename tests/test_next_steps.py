@@ -167,7 +167,7 @@ class NextStepsTest(PlylineTest):
                      "run `plyline drop` in its worktree",
                      "commit everything and run `plyline wait` in its worktree, in the background if you can",
                      "ends by printing what to do next: do exactly that",
-                     "Never merge the integration branch into another branch yourself",
+                     "Never merge the integration branch into any branch but your task's",
                      "run `plyline deliver`",
                      "Never push to the integration branch",
                      "Run `plyline approve` only with `--digest`",

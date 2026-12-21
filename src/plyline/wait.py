@@ -16,7 +16,7 @@ from .errors import Stop
 from .git import Git, GitError, Push
 from .lock import Lock
 from .settings import NO_CHECK, Settings
-from .tasks import WORK, Record, current_task
+from .tasks import WORK, Record, clear_carried, current_task
 
 # Seconds between looks at the remote after a push whose answer never came
 CONFIRM_TRIES = 5
@@ -303,7 +303,8 @@ def next_steps(code, waiter: Optional[Waiter]):
                 "Otherwise, such as when the remote refuses your commits because the token may not change workflow"
                 f" files, run plyline wait once more, and if it ends with 8 again, {TELL} and include the output."]
     if code == 0:
-        top = waiter.git.out("rev-parse", "--show-toplevel")
+        # A section start carried in and the task left untracked would stop git worktree remove
+        top = clear_carried(waiter.git).cwd
         lines = [f"Next: {TELL} what to try now"
                  + (", and that nothing tested the merge since plyline.check is none." if waiter.unchecked else "."),
                  "Then remove the worktree from outside it:", f"  git worktree remove {top}"]
