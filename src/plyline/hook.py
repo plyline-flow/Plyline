@@ -8,16 +8,26 @@ from .git import Git
 from .settings import Settings
 
 MARK = "# plyline pre-commit hook"
-# Calls whichever plyline is installed, so an upgrade changes what the hook does without touching the file. A missing
-# plyline lets the commit through: a PATH that lacks it is no sign of an agent going around Plyline
+# Calls whichever plyline is installed, so an upgrade changes what the hook does without touching the file. Only exit 1
+# is plyline hook's verdict: a missing plyline, one from before the hook, or one that fails, is no sign of an agent
+# going around Plyline, and stopping on it would stop every commit, a task's too
 SCRIPT = f"""#!/bin/sh
 {MARK}: stops commits made outside a task's worktree. Delete this file to turn it off.
-if command -v plyline >/dev/null 2>&1; then
-  exec plyline hook
+if ! command -v plyline >/dev/null 2>&1; then
+  echo "plyline: command not found, so plyline's pre-commit hook let this commit through" >&2
+  exit 0
 fi
-echo "plyline: command not found, so plyline's pre-commit hook let this commit through" >&2
+plyline hook
+status=$?
+if [ "$status" -eq 1 ]; then
+  exit 1
+fi
+if [ "$status" -ne 0 ]; then
+  echo "plyline hook ended with $status, so plyline's pre-commit hook let this commit through" >&2
+fi
+exit 0
 """
-LINE = "if command -v plyline >/dev/null 2>&1; then plyline hook || exit 1; fi"
+LINE = 'if command -v plyline >/dev/null 2>&1; then plyline hook; [ "$?" -ne 1 ] || exit 1; fi'
 
 
 def check(git: Git, settings: Settings):
@@ -40,24 +50,34 @@ def check(git: Git, settings: Settings):
 
 
 def install(git: Git, add):
-    """With add, writes the hook unless the repo already runs hooks of its own, and says what it did"""
+    """Brings plyline's hook up to date where it is; with add, also writes it unless the repo already runs hooks of its
+    own. Says what it did"""
+    path = Path(git.common_dir()) / "hooks" / "pre-commit"
+    text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else None
+    if text is not None and MARK in text:
+        if text != SCRIPT:
+            _write(path)
+            print(f"\nUpdated plyline's pre-commit hook in {path}.")
+        return
     if not add:
         return
     if git.config("core.hooksPath"):
         print(f"\nThis repo runs its hooks from {git.config('core.hooksPath')}, so plyline installed none. To stop"
               f" commits made outside a task, add this line to its pre-commit hook:\n  {LINE}")
         return
-    path = Path(git.common_dir()) / "hooks" / "pre-commit"
-    if path.exists():
-        if MARK not in path.read_text(encoding="utf-8", errors="replace"):
-            print(f"\n{path} is the repo's own, so plyline left it alone. To stop commits made outside a task, add"
-                  f" this line to it:\n  {LINE}")
+    if text is not None:
+        print(f"\n{path} is the repo's own, so plyline left it alone. To stop commits made outside a task, add"
+              f" this line to it:\n  {LINE}")
         return
+    _write(path)
+    print(f"\nInstalled a pre-commit hook in {path}: it stops a commit made anywhere but the worktree of a task, and"
+          " points to plyline rules. To commit outside Plyline yourself, use git commit --no-verify. To turn it off,"
+          " delete the file; plyline init installs it again only with --rules.")
+
+
+def _write(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     # The sh that runs hooks on Windows too reads only LF line endings
     with open(path, "w", encoding="utf-8", newline="\n") as file:
         file.write(SCRIPT)
     os.chmod(path, 0o755)
-    print(f"\nInstalled a pre-commit hook in {path}: it stops a commit made anywhere but the worktree of a task, and"
-          " points to plyline rules. To commit outside Plyline yourself, use git commit --no-verify. To turn it off,"
-          " delete the file; plyline init installs it again only with --rules.")

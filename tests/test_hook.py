@@ -68,11 +68,14 @@ class HookInstallTest(PlylineTest):
     def init(self, *args):
         return self.plyline(self.repo, "init", "--remote", ".", "--check", CHECK_COMMAND, *args)
 
-    def commit(self, cwd, name, with_plyline=True, *options):
-        """git commit with the plyline under test on PATH, as support puts it, or with no plyline on PATH at all"""
+    def commit(self, cwd, name, with_plyline=True, *options, first_on_path=None):
+        """git commit with the plyline under test on PATH, as support puts it, or with no plyline on PATH at all; a
+        folder in first_on_path comes before both"""
         (Path(cwd) / name).write_text("new\n")
         git(cwd, "add", "-A")
         environ = dict(os.environ)
+        if first_on_path:
+            environ["PATH"] = f"{first_on_path}{os.pathsep}{environ['PATH']}"
         if not with_plyline:
             folders = environ["PATH"].split(os.pathsep)
             environ["PATH"] = os.pathsep.join(f for f in folders
@@ -125,11 +128,32 @@ class HookInstallTest(PlylineTest):
         self.assertExit(result, 0, "plyline: command not found")
         self.assertEqual(self.commits(self.repo), 2)
 
+    def test_a_plyline_without_the_hook_command_lets_commits_through_with_a_note(self):
+        self.assertExit(self.init(), 0)
+        old = self.tmp / "old"
+        old.mkdir()
+        # A release from before the hook, as argparse turns down a command it doesn't know
+        with open(old / "plyline", "w", newline="\n") as stub:
+            stub.write("#!/bin/sh\necho \"plyline: argument command: invalid choice: 'hook'\" >&2\nexit 8\n")
+        os.chmod(old / "plyline", 0o755)
+        result = self.commit(self.repo, "outside.py", True, first_on_path=old)
+        self.assertExit(result, 0, "plyline hook ended with 8")
+        self.assertEqual(self.commits(self.repo), 2)
+
+    def test_init_brings_an_older_plyline_hook_up_to_date(self):
+        self.hook_file.parent.mkdir(exist_ok=True)
+        self.hook_file.write_text("#!/bin/sh\n# plyline pre-commit hook: an older version\nexec plyline hook\n")
+        result = self.init()
+        self.assertExit(result, 0, "pre-commit")
+        text = self.hook_file.read_text()
+        self.assertNotIn("an older version", text)
+        self.assertIn("plyline hook", text)
+
     def test_init_leaves_a_hook_the_repo_already_has_and_prints_the_line_to_add(self):
         self.hook_file.parent.mkdir(exist_ok=True)
         self.hook_file.write_text("#!/bin/sh\nmake lint\n")
         result = self.init()
-        self.assertExit(result, 0, "plyline hook || exit 1")
+        self.assertExit(result, 0, "plyline hook")
         self.assertEqual(self.hook_file.read_text(), "#!/bin/sh\nmake lint\n")
 
     def test_init_writes_nothing_where_the_repo_keeps_its_own_hooks_folder(self):
@@ -137,7 +161,7 @@ class HookInstallTest(PlylineTest):
         own.mkdir()
         git(self.repo, "config", "core.hooksPath", ".husky")
         result = self.init()
-        self.assertExit(result, 0, "plyline hook || exit 1")
+        self.assertExit(result, 0, "plyline hook")
         self.assertEqual(list(own.iterdir()), [])
         self.assertFalse(self.hook_file.exists())
 
