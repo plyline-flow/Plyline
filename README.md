@@ -19,6 +19,12 @@ A flow for several AI agents developing in the same repo at once, with nothing b
 
 Plyline needs no GitHub or GitLab, no rulesets and no CI. Its settings live in git config, and what the agents share, such as who works on what and who is merging, lives in refs on your remote, or in the repo itself when there is no remote. The only thing it writes into your files is a short section in `AGENTS.md` or `CLAUDE.md` that tells agents to follow its rules, and you decide whether to keep it. It runs on Linux, macOS and Windows.
 
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=XFqS5-m9fPs"><img src="https://img.youtube.com/vi/XFqS5-m9fPs/maxresdefault.jpg" width="640" alt="Video: Plyline: several AI agents, one repo, nothing but git (YouTube)"></a>
+  <br>
+  <a href="https://www.youtube.com/watch?v=XFqS5-m9fPs"><b>Watch the video on YouTube</b></a>
+</p>
+
 ## Why
 
 Two branches can each pass their tests and still break when combined. Without Plyline both merge, and every agent after that builds on a broken branch. With Plyline the second task is merged with the first and checked before the integration branch moves, so its agent finds the break and fixes it.
