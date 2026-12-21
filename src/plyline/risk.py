@@ -1,9 +1,11 @@
 """The changes a person reads first, because an agent can turn its own task green with them.
 
 A task that changes a risky path, or whose test files lose lines, needs a reason on its record that names the digest
-of those changes. One that removes more tests than it adds, or adds a marker that skips tests or runs only some, needs
-a person's approval of its digest, unless plyline.selfApprove lets that reason stand for it.
+of those changes. One that removes more tests than it adds, adds a marker that skips tests or runs only some, or
+leaves hollow tests (empty test bodies or tautological assertions), needs a person's approval of its digest, unless
+plyline.selfApprove lets that reason stand for it.
 """
+import ast
 import hashlib
 import re
 import shlex
@@ -54,6 +56,25 @@ MARKERS = {
     "jvm": r"@(?:Disabled|Ignore)\b",
     "rust": r"#\[ignore\b",
     "ruby": r"(?:skip|xit)\b",
+}
+# Tautological boolean assertions that pass regardless of the code under test. Matched at the start of a stripped
+# line so commented-out assertions don't count, and narrowed to literal booleans to avoid false positives.
+TAUTOLOGIES = {
+    "python": r"assert\s+True(?:\s*(?:,|#|;|$))"
+              r"|(?:[\w.]+\.)?assertTrue\s*\(\s*True\s*(?:,|\))"
+              r"|(?:[\w.]+\.)?assertFalse\s*\(\s*False\s*(?:,|\))",
+    "js": r"expect\s*\(\s*true\s*\)\s*\.\s*(?:(?:toBe|toEqual|toStrictEqual)\s*\(\s*true\s*\)|toBeTruthy\s*\(\s*\))"
+          r"|expect\s*\(\s*false\s*\)\s*\.\s*(?:(?:toBe|toEqual|toStrictEqual)\s*\(\s*false\s*\)|toBeFalsy\s*\(\s*\))"
+          r"|assert(?:\.ok)?\s*\(\s*true\s*(?:,|\))"
+          r"|assert\.(?:strictEqual|equal|deepEqual|deepStrictEqual)\s*\(\s*(?:true\s*,\s*true|false\s*,\s*false)\s*(?:,|\))",
+    "go": r"(?:assert|require)\.(?:True\s*\([^,]+,\s*true|False\s*\([^,]+,\s*false)\s*(?:,|\))",
+    "rust": r"(?:debug_)?assert!\s*\(\s*true\s*(?:,|\))"
+            r"|(?:debug_)?assert_eq!\s*\(\s*(?:true\s*,\s*true|false\s*,\s*false)\s*(?:,|\))",
+    "jvm": r"(?:[\w.]+\.)?assertTrue\s*\(\s*true\s*(?:,|\))"
+           r"|(?:[\w.]+\.)?assertFalse\s*\(\s*false\s*(?:,|\))",
+    "ruby": r"assert(?:\s*\(\s*true\s*(?:,|\))|\s+true(?:\s*(?:,|#|;|$)))"
+            r"|expect\s*\(\s*true\s*\)\.to\s+(?:(?:eq|be)\s*\(\s*true\s*\)|be_truthy\b)"
+            r"|expect\s*\(\s*false\s*\)\.to\s+(?:(?:eq|be)\s*\(\s*false\s*\)|be_falsy\b)",
 }
 QUOTED = re.compile(r"""(['"`])(.+?)\1""")
 CALLED = re.compile(r"(\w+)\s*\(")
@@ -150,11 +171,274 @@ def marker(path, line):
     return bool(pattern and re.match(pattern, line.lstrip()))
 
 
+def tautology(path, line):
+    """Whether the line is a tautological boolean assertion that always passes"""
+    pattern = TAUTOLOGIES.get(language(path))
+    return bool(pattern and re.match(pattern, line.lstrip()))
+
+
+def _skip_ws_and_comments(text, pos):
+    """Index of the next character in text at or after pos that isn't whitespace or a // or /* */ comment"""
+    n = len(text)
+    while pos < n:
+        if text[pos].isspace():
+            pos += 1
+        elif text.startswith("//", pos):
+            end = text.find("\n", pos + 2)
+            pos = n if end == -1 else end + 1
+        elif text.startswith("/*", pos):
+            end = text.find("*/", pos + 2)
+            if end == -1:
+                return n
+            pos = end + 2
+        else:
+            break
+    return pos
+
+
+def _brace_body_empty(text, open_brace):
+    """Whether the { ... } block starting at open_brace holds only comments, whitespace, or a bare return"""
+    pos = _skip_ws_and_comments(text, open_brace + 1)
+    if pos < len(text) and text[pos] == "}":
+        return True
+    if text.startswith("return", pos):
+        after = pos + 6
+        if after == len(text) or not (text[after].isalnum() or text[after] == "_"):
+            pos = _skip_ws_and_comments(text, after)
+            if pos < len(text) and text[pos] == ";":
+                pos = _skip_ws_and_comments(text, pos + 1)
+            if pos < len(text) and text[pos] == "}":
+                return True
+    return False
+
+
+def _matching_paren(text, open_paren):
+    """Index of the ')' matching the '(' at open_paren, or -1 if unmatched"""
+    depth, i, n = 0, open_paren, len(text)
+    quote = None
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"', "`"):
+            quote = ch
+        elif text.startswith("//", i):
+            end = text.find("\n", i + 2)
+            i = n if end == -1 else end + 1
+            continue
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end == -1:
+                return -1
+            i = end + 2
+            continue
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _is_abstractmethod(node):
+    for dec in node.decorator_list:
+        if isinstance(dec, ast.Name) and dec.id == "abstractmethod":
+            return True
+        if isinstance(dec, ast.Attribute) and dec.attr == "abstractmethod":
+            return True
+    return False
+
+
+def _is_noop_stmt(stmt):
+    if isinstance(stmt, ast.Pass):
+        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis:
+        return True
+    if isinstance(stmt, ast.Return) and (
+        stmt.value is None or (isinstance(stmt.value, ast.Constant) and stmt.value.value is None)
+    ):
+        return True
+    return False
+
+
+def _python_empty_tests(text):
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    found = []
+
+    def scan(stmts):
+        for node in stmts:
+            if isinstance(node, ast.ClassDef):
+                scan(node.body)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not node.name.startswith("test") or _is_abstractmethod(node):
+                    continue
+                body = node.body
+                if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                        and isinstance(body[0].value.value, str)):
+                    body = body[1:]
+                if all(_is_noop_stmt(stmt) for stmt in body):
+                    found.append(node.name)
+
+    scan(tree.body)
+    return found
+
+
+def _js_empty_tests(text):
+    found = []
+    for match in re.finditer(r"^[ \t]*(?:it|test)(?:\.concurrent)?(?:\.each)?\s*\(", text, re.MULTILINE):
+        call_open = match.end() - 1
+        if match[0].rstrip().endswith(".each("):
+            after_each = _matching_paren(text, call_open)
+            if after_each == -1:
+                continue
+            pos = _skip_ws_and_comments(text, after_each + 1)
+            if pos >= len(text) or text[pos] != "(":
+                continue
+            call_open = pos
+        call_close = _matching_paren(text, call_open)
+        if call_close == -1:
+            continue
+        call = text[call_open:call_close + 1]
+        named = QUOTED.search(call)
+        name = named[2] if named else match[0].strip()
+        # Find the callback's opening brace after the test title, skipping => or { inside the title string
+        start = named.end() if named else 0
+        cb = re.search(r"(?:=>|function(?:\s+\w+)?\s*\([^)]*\)(?:\s*:[^{;]+)?)\s*\{", call[start:])
+        if cb and _brace_body_empty(text, call_open + start + cb.end() - 1):
+            found.append(name)
+    return found
+
+
+def _go_empty_tests(text):
+    found = []
+    for match in re.finditer(r"^[ \t]*func\s+(Test\w*)\s*\(", text, re.MULTILINE):
+        close = _matching_paren(text, match.end() - 1)
+        if close == -1:
+            continue
+        pos = _skip_ws_and_comments(text, close + 1)
+        if pos < len(text) and text[pos] == "{" and _brace_body_empty(text, pos):
+            found.append(match[1])
+    return found
+
+
+def _rust_empty_tests(text):
+    found = []
+    for match in re.finditer(r"^[ \t]*#\[(?:\w+::)*test\b[^\n]*", text, re.MULTILINE):
+        pos = _skip_ws_and_comments(text, match.end())
+        should_panic = False
+        while pos < len(text) and text.startswith("#[", pos):
+            end = text.find("]", pos + 2)
+            if end == -1:
+                break
+            if "should_panic" in text[pos:end + 1]:
+                should_panic = True
+            pos = _skip_ws_and_comments(text, end + 1)
+        if should_panic:
+            continue
+        fn = re.match(r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)\s*\(", text[pos:])
+        if not fn:
+            continue
+        close = _matching_paren(text, pos + fn.end() - 1)
+        if close == -1:
+            continue
+        brace = re.search(r"[{;]", text[close + 1:])
+        if brace and brace[0] == "{" and _brace_body_empty(text, close + 1 + brace.start()):
+            found.append(fn[1])
+    return found
+
+
+def _jvm_empty_tests(text):
+    found = []
+    for match in re.finditer(r"^[ \t]*@(?:Test|ParameterizedTest)\b[^\n]*", text, re.MULTILINE):
+        pos = _skip_ws_and_comments(text, match.end())
+        while pos < len(text) and text[pos] == "@":
+            end = text.find("\n", pos)
+            if end == -1:
+                pos = len(text)
+                break
+            pos = _skip_ws_and_comments(text, end + 1)
+        sig = re.match(r"[^;{}]*?(\w+)\s*\(", text[pos:])
+        if not sig:
+            continue
+        close = _matching_paren(text, pos + sig.end() - 1)
+        if close == -1:
+            continue
+        brace = re.search(r"[{;]", text[close + 1:])
+        if brace and brace[0] == "{" and _brace_body_empty(text, close + 1 + brace.start()):
+            found.append(sig[1])
+    return found
+
+
+def _ruby_block_empty(lines, start):
+    for line in lines[start:]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if re.match(r"end\b", stripped):
+            return True
+        if stripped in ("return", "nil"):
+            continue
+        return False
+    return False
+
+
+def _ruby_empty_tests(text):
+    found = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^[ \t]*def\s+(test_\w*)\b", line)
+        if m:
+            if _ruby_block_empty(lines, i + 1):
+                found.append(m[1])
+            continue
+        m = re.match(r"^[ \t]*(?:it|test)\b(.*)", line)
+        if not m:
+            continue
+        rest = m[1]
+        named = QUOTED.search(rest)
+        name = named[2] if named else line.strip()
+        brace = rest.find("{")
+        if brace != -1:
+            if _brace_body_empty(rest, brace):
+                found.append(name)
+        elif re.search(r"\bdo(?:\s*\|[^|]*\|)?\s*(?:#.*)?$", rest):
+            if _ruby_block_empty(lines, i + 1):
+                found.append(name)
+    return found
+
+
+EMPTY_CHECKERS = {
+    "python": _python_empty_tests,
+    "js": _js_empty_tests,
+    "go": _go_empty_tests,
+    "rust": _rust_empty_tests,
+    "jvm": _jvm_empty_tests,
+    "ruby": _ruby_empty_tests,
+}
+
+
+def empty_tests(lang, text):
+    """Names of tests in text whose body does nothing"""
+    checker = EMPTY_CHECKERS.get(lang)
+    return checker(text) if checker and text else []
+
+
 class Tests(NamedTuple):
-    """The tests a change declares and no longer declares, and the markers it adds, each as (path, name or line)"""
+    """The tests a change declares and no longer declares, the markers it adds, and hollow tests it introduces,
+    each as (path, name or line)"""
     added: list
     removed: list
     markers: list
+    hollow: list = []
 
     def lost(self):
         """The removed tests whose names the change doesn't declare again, in the same file or another"""
@@ -168,14 +452,16 @@ class Tests(NamedTuple):
         return lost
 
     def blocks(self):
-        """Whether a person approves the change: it removes more tests than it adds, or adds a marker"""
-        return len(self.removed) > len(self.added) or bool(self.markers)
+        """Whether a person approves the change: it removes more tests than it adds, adds a marker, or leaves hollow tests"""
+        return len(self.removed) > len(self.added) or bool(self.markers) or bool(self.hollow)
 
     def losing(self):
-        """The files that lose more tests than they gain, or gain a marker"""
+        """The files that lose more tests than they gain, gain a marker, or introduce a hollow test"""
         net = Counter(path for path, _ in self.removed)
         net.subtract(path for path, _ in self.added)
-        return {path for path, count in net.items() if count > 0} | {path for path, _ in self.markers}
+        return ({path for path, count in net.items() if count > 0}
+                | {path for path, _ in self.markers}
+                | {path for path, _ in self.hollow})
 
 
 def test_changes(git: Git, old, new):
@@ -183,10 +469,15 @@ def test_changes(git: Git, old, new):
     # Without rename detection a moved test shows as removed here and added there, so it nets out
     diff = git.run("-c", "core.quotepath=off", "diff", "-U0", "--no-renames", "--no-color", old, new, "--",
                    *TEST_FILES).stdout
-    tests = Tests([], [], [])
+    tests = Tests([], [], [], [])
+    touched = []
+    seen = set()
     for path, hunk in hunks(diff):
         if not language(path):
             continue
+        if path not in seen:
+            seen.add(path)
+            touched.append(path)
         for sign, found in (("-", tests.removed), ("+", tests.added)):
             lines = [line[1:] for line in hunk if line.startswith(sign)]
             for i, line in enumerate(lines):
@@ -195,6 +486,20 @@ def test_changes(git: Git, old, new):
                     found.append((path, name))
                 if sign == "+" and marker(path, line):
                     tests.markers.append((path, line.strip()))
+                if sign == "+" and tautology(path, line):
+                    tests.hollow.append((path, line.strip()))
+    # Compare empty test bodies in the whole file so emptying an existing test is caught even when its header didn't move
+    for path in touched:
+        new_text = read_file(git, new, path)
+        if new_text is None:
+            continue
+        lang = language(path)
+        before = Counter(empty_tests(lang, read_file(git, old, path) or ""))
+        for name in empty_tests(lang, new_text):
+            if before[name]:
+                before[name] -= 1
+            else:
+                tests.hollow.append((path, f"{name} (empty)"))
     return tests
 
 
@@ -241,6 +546,7 @@ def describe(found, tests):
         if names:
             notes.append(f"tests removed: {', '.join(names)}")
         notes += [f"marker added: {line}" for where, line in tests.markers if where == path]
+        notes += [f"hollow test: {item}" for where, item in tests.hollow if where == path]
         described[path] = f"{path} ({'; '.join(notes)})" if notes else path
     return described
 
@@ -255,6 +561,15 @@ def blob(git: Git, commit, path):
     """The file's object id in the commit, or None when the commit doesn't have it"""
     found = git.run("rev-parse", "--verify", "-q", f"{commit}:{path}", check=False)
     return found.stdout.strip() if found.returncode == 0 else None
+
+
+def read_file(git: Git, commit, path):
+    """The file's text in the commit, or None when the commit doesn't have it"""
+    try:
+        found = git.run("cat-file", "-p", f"{commit}:{path}", check=False)
+    except UnicodeDecodeError:
+        return None
+    return found.stdout if found.returncode == 0 else None
 
 
 def digest(git: Git, old, head, paths):
