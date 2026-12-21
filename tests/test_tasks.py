@@ -1,4 +1,5 @@
 """start, status, list and init: registering tasks so agents see who is doing what"""
+import re
 import time
 from pathlib import Path
 
@@ -180,6 +181,28 @@ class TasksTest(PlylineTest):
 
     def test_list_says_when_nothing_is_in_progress(self):
         self.assertExit(self.plyline(self.main, "list"), 0, "nothing in progress")
+
+    def test_list_with_a_branch_shows_each_update_of_its_record_oldest_first(self):
+        worktree = self.start("feat/search")
+        self.assertExit(self.plyline(worktree, "status", "writing tests"), 0)
+        self.assertExit(self.plyline(worktree, "status", "--risk", "1a2b3c4d tests renamed"), 0)
+        self.assertExit(self.plyline(worktree, "status", "waiting: approval"), 0)
+        # Another machine sees the same history, which is what the history is for
+        other = self.main if self.SELF else self.clone("other")
+        result = self.plyline(other, "list", "feat/search")
+        self.assertExit(result, 0, "Task feat/search")
+        entries = [line for line in result.out.splitlines() if re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} ", line)]
+        self.assertEqual(len(entries), 4, result.out)
+        self.assertIn("scope: scope of feat/search", entries[0])
+        self.assertIn(f"base: {BASE}", entries[0])
+        self.assertIn("status: started", entries[0])
+        self.assertTrue(entries[1].endswith("status: writing tests"), entries[1])
+        self.assertTrue(entries[2].endswith("risk: 1a2b3c4d tests renamed"), entries[2])
+        self.assertTrue(entries[3].endswith("status: waiting: approval"), entries[3])
+
+    def test_list_with_a_branch_that_isnt_a_task_ends_with_1(self):
+        self.start("feat/search")
+        self.assertExit(self.plyline(self.main, "list", "feat/nope"), 1, "no task is registered for feat/nope")
 
     def test_init_writes_the_settings_and_rules_prints_the_rules(self):
         fresh = self.tmp / "fresh"

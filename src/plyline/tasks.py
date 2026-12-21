@@ -143,6 +143,26 @@ def idle_text(seconds):
     return f"{int(seconds // 3600)}h" if seconds >= 3600 else f"{int(seconds // 60)}m"
 
 
+def history(git: Git, branch):
+    """Each version of the task's record, oldest first, with only the fields that version changed"""
+    ref = f"{WORK}{branch}"
+    sha = git.remote_sha(ref)
+    if sha is None:
+        raise Stop(1, f"no task is registered for {branch}")
+    git.fetch(ref)
+    lines = []
+    previous = {}
+    for version in git.out("rev-list", "--reverse", sha).split():
+        record = Record.parse(git.message(version))
+        if not lines:
+            lines.append(f"{branch}: {record.title}")
+        changed = {key: value for key, value in record.fields.items() if previous.get(key) != value}
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(git.commit_time(version)))
+        lines.append(f"{when} {'; '.join(f'{key}: {value}' for key, value in changed.items())}")
+        previous = record.fields
+    print("\n".join(lines))
+
+
 def list_tasks(git: Git, settings: Settings):
     refs = git.remote_refs(f"{WORK}*", f"{LOCKS}*", "refs/heads/*")
     works = sorted(ref for ref in refs if ref.startswith(WORK))

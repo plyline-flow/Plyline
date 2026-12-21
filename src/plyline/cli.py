@@ -60,7 +60,8 @@ def build_parser():
                                           " for the changes plyline wait listed with this digest")
 
     commands.add_parser("drop", help="give up the task in this worktree: delete its branch and record")
-    commands.add_parser("list", help="show who is doing what, and which tasks stalled")
+    listing = commands.add_parser("list", help="show who is doing what, and which tasks stalled")
+    listing.add_argument("branch", nargs="?", help="show each update of this task's record instead, oldest first")
     commands.add_parser("wait", help="merge the task in this worktree into its base once the checks pass")
 
     send = commands.add_parser("deliver", help="list what the integration branch brings, to send it on")
@@ -171,7 +172,10 @@ def main(argv=None):
         elif args.command == "drop":
             tasks.drop(git, tasks.current_task(git))
         elif args.command == "list":
-            tasks.list_tasks(git, settings)
+            if args.branch:
+                tasks.history(git, args.branch)
+            else:
+                tasks.list_tasks(git, settings)
             update.notice(settings)
         elif args.command == "wait":
             return wait.run(git, settings)
