@@ -1,11 +1,11 @@
 name: ci
 on:
-  # A version of beta on its way into main; draft PRs skip CI until marked ready for review
+  # A version of plyline/beta on its way into main; draft PRs skip CI until marked ready for review
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  # scripts/ci-check.sh pushes the merge plyline wait is checking to such a branch, and beta moves to that commit
-  # only if this run passes. beta itself runs nothing: every commit on it already ran here
+  # scripts/ci-check.sh pushes the merge plyline wait is checking to such a branch, and plyline/beta moves to that
+  # commit only if this run passes. plyline/beta itself runs nothing: every commit on it already ran here
   push:
     branches: ["plyline-try/**"]
 
@@ -83,11 +83,11 @@ jobs:
           if grep -v '^success' legs; then exit 1; fi
         env:
           GH_TOKEN: ${{ github.token }}
-      # A PR into main must be a version of beta: gh pr create without --base aims at main
+      # A PR into main must be a version of plyline/beta: gh pr create without --base aims at main
       - if: github.event_name == 'pull_request' && github.base_ref == 'main'
         run: |
-          extra=$(gh api "repos/$GITHUB_REPOSITORY/compare/beta...$HEAD" --jq .ahead_by)
-          echo "Commits in this PR that are not on beta: $extra"
+          extra=$(gh api "repos/$GITHUB_REPOSITORY/compare/plyline/beta...$HEAD" --jq .ahead_by)
+          echo "Commits in this PR that are not on plyline/beta: $extra"
           test "$extra" = 0
         env:
           GH_TOKEN: ${{ github.token }}

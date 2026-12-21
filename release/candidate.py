@@ -1,4 +1,4 @@
-"""candidate.py [commit]: checks a commit, origin/beta by default, can go out as a release or a release candidate.
+"""candidate.py [commit]: checks a commit, origin/plyline/beta by default, can go out as a release or a release candidate.
 
 VERSION must be X.Y.Z, or X.Y.ZrcN for a release candidate, above the newest v* tag and not on PyPI yet. The sdist and the wheel are then built from the
 commit with the builder release.yml uses, the wheel's description must have only links that work on PyPI, each is
@@ -67,7 +67,7 @@ def main():
     args = sys.argv[1:]
     if len(args) > 1:
         sys.exit(__doc__.splitlines()[0])
-    commit = args[0] if args else "origin/beta"
+    commit = args[0] if args else "origin/plyline/beta"
     git("fetch", "-q", "--tags", "origin")
     sha = git("rev-parse", "--verify", f"{commit}^{{commit}}").strip()
     version = version_in(show(sha, INIT))
