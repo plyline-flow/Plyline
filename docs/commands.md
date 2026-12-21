@@ -47,7 +47,7 @@ The merge commit's message holds the task's title, scope, reason, approval and t
 | 4 | Timed out after `plyline.timeout` | Tells the person |
 | 5 | The branch conflicts with the integration branch | Merges the integration branch into its own, resolves, tests, pushes and waits again |
 | 8 | Plyline couldn't go on; the message says why, such as a branch that isn't a registered task, uncommitted changes, commits on the remote branch the worktree lacks, a push of the task's commits the remote refused (its reason follows), a merge that failed without a conflict (git's output follows), a shallow clone, a git older than 2.31, no check set, or an integration branch the remote protects from pushes | Fixes what the message names, or tries once more and then tells the person |
-| 10 | The task loses tests or adds markers that skip tests, and no person approved that. It doesn't come up while `plyline.selfApprove` is true: the reason asked for with 11 then stands for the approval | Undoes it, or asks the person to approve |
+| 10 | The task loses tests, adds markers that skip tests, or leaves hollow tests (empty test bodies or tautological boolean assertions), and no person approved that. While `plyline.selfApprove` is true, the reason asked for with 11 stands for lost tests and skip markers, but hollow tests still stop here for a person | Undoes it, or asks the person to approve |
 | 11 | The task changes risky files and its record has no reason for that | Undoes it, or writes the reason |
 
 The other commands end with 0 when they did what they were asked, 1 when the request can't be done, such as a branch name already taken, no task registered for the branch or, for `start`, an integration branch that doesn't exist, and 8 when Plyline itself failed or can't reach the remote. `plyline rules` gives the agents the full instructions for each code.
@@ -57,7 +57,7 @@ The other commands end with 0 when they did what they were asked, 1 when the req
 Before it waits for the lock, `plyline wait` looks at what the task itself changes. An agent can turn its own task green by changing the tests or the files the checks run, so these changes go on record, and the plainest of them wait for a person.
 
 - Changes to the risky paths, to repo files a check command names (such as `scripts/gate.sh` in `bash scripts/gate.sh`), and test files that lose lines need a reason. The agent writes it with `plyline status --risk "<digest> <reason>"`, where the digest covers exactly those changes; `wait` ends with 11 until it does. When the task also needs a person's approval (next point), the 11 message lists the tests and prints the approve commands, so the agent can write the reason and ask you in the same turn. Folders a command names, such as `tests` in `-s tests`, don't count. Files a script reads without the command naming them aren't found either: add them to `plyline.riskPath`.
-- A task that removes more tests than it adds, or adds a marker that skips tests or runs only some, needs a person's approval as well; `wait` ends with 10 until then. `wait` lists the tests lost and the markers added, and the agent passes them on to you. Approve in either of two ways:
+- A task that removes more tests than it adds, adds a marker that skips tests or runs only some, or leaves hollow tests (empty test bodies such as `pass` / `...` / `{}`, or tautological boolean assertions such as `assert True` / `expect(true).toBe(true)`) needs a person's approval as well; `wait` ends with 10 until then. `wait` lists the tests lost, markers added and hollow tests, and the agent passes them on to you. Approve in either of two ways:
   - Tell the agent in the conversation. It runs `plyline approve <branch> --digest <digest>` with the digest `wait` printed, which records your yes for exactly the changes you were shown: if the task changes them again, the digest no longer matches and nothing is recorded. The merge commit and `plyline deliver` mark such an approval `relayed by an agent`.
   - Run `plyline approve <branch>` at a terminal yourself: it lists the same changes and asks for a yes. Without `--digest` it refuses to run without a terminal and ends with 1.
 
@@ -65,13 +65,14 @@ Before it waits for the lock, `plyline wait` looks at what the task itself chang
 - The digests leave out what the task merges in from its integration branch, so neither a reason nor an approval has to be given again after that branch moves. A further change to those files needs both again.
 - Reverts are checked like any other change.
 
-Tests are counted in Python, JavaScript and TypeScript, Go, Rust, Ruby, Java and Kotlin. Test files in other languages only need a reason when they lose lines.
+Tests and hollow test checks cover Python, JavaScript and TypeScript, Go, Rust, Ruby, Java and Kotlin. Test files in other languages only need a reason when they lose lines.
 
 ### Letting agents approve lost tests
 
-When nobody is there to approve, such as with agents that run for hours or from a board, a task that ends with 10 stays where it is until you come back, and so does every task that depends on it. `plyline init --self-approve` sets `plyline.selfApprove` to true, and the reason the agent writes for those changes then stands for your approval:
+When nobody is there to approve, such as with agents that run for hours or from a board, a task that ends with 10 stays where it is until you come back, and so does every task that depends on it. `plyline init --self-approve` sets `plyline.selfApprove` to true, and the reason the agent writes for removed tests or skip markers then stands for your approval:
 
-- `wait` no longer ends with 10. A task that removes more tests than it adds, or adds a marker, still ends with 11 until its record has a reason with the digest of those changes. The message lists the tests and markers and tells the agent to say, for each removed test, which test replaces it or that none does, and for each marker why the test can't run.
+- `wait` no longer ends with 10 for removed tests or skip markers. A task that removes more tests than it adds, or adds a marker, still ends with 11 until its record has a reason with the digest of those changes. The message lists the tests and markers and tells the agent to say, for each removed test, which test replaces it or that none does, and for each marker why the test can't run.
+- Hollow tests (empty test bodies or tautological boolean assertions) are **never** self-approved: `wait` still ends with 10 even with `plyline.selfApprove` on, so an unattended agent must replace them with real assertions or remove them rather than waving them through.
 - The merge commit records the approval as `self-approved by the task's agent`. `plyline deliver` marks the merge `[self-approved]` and counts it in its first line, with the reason and the tests removed below it.
 - An approval you gave anyway, at a terminal or through the agent, is recorded as yours.
 
@@ -164,19 +165,37 @@ Checks get these environment variables:
 
 They run in a worktree kept for each integration branch, `<repo>-worktrees/_gate/<base>`, where files git ignores survive between merges, so installed dependencies and build caches are reused. That includes ignored files left by a task whose checks failed and that didn't merge, so a check that needs a clean state cleans what it needs first, for example with `git clean -fdX <path>`. The lock is held while they run, so write checks that install dependencies only when they changed. Each check's output goes to a log under the repo's `.git/plyline/logs/`.
 
-For Python, keep a venv in the gate worktree, which survives because `.venv` is ignored. `uv pip install` does almost nothing when the requirements are already met:
+Each check command runs without a shell. It is split into arguments at spaces, keeping what double quotes hold together, and on Linux and macOS also single quotes and backslashes, as a shell would; `$VAR` and `%VAR%` stay as written. A check with `&&`, `||`, `|`, `;`, `<` or `>` outside quotes fails at once, with exit code 2, rather than passing them to the program as arguments, which could let a check pass without running all its steps. Give each step its own `--check`, which run in order, or keep a multi-step check in a script in the repo, such as `bash scripts/check.sh`. On Windows, a program that is a `.cmd` or `.bat` file, such as `npm`, still runs through `cmd.exe`, which acts on `&`, `|`, `<`, `>`, `^`, `%` and `"` even inside quotes, so a check fails at once when that program's arguments hold one of them; put such a step in a script.
+
+For Python, keep a venv in the gate worktree, which survives because `.venv` is ignored. `uv pip install` does almost nothing when the requirements are already met (`scripts/check.sh`):
 
 ```bash
-plyline init --check '{ [ -x .venv/bin/python ] || uv venv -q; } && uv pip install -q -p .venv -r requirements.txt && .venv/bin/python -m pytest -q'
+#!/usr/bin/env bash
+set -euo pipefail
+[ -x .venv/bin/python ] || uv venv -q
+uv pip install -q -p .venv -r requirements.txt
+.venv/bin/python -m pytest -q
 ```
 
-For Node, keep a copy of the lockfile in `node_modules`, and run `npm ci` only when the lockfile differs from it:
+For Node, keep a copy of the lockfile in `node_modules`, and run `npm ci` only when the lockfile differs from it (`scripts/check.sh`):
 
 ```bash
-plyline init --check '{ cmp -s package-lock.json node_modules/.plyline-lock || { npm ci && cp package-lock.json node_modules/.plyline-lock; }; } && npm test'
+#!/usr/bin/env bash
+set -euo pipefail
+if ! cmp -s package-lock.json node_modules/.plyline-lock; then
+  npm ci
+  cp package-lock.json node_modules/.plyline-lock
+fi
+npm test
 ```
 
-A long check is easier to keep in a script in the repo, such as `bash scripts/check.sh`. The script is then a file the check names, so a task that changes it needs a reason, see [Reasons and approvals](#reasons-and-approvals). The same goes for any file written in the command, such as `requirements.txt` and `package-lock.json` above, so a dependency bump needs one too. A script keeps those out of the command: files it reads without the command naming them don't count.
+Then point `plyline init` at the script:
+
+```bash
+plyline init --check "bash scripts/check.sh"
+```
+
+The script is then a file the check names, so a task that changes it needs a reason, see [Reasons and approvals](#reasons-and-approvals). Files the script reads without the command naming them (such as `requirements.txt` or `package-lock.json`) don't count, so a dependency bump doesn't require one unless you add them to `plyline.riskPath`.
 
 With `plyline.remote` set to `.`, git won't move a branch that a worktree has checked out, so keep the integration branch checked out nowhere.
 

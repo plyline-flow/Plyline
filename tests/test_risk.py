@@ -1,9 +1,11 @@
 """Changes an agent could turn a task green with: they need a reason on record, or a person's approval"""
 import os
 import re
+import sys
 import time
+import unittest
 
-from support import BASE, JS_TESTS, PYTHON, TESTS, LockHolder, PlylineTest, git, write
+from support import BASE, JS_TESTS, PYTHON, SRC, TESTS, LockHolder, PlylineTest, git, write
 
 FEATURE = {"feature_x.py": "def main(): pass\n"}
 WORKFLOW = {".github/workflows/ci.yml": "on: push\n"}
@@ -232,6 +234,68 @@ class RiskTest(Reasons, PlylineTest):
         git(self.main, "config", "plyline.selfApprove", "maybe")
         self.assertExit(self.plyline(self.main, "list"), 8, "plyline.selfApprove")
 
+    def test_emptying_an_existing_test_or_replacing_a_lost_test_with_an_empty_one_needs_a_person(self):
+        emptied = TESTS.replace("self.assertEqual(1, 1)", "pass", 1)
+        replaced = DROP_THREE + "    def test_placeholder(self):\n        ...\n\n"
+        for name, content, shown in (
+            ("empty-existing", emptied, "test_one (empty)"),
+            ("replace-empty", replaced, "test_placeholder (empty)"),
+        ):
+            worktree = self.start(name, {"test_lib.py": content})
+            self.give_reason(worktree)
+            self.assertExit(self.plyline(worktree, "wait"), 10, shown)
+
+    def test_a_tautological_assertion_in_python_or_js_needs_a_person(self):
+        py_taut = TESTS + "    def test_four(self):\n        assert True\n\n"
+        js_taut = JS_TESTS + 'it("always", () => {\n  expect(true).toBe(true)\n})\n'
+        for name, files, shown in (
+            ("py-taut", {"test_lib.py": py_taut}, "assert True"),
+            ("js-taut", {"web/sum.test.js": js_taut}, "expect(true).toBe(true)"),
+        ):
+            worktree = self.start(name, files)
+            self.give_reason(worktree)
+            self.assertExit(self.plyline(worktree, "wait"), 10, shown)
+
+    def test_with_self_approve_on_a_hollow_test_still_needs_a_person(self):
+        self.self_approve()
+        taut = TESTS + "    def test_four(self):\n        self.assertTrue(True)\n\n"
+        worktree = self.start("hollow-self", {"test_lib.py": taut})
+        stopped = self.plyline(worktree, "wait")
+        self.assertExit(stopped, 11, "Hollow tests:\n  test_lib.py: self.assertTrue(True)")
+        self.assertIn("plyline.selfApprove doesn't cover hollow tests", stopped.out)
+        self.assertIn("plyline approve hollow-self", stopped.out)
+        self.assertExit(self.plyline(worktree, "status", "--risk", f"{digest_in(stopped)} smoke placeholder"), 0)
+        blocked = self.plyline(worktree, "wait")
+        self.assertExit(blocked, 10, "plyline.selfApprove doesn't cover hollow tests")
+        # A person can still explicitly approve it as an escape hatch, and deliver records it as theirs
+        digest = re.search(r"plyline approve hollow-self --digest ([0-9a-f]{8})", blocked.out)[1]
+        self.assertExit(self.plyline(worktree, "approve", "hollow-self", "--digest", digest), 0)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        message = git(self.store, "log", "-1", "--format=%B", BASE)
+        self.assertRegex(message, rf"approved: {digest} \(1 hollow test\) by \S+ relayed by an agent")
+        self.assertNotIn("self-approved", message)
+        delivered = self.plyline(self.main, "deliver", "--into", "main").out
+        self.assertNotIn("[self-approved]", delivered)
+        self.assertIn("hollow test: self.assertTrue(True)", delivered)
+
+    def test_legitimate_assertions_comments_and_untouched_empty_tests_do_not_trigger_hollow_checks(self):
+        # Seed a pre-existing empty test on the base branch so later tasks touching other tests aren't blamed for it
+        with_old_empty = TESTS + "    def test_legacy_stub(self):\n        pass\n\n"
+        write(self.main, {"test_lib.py": with_old_empty}, "seed a pre-existing empty test")
+        if self.SELF:
+            git(self.main, "branch", "-f", BASE, "HEAD")
+        else:
+            git(self.main, "push", "-q", "origin", f"HEAD:{BASE}")
+        added = (with_old_empty
+                 + "    def test_real(self):\n"
+                 + "        # assert True\n"
+                 + "        result = True\n"
+                 + "        assert True == result\n"
+                 + "        self.assertTrue(True and result)\n\n")
+        js_added = JS_TESTS + 'it("handles => { in title", () => {\n  const ok = true\n  expect(ok).toBe(true)\n})\n'
+        worktree = self.start("real-tests", {"test_lib.py": added, "web/sum.test.js": js_added})
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+
 
 if hasattr(os, "openpty"):
     class ApprovalTest(Reasons, PlylineTest):
@@ -290,3 +354,150 @@ if hasattr(os, "openpty"):
 
 class RiskInOneRepoTest(RiskTest):
     SELF = True
+
+
+class HollowUnitTest(unittest.TestCase):
+    """Direct unit tests for empty test body and tautology detection across supported languages"""
+
+    @classmethod
+    def setUpClass(cls):
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
+        from plyline import risk
+        cls.risk = risk
+
+    def test_empty_tests_across_languages(self):
+        py = '''
+from abc import abstractmethod
+
+class T:
+    def test_pass(self):
+        pass
+
+    def test_doc_only(self):
+        """Does nothing."""
+
+    def test_return(self):
+        return None
+
+    @abstractmethod
+    def test_contract(self):
+        pass
+
+    def test_raises(self):
+        raise NotImplementedError
+
+    def test_real(self):
+        def test_local_stub():
+            pass
+        assert callable(test_local_stub)
+'''
+        self.assertEqual(self.risk.empty_tests("python", py), ["test_pass", "test_doc_only", "test_return"])
+
+        js = '''
+it("empty arrow", () => {})
+test("commented", async () => {
+  // nothing here
+})
+it("bare return", function() { return; })
+it("helper ref", sharedHelper)
+it("expression", () => expect(f()).toBe(1))
+it("real => { in title", () => { expect(f()).toBe(1) })
+'''
+        self.assertEqual(self.risk.empty_tests("js", js), ["empty arrow", "commented", "bare return"])
+
+        go = '''
+func TestEmpty(t *testing.T) {}
+func TestCommented(t *testing.T) {
+    // todo
+    return
+}
+func TestReal(t *testing.T) {
+    if f() != 1 { t.Fatal("bad") }
+}
+'''
+        self.assertEqual(self.risk.empty_tests("go", go), ["TestEmpty", "TestCommented"])
+
+        rs = '''
+#[test]
+fn empty_rs() {}
+
+#[tokio::test]
+async fn commented_rs() { /* todo */ }
+
+#[test]
+#[should_panic]
+fn panic_expected() {}
+
+#[test]
+fn real_rs() { assert_eq!(f(), 1); }
+'''
+        self.assertEqual(self.risk.empty_tests("rust", rs), ["empty_rs", "commented_rs"])
+
+        jvm = '''
+@Test
+void emptyJava() {}
+
+@ParameterizedTest
+@ValueSource(ints = {1})
+fun emptyKotlin(x: Int) { /* noop */ }
+
+@Test
+abstract void contractMethod();
+
+@Test
+void realJava() { assertEquals(1, f()); }
+'''
+        self.assertEqual(self.risk.empty_tests("jvm", jvm), ["emptyJava", "emptyKotlin"])
+
+        rb = '''
+def test_empty
+end
+
+it "empty do" do
+  # comment
+end
+
+it "empty braces" {}
+
+it "real" do
+  expect(f).to eq(1)
+end
+'''
+        self.assertEqual(self.risk.empty_tests("ruby", rb), ["test_empty", "empty do", "empty braces"])
+
+    def test_tautologies_across_languages(self):
+        positives = [
+            ("test_a.py", "    assert True"),
+            ("test_a.py", "    assert True, 'ok'"),
+            ("test_a.py", "    self.assertTrue(True)"),
+            ("test_a.py", "    self.assertFalse(False, 'msg')"),
+            ("a.test.ts", "  expect(true).toBe(true)"),
+            ("a.test.js", "  expect(false).toBeFalsy()"),
+            ("a.test.js", "  assert.ok(true)"),
+            ("a_test.go", "  assert.True(t, true)"),
+            ("a_test.go", "  require.False(t, false)"),
+            ("tests/a.rs", "    assert!(true);"),
+            ("tests/a.rs", "    assert_eq!(false, false);"),
+            ("FooTest.java", "    Assertions.assertTrue(true);"),
+            ("spec/a_spec.rb", "  expect(true).to be_truthy"),
+            ("spec/a_spec.rb", "  assert true"),
+        ]
+        for path, line in positives:
+            self.assertTrue(self.risk.tautology(path, line), f"expected tautology: {path}: {line}")
+
+        negatives = [
+            ("test_a.py", "    # assert True"),
+            ("test_a.py", "    assert True == result"),
+            ("test_a.py", "    assert True in flags"),
+            ("test_a.py", "    self.assertTrue(True and ok)"),
+            ("test_a.py", "    self.assertEqual(1, 1)"),
+            ("a.test.ts", "  // expect(true).toBe(true)"),
+            ("a.test.ts", "  expect(result).toBe(true)"),
+            ("a_test.go", "  assert.True(t, got)"),
+            ("tests/a.rs", "    assert!(true == ok);"),
+            ("FooTest.java", "    assertTrue(actual);"),
+            ("spec/a_spec.rb", "  assert true == actual"),
+        ]
+        for path, line in negatives:
+            self.assertFalse(self.risk.tautology(path, line), f"unexpected tautology: {path}: {line}")

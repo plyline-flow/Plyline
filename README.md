@@ -155,6 +155,7 @@ It lists each task merged since the branch forked from the remote's default bran
 - [Ways to run your agents](docs/dispatch.md): one agent per task, a lead with subagents, or a board
 - [Across several repos](docs/multi-repo.md): a check against the other repo, or an umbrella repo
 - [CI as a check](docs/ci.md): letting GitHub Actions or GitLab CI decide
+- [Server-side guardrails](docs/server-guardrails.md): optional GitHub rulesets, GitLab branch protection and Git `pre-receive` hooks
 - [Moving from the scripts](docs/upgrading.md): for repos that ran Plyline's scripts in `plyline/`
 - [Status and tests](docs/status.md)
 
