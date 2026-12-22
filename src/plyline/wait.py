@@ -14,6 +14,7 @@ from . import gate as gates
 from .approval import APPROVALS, Vetted
 from .errors import Stop
 from .git import Git, GitError, Push
+from .guard import invalid_checks
 from .lock import Lock
 from .settings import NO_CHECK, Settings
 from .tasks import WORK, Record, clear_carried, current_task
@@ -80,6 +81,14 @@ class Waiter:
         if NO_CHECK in self.settings.checks and not self.settings.unchecked:
             raise Stop(8, f"plyline.check holds {NO_CHECK}, which means no check, beside other checks; keep one or the"
                           f" other: plyline init --check \"<command>\" or plyline init --no-check")
+        invalid = invalid_checks(self.settings.checks)
+        if invalid:
+            raise Stop(8, "\n  ".join(["plyline.check holds a command that can't run as written:", *invalid])
+                       + '\nplyline init --check "<command>" corrects it. That replaces every check, so it takes one'
+                         " --check for each check to keep.",
+                       [f"Next: {TELL} which check is wrong and why, and ask them to correct it with plyline init"
+                        " --check. Don't change the setting yourself, and leave your task as it is; run plyline"
+                        " wait again once they say it's corrected."])
         if self.git.out("rev-parse", "--is-shallow-repository") == "true":
             raise Stop(8, "this clone is shallow, so the task's changes can't be compared with its base:"
                           " run git fetch --unshallow")
@@ -349,7 +358,8 @@ def run(git: Git, settings: Settings):
         waiter = Waiter(git, settings, os.getcwd())
         code = waiter.wait()
     except Stop as stop:
-        raise Stop(stop.code, "\n".join([stop.message, *next_steps(stop.code, waiter)]))
+        steps = stop.next_steps or next_steps(stop.code, waiter)
+        raise Stop(stop.code, "\n".join([stop.message, *steps]))
     except (GitError, ValueError) as error:
         # Worded as the cli words a failure it catches, so the steps can follow it
         raise Stop(FAILED, "\n".join([f"plyline failed: {error}", *next_steps(FAILED, waiter)]))

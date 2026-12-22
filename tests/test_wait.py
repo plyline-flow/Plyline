@@ -2,7 +2,7 @@
 import subprocess
 from pathlib import Path
 
-from support import BASE, CORE, PYTHON, PlylineTest, git, identify, plyline_command, write
+from support import BASE, CHECK_COMMAND, CORE, PYTHON, LockHolder, PlylineTest, git, identify, plyline_command, write
 
 # A renames f to g; D calls f; C changes the line A changes; B touches nothing the others do
 A = {"lib.py": "def g(): return 1\n", "feature_core.py": CORE.replace("lib.f()", "lib.g()")}
@@ -165,6 +165,33 @@ class WaitTest(PlylineTest):
         worktree = self.start("mixed", B)
         self.assertExit(self.plyline(worktree, "wait"), 8, "none")
         self.assertEqual(self.sha(f"refs/heads/{BASE}"), seeded)
+
+    def test_a_malformed_check_ends_with_8_before_the_push_and_sends_the_agent_to_the_person(self):
+        worktree = self.start("task", B)
+        write(worktree, {"feature_more.py": "def main(): pass\n"}, "committed, not pushed")
+        refs = self.refs()
+        for check, why in (("true && true", "'&&' is shell syntax"), ('python "unclosed', "No closing quotation"),
+                           ("", "empty check command")):
+            with self.subTest(check=check):
+                git(self.main, "config", "--replace-all", "plyline.check", CHECK_COMMAND)
+                git(self.main, "config", "--add", "plyline.check", check)
+                result = self.plyline(worktree, "wait")
+                self.assertExit(result, 8, why)
+                self.assertIn(repr(check), result.out)
+                self.assertNotIn(repr(CHECK_COMMAND), result.out)
+                self.assertIn("plyline init --check", result.out)
+                self.assertIn("tell the person who gave you the task", result.out.splitlines()[-1])
+                self.assertIn("Don't change", result.out.splitlines()[-1])
+                self.assertNotIn("yours to fix", result.out)
+                self.assertNotIn("once more", result.out)
+                self.assertEqual(self.refs(), refs)
+
+    def test_a_malformed_check_doesnt_wait_for_a_lock_someone_else_holds(self):
+        worktree = self.start("task", B)
+        git(self.main, "config", "plyline.check", "true && true")
+        git(self.main, "config", "plyline.timeout", "3")
+        with LockHolder(self.store):
+            self.assertExit(self.plyline(worktree, "wait"), 8, "'&&' is shell syntax")
 
     def test_a_push_during_the_check_is_merged_too_never_lost(self):
         # The check pushes another commit to the branch the first time it runs, as an agent still at work would

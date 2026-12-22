@@ -7,6 +7,7 @@ from pathlib import Path
 from . import VERSION, agent_section, approval, deliver, hook, settings as settings_module, tasks, update, wait
 from .errors import Stop
 from .git import Git, GitError
+from .guard import invalid_checks
 
 # Exit code for anything plyline itself can't do, so an agent never mistakes it for a red check (2)
 FAILED = 8
@@ -73,6 +74,9 @@ def build_parser():
 
 
 def init(git: Git, args):
+    invalid = invalid_checks(args.check)
+    if invalid:
+        raise Stop(1, "\n  ".join(["plyline init wrote nothing, since a --check can't run as written:", *invalid]))
     # Only the first init adds the section, so deleting it is how a person says they don't want it
     first = not git.run("config", "--get-regexp", r"^plyline\.", check=False).stdout.strip()
     first_check = not git.config_all("plyline.check") and args.check
