@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from . import approval, deliver
+from . import approval, deliver, newer
 from . import gate as gates
 from .approval import APPROVALS, Vetted
 from .errors import Stop
@@ -200,9 +200,10 @@ class Waiter:
         record = self.record(refs)
         message = merge_message(self.branch, self.base, record, self.vetted, self.settings.checks)
         with gates.Gate(self.git, self.base) as gate:
-            merged = gate.merge(base_sha, head, message)
+            merged, conflicts = gate.merge(base_sha, head, message)
             if merged is None:
-                raise Stop(5, f"{self.branch} conflicts with {self.base}")
+                raise Stop(5, "\n".join([f"{self.branch} conflicts with {self.base}",
+                                         *newer.report(self.git, self.base, base_sha, head, conflicts)]))
             if self.settings.unchecked:
                 print(f"Warning: plyline.check is none, so nothing tests {self.branch} {head[:7]} merged with"
                       f" {self.base} {base_sha[:7]}; the merge records that it ran no check")
@@ -217,7 +218,8 @@ class Waiter:
             print(f"{self.branch}: lost the lock while checking; queueing again")
             return None
         if not result.passed:
-            raise Stop(2, f"check failed: {result.command}\nOutput: {result.log}\n{gates.tail(result.log)}"
+            merges = "".join(f"\n{line}" for line in newer.report(self.git, self.base, base_sha, head))
+            raise Stop(2, f"check failed: {result.command}\nOutput: {result.log}\n{gates.tail(result.log)}{merges}"
                           + self.bootstrap_hint(result, base_sha))
         return self.land(lock, refs, merged)
 

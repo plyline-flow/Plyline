@@ -82,7 +82,7 @@ class Gate:
         self._handle.close()
 
     def merge(self, base_sha, head_sha, message):
-        """The merge commit of head into base_sha, or None when they conflict"""
+        """The merge commit of head into base_sha, or None when they conflict, with the files that conflict"""
         if not (self.path / ".git").exists():
             self.git.run("worktree", "prune")
             self.git.run("worktree", "add", "-q", "--detach", str(self.path), base_sha)
@@ -97,13 +97,15 @@ class Gate:
         merged = gate.run("-c", f"core.hooksPath={self._no_hooks}", "merge", "-q", "--no-ff", "--no-edit", "-m", message,
                           head_sha, check=False)
         if merged.returncode:
-            conflicted = bool(gate.out("ls-files", "--unmerged"))
+            unmerged = gate.run("ls-files", "--unmerged", "-z").stdout.split("\0")
+            # One entry per side of a conflict: "<mode> <blob> <stage>\t<path>"
+            conflicts = sorted({entry.split("\t", 1)[1] for entry in unmerged if entry})
             gate.run("merge", "--abort", check=False)
-            if not conflicted:
+            if not conflicts:
                 raise GitError(f"merging {head_sha[:7]} into {base_sha[:7]} failed without a conflict:\n"
                                f"{(merged.stdout + merged.stderr).strip()}")
-            return None
-        return gate.out("rev-parse", "HEAD")
+            return None, conflicts
+        return gate.out("rev-parse", "HEAD"), []
 
     def check(self, commands, env, lost, branch):
         """Runs the commands in order until one fails; stops them as soon as the lock is lost"""

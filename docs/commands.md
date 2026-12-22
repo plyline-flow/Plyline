@@ -50,14 +50,30 @@ The merge commit's message holds the task's title, scope, reason, approval and t
 | Code | Meaning | What the agent does |
 |---|---|---|
 | 0 | Merged | Tells the person what to try, then removes the worktree |
-| 2 | A check failed on the merge. Plyline printed the check, the end of its output and the path of the full log. When the check command wasn't found (exit status 127), or nothing has merged into the integration branch through `plyline wait` yet, it adds that the task bringing the check command may have to merge first | If the failure comes from its change or from a task merged earlier, fixes it, first merging the integration branch into its own for the latter, then pushes and waits again. If the failure looks unrelated to any change, such as a flaky test or one that depends on the machine, runs `plyline wait` once more unchanged; if it fails again, tells the person and shows the output, without changing other tasks' tests to get through |
+| 2 | A check failed on the merge. Plyline printed the check, the end of its output, the path of the full log and [what merged since the branch last had the integration branch](#newer-merges). When the check command wasn't found (exit status 127), or nothing has merged into the integration branch through `plyline wait` yet, it adds that the task bringing the check command may have to merge first | If the failure comes from its change or from a task merged earlier, fixes it, first merging the integration branch into its own for the latter, then pushes and waits again. If the failure looks unrelated to any change, such as a flaky test or one that depends on the machine, runs `plyline wait` once more unchanged; if it fails again, tells the person and shows the output, without changing other tasks' tests to get through |
 | 4 | Timed out after `plyline.timeout` | Tells the person |
-| 5 | The branch conflicts with the integration branch | Merges the integration branch into its own, resolves, tests, pushes and waits again |
+| 5 | The branch conflicts with the integration branch. Plyline printed the files that conflict and [the newer merges that touch them](#newer-merges) | Merges the integration branch into its own, resolves, tests, pushes and waits again |
 | 8 | Plyline couldn't go on; the message says why, such as a branch that isn't a registered task, uncommitted changes, commits on the remote branch the worktree lacks, a push of the task's commits the remote refused (its reason follows), a merge that failed without a conflict (git's output follows), a shallow clone, a git older than 2.31, no check set, a check that can't run as written, or an integration branch the remote protects from pushes | Fixes what the message names, or tries once more and then tells the person. For a check that can't run as written, asks the person to correct it with `plyline init --check` and leaves the setting and its own code alone |
 | 10 | The task loses tests, adds markers that skip tests, or leaves hollow tests (empty test bodies or tautological boolean assertions), and no person approved that. While `plyline.selfApprove` is true, the reason asked for with 11 stands for lost tests and skip markers, but hollow tests still stop here for a person | Undoes it, or asks the person to approve |
 | 11 | The task changes risky files and its record has no reason for that | Undoes it, or writes the reason |
 
 The other commands end with 0 when they did what they were asked, 1 when the request can't be done, such as a branch name already taken, a `--check` that `init` can't accept, no task registered for the branch or, for `start`, an integration branch that doesn't exist, and 8 when Plyline itself failed or can't reach the remote. `plyline wait` ends with what the agent does next for its exit code, with the branch, worktree and commands filled in, so `plyline rules` doesn't list the codes.
+
+### Newer merges
+
+When a check fails or the merge conflicts, `plyline wait` lists what merged into the integration branch since the task's branch last had it, so the agent knows where to look first:
+
+```
+Merged into plyline/beta since your branch last had it, with files your task changes too:
+  4be1c02 Rename f to g (feat/rename): lib.py
+Also merged into plyline/beta since your branch last had it:
+  91d7a3e Add search (feat/search)
+```
+
+- Merges that change a file the task changes too come first, with those files. A conflict lists only the merges that touch the files that conflict, when there are any.
+- Each list shows the five newest merges and how many more there are. A commit that came in without `plyline wait` is marked.
+- The list shows where to look, not what caused the failure: a task can break another without touching the same file. When nothing merged since, a failed check says so.
+- It is worked out from the commits, so agents write nothing for it.
 
 ## Reasons and approvals
 
