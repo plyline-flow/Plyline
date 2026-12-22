@@ -16,7 +16,7 @@ For a long task, a lead agent can split the work and hand each part to a subagen
 
 When you give the lead its task, tell it how to split:
 
-- Each part passes the checks without the others, and none needs another part's unmerged work. Every task branches from the integration branch, so a subagent can't see what the others haven't merged yet.
+- Each part passes the checks without the others, and none needs another part's unmerged work. Every task branches from the integration branch, so a subagent can't see what the others haven't merged yet. A part that depends on another starts once that one has merged.
 - Each part gets a scope of its own. A subagent that finds its feature under another task in `plyline list` picks no task.
 - Numbered files, such as database migrations, go to one subagent.
 - The lead shows you the split before it starts anything.

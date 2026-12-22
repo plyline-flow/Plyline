@@ -47,7 +47,7 @@ The scripts' branch rules keep everyone off the integration branch, `plyline wai
    - A check runs in a worktree Plyline keeps for the integration branch, so a CI job that creates a venv or runs `npm ci` becomes a check that does that too, installing only when dependencies changed: see [Checks](commands.md#checks). Path filters don't carry over. The check runs in full for every task, so a docs-only task also runs the suites CI skipped for it. A suite that CI ran on every pull request into the integration branch runs before a merge only if the check includes it. Keep the CI job: it can stay as a check on pull requests into `main`, or the check can hand the merge to it, see [CI as a check](ci.md).
 
    Then search the repo for `plyline/`: `AGENTS.md`, `CLAUDE.md`, the README and contributing docs may name scripts such as `plyline/promote.py` or `plyline/wait.py` in the repo's own workflow, and CI files or `.gitignore` may name the folder. Point each at the command in the table above, or remove it. (`plyline/beta`, the default integration branch, matches too.) Commit, push and run `plyline wait`. Deleting a workflow file is a change to a risky path, so `plyline wait` may end with 11 until `plyline status --risk` records why: see [Reasons and approvals](commands.md#reasons-and-approvals).
-7. [Tell your agents](../README.md#tell-your-agents): the section from step 6 is what they read once it is on the integration branch.
+7. [Tell your agents](setup.md#tell-your-agents): the section from step 6 is what they read once it is on the integration branch.
 
 `plyline wait` ends with a merge commit on the integration branch, as the scripts did, so `main` can keep receiving that branch the way it did.
 
