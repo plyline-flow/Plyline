@@ -15,7 +15,7 @@ A flow for several AI agents developing in the same repo at once, with nothing b
 
 - **Agents don't block each other or wait for you.** Each agent works on its own branch. When its task is done, `plyline wait` merges it into the integration branch, `plyline/beta` by default, as soon as your checks pass on the merge. Only a task that removes more tests than it adds, or skips some, waits for your approval first, and `plyline init --self-approve` lets its agent's written reason stand for that while nobody is there.
 - **Everything meets on the integration branch.** Each task is merged with everything merged before it and checked there, one at a time, so the branch always holds all the agents' work combined.
-- **You review once, not once per task.** When the integration branch is ready to go on, `plyline deliver` lists what it brings and marks the changes to read first, such as removed tests and changed CI files.
+- **You review once, not once per task.** When the integration branch is ready to go on, `plyline deliver` lists what it brings, starting with the tasks to read first, such as those that remove tests or change CI files.
 
 Plyline needs no GitHub or GitLab, no rulesets and no CI. Its settings live in git config, and what the agents share, such as who works on what and who is merging, lives in refs on your remote, or in the repo itself when there is no remote. The only thing it writes into your files is a short section in `AGENTS.md` or `CLAUDE.md` that tells agents to follow its rules, and you decide whether to keep it. It runs on Linux, macOS and Windows.
 
@@ -43,7 +43,7 @@ Two branches can each pass their tests and still break when combined. Without Pl
 | Broken integration branch | Nobody owns it | The branch moves only to a merge that passed; a task that fails stays on its own branch for its agent to fix |
 | When an agent is stuck | It waits for a person to look | `plyline wait` ends with an exit code that tells it what to do next |
 | Long tasks | You split the work, start each agent and check on each one | One agent splits a long task into subtasks and hands each to a subagent on its own branch, starting the next once the ones it depends on have merged. It can run for hours without you, and `plyline list` marks a task stalled after 2 hours without an update. It stops for you only when a subtask really needs to remove or skip tests: its agent is first told to undo the change if the task didn't need it, and a person approves the rest, or the agent's reason does where you ran `plyline init --self-approve` |
-| Human review of N features | N reviews, plus a check of the combined result | One review of the combined version, with the changes to read first marked |
+| Human review of N features | N reviews, plus a check of the combined result | One review of the combined version, with the tasks to read first at the top |
 
 Without Plyline, a person reviews each branch and then checks the combined result once more. With Plyline, a person reviews only the combined version:
 
@@ -53,6 +53,8 @@ Without Plyline, a person reviews each branch and then checks the combined resul
     <img src="docs/reviews-light.svg" width="1000" alt="Review rounds before a version reaches main, for 1 to 5 features developed at once. Without Plyline: 1, 3, 4, 5 and 6. With Plyline: 1 each time. With one feature at a time there is no difference">
   </picture>
 </p>
+
+In this repo, 77 tasks merged through `plyline wait` between December 18 and 22, 2026, and reached `main` in 8 pull requests. The first of those held 48 tasks, the other seven between 1 and 11.
 
 With one feature at a time there is nothing to combine, so Plyline saves no review and you don't need it. Fewer rounds still leave the same amount of code to read; see [Limits](#limits).
 
@@ -136,7 +138,7 @@ When you want to send the integration branch on, ask an agent or run:
 plyline deliver
 ```
 
-It lists each task merged since the branch forked from the remote's default branch, with its title, scope, reason and approval, and marks the ones to read first, including merges that ran no check, merges whose checks differ from yours and merges that lost tests on the agent's reason alone. Commits that reached the branch without `plyline wait`, such as a direct push, are marked too.
+It lists each task merged since the branch forked from the remote's default branch, with its size, title, scope, reason and approval. Above that list it names the ones to read first: commits that reached the branch without `plyline wait`, such as a direct push, merges that ran no check or other checks than yours, and merges that lost tests with your approval or on the agent's reason alone. Merges that change risky files (`[risk]`) or weaken tests in other ways (`[tests]`) come next.
 
 ## Ways to use it
 

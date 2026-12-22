@@ -2,7 +2,8 @@
 
 plyline wait holds the other end of that stdin, and the system closes it however wait ends, even by a kill nobody
 can catch, so a check never outlives the wait that started it. Exits with the check's exit code.
-Run as a script, apart from the plyline package, so it imports only the standard library.
+Run as a script, apart from the plyline package, so it imports only the standard library. The package imports
+invalid_checks from here, so init and wait refuse exactly the commands the guard would.
 """
 import os
 import select
@@ -119,6 +120,17 @@ def _parse(command, windows=False):
     if not args:
         raise ValueError("empty check command")
     return args
+
+
+def invalid_checks(commands):
+    """The commands this system can't split into a program and its arguments, each with the reason"""
+    found = []
+    for command in commands:
+        try:
+            _parse(command, windows=sys.platform == "win32")
+        except ValueError as error:
+            found.append(f"{command!r}: {error}")
+    return found
 
 
 def _start(command, *, windows=False, **kwargs):

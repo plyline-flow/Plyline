@@ -176,6 +176,37 @@ class FirstTimeMessagesTest(PlylineTest):
         self.assertExit(result, 8, "not allowed with")
         self.assertEqual(git(self.repo, "config", "--get-all", "plyline.check", check=False), "")
 
+    def test_a_malformed_check_in_a_first_init_ends_with_1_says_why_and_writes_nothing(self):
+        git(self.repo, "init", "-q")
+        config = (self.repo / ".git/config").read_text()
+        hooks = sorted((self.repo / ".git/hooks").glob("*"))
+        for check, why in (("npm ci && npm test", "'&&' is shell syntax"), ('python "unclosed', "No closing quotation"),
+                           ("", "empty check command")):
+            with self.subTest(check=check):
+                result = self.plyline(self.repo, "init", "--base", "dev", "--remote", ".", "--self-approve", "--rules",
+                                      "--check", check)
+                self.assertExit(result, 1, why)
+                self.assertIn(repr(check), result.out)
+                self.assertEqual((self.repo / ".git/config").read_text(), config)
+                self.assertFalse((self.repo / "AGENTS.md").exists())
+                self.assertEqual(sorted((self.repo / ".git/hooks").glob("*")), hooks)
+
+    def test_one_malformed_check_among_several_keeps_every_setting_as_it_was(self):
+        git(self.repo, "init", "-q")
+        self.plyline(self.repo, "init", "--base", "dev", "--remote", ".", "--check", "make test", "--self-approve")
+        config = (self.repo / ".git/config").read_text()
+        result = self.plyline(self.repo, "init", "--base", "other", "--remote", "origin", "--no-self-approve",
+                              "--check", "make lint", "--check", "make a; make b", "--check", "make c | tee log")
+        self.assertExit(result, 1, "'make a; make b'")
+        self.assertIn("'make c | tee log'", result.out)
+        self.assertNotIn("'make lint'", result.out)
+        self.assertEqual((self.repo / ".git/config").read_text(), config)
+
+    def test_init_takes_a_check_whose_command_isnt_there_yet(self):
+        git(self.repo, "init", "-q")
+        self.assertExit(self.plyline(self.repo, "init", "--check", "plyline-no-such-check-command --all"), 0)
+        self.assertEqual(git(self.repo, "config", "--get-all", "plyline.check"), "plyline-no-such-check-command --all")
+
     def test_init_with_self_approve_turns_it_on_and_says_what_that_means(self):
         git(self.repo, "init", "-q")
         result = self.plyline(self.repo, "init", "--check", "true", "--self-approve")

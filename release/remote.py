@@ -374,7 +374,7 @@ def deliver(r: Run):
     risky, own = r.task("risk"), r.task("self")
     for text in [rf"since where it forked from {re.escape(r.into)}: \d+ tasks, 1 self-approved,"
                  rf" 1 commit without plyline wait",
-                 rf"Task {own} \({own}\)  \[self-approved\]  \[risk\]", r"Risk: test_two duplicates test_one",
+                 rf"Task {own} \({own}\)  \[self-approved\]  \[tests\]", r"Risk: test_two duplicates test_one",
                  rf"Task {risky} \({risky}\)  \[risk\]", r"Risk: tweak the check for e2e",
                  r"approved: [0-9a-f]+ \(1 test lost\) by e2e-A", r"\[without plyline wait\] pushed straight to base"]:
         assert re.search(text, out), f"expected /{text}/ in the list"
