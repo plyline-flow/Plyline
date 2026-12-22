@@ -89,7 +89,7 @@ def start(git: Git, settings: Settings, branch, title, scope, base):
     copied = agent_section.carry(Path(git.common_dir()).parent, path)
     if copied:
         print(f"Wrote the section that points agents to `plyline rules` into {' and '.join(copied)} there, since {base}"
-              " lacks it: commit it with this task.")
+              " lacks it: commit it with this task, or leave it untracked if your scope leaves it out.")
 
 
 def set_status(git: Git, branch, **fields):
@@ -111,6 +111,25 @@ def set_status(git: Git, branch, **fields):
     raise Stop(8, f"the record of {branch} kept changing while updating it; try again")
 
 
+def clear_carried(git: Git):
+    """Takes the section start carried into this worktree back out, if the task left it as start wrote it, so that
+    git worktree remove finds nothing to lose there. Returns the worktree's Git"""
+    root = Git(git.out("rev-parse", "--show-toplevel"))
+
+    def committed(name):
+        shown = root.run("show", f"HEAD:{name}", check=False)
+        return shown.stdout if shown.returncode == 0 else None
+
+    cleared = agent_section.retract(Path(root.cwd), committed)
+    # git writes the file back with the line endings it was checked out with
+    tracked = [name for name in cleared if committed(name) is not None]
+    if tracked:
+        root.run("checkout", "HEAD", "--", *tracked)
+    if cleared:
+        print(f"Took the section plyline start wrote out of {' and '.join(cleared)} in the worktree again.")
+    return root
+
+
 def drop(git: Git, branch):
     """Deletes the branch and its record, each only if it is still what was read"""
     head_ref, work_ref = f"refs/heads/{branch}", f"{WORK}{branch}"
@@ -125,19 +144,7 @@ def drop(git: Git, branch):
         if git.local:
             git.run("switch", "-q", branch)
         raise Stop(8, f"{branch} changed while dropping it, or {git.remote} can't be reached; try again")
-    root = Git(git.out("rev-parse", "--show-toplevel"))
-
-    def committed(name):
-        shown = root.run("show", f"HEAD:{name}", check=False)
-        return shown.stdout if shown.returncode == 0 else None
-
-    cleared = agent_section.retract(Path(root.cwd), committed)
-    # git writes the file back with the line endings it was checked out with
-    tracked = [name for name in cleared if committed(name) is not None]
-    if tracked:
-        root.run("checkout", "HEAD", "--", *tracked)
-    if cleared:
-        print(f"Took the section plyline start wrote out of {' and '.join(cleared)} in the worktree again.")
+    root = clear_carried(git)
     print(f"Dropped {branch}. From outside the worktree, run:")
     print(f"  git worktree remove {root.cwd}")
     if not git.local:

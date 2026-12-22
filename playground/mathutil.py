@@ -12,24 +12,3 @@ def median(numbers):
     if len(ordered) % 2:
         return ordered[middle]
     return (ordered[middle - 1] + ordered[middle]) / 2
-
-
-def mode(numbers):
-    if not numbers:
-        raise ValueError("mode of an empty list")
-    counts = {}
-    for n in numbers:
-        counts[n] = counts.get(n, 0) + 1
-    return min(counts, key=lambda n: (-counts[n], n))
-
-
-def clamp(x, lo, hi):
-    return max(lo, min(x, hi))
-
-
-def sign(x):
-    return (x > 0) - (x < 0)
-
-
-def cube(x):
-    return x ** 3

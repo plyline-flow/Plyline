@@ -227,6 +227,17 @@ class TasksTest(PlylineTest):
         self.assertNotEqual(self.plyline(worktree, "drop").code, 0)
         self.assertIn("plyline rules", (worktree / "AGENTS.md").read_text())
 
+    def test_a_task_that_leaves_the_section_untracked_merges_and_what_wait_printed_removes_the_worktree(self):
+        worktree = self.start_with_section("scoped")
+        (worktree / "feature_scoped.py").write_text("def main(): pass\n")
+        git(worktree, "add", "feature_scoped.py")
+        git(worktree, "commit", "-q", "-m", "Add a feature, leave the section out")
+        self.push(worktree)
+        result = self.plyline(worktree, "wait")
+        self.assertExit(result, 0, "AGENTS.md")
+        self.assertEqual(self.follow(result.out), [])
+        self.assertFalse(worktree.exists())
+
     def test_drop_on_a_branch_that_isnt_a_task_ends_with_1_and_leaves_it(self):
         git(self.main, "switch", "-q", "-c", "develop", self.beta)
         write(self.main, {"feature_develop.py": "def main(): pass\n"}, "work on develop")
