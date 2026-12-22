@@ -89,9 +89,16 @@ Nobody reads the reason before the task merges. Until you read it in `plyline de
 
 ## Deliver
 
-`plyline deliver` lists what the integration branch brings since it forked from the remote's default branch, one entry per commit on its first-parent line. The first line names the branch, the commit the list ends at, and how many tasks and other commits it holds. The `check set here` lines under it show your `plyline.check` commands, or say that none is set or that it is `none`.
+`plyline deliver` lists what the integration branch brings since it forked from the remote's default branch, one entry per commit on its first-parent line. The first line names the branch, the commit the list ends at, and how many tasks and other commits it holds. The second line shows how many files change from the start of the list to its end, and the lines added and removed, as in `38 files changed, +1391 -179`; `--since` and `--until` move those two points. Git counts no lines in binary files. The `check set here` lines under it show your `plyline.check` commands, or say that none is set or that it is `none`.
 
-- Each merge made by `plyline wait`, with its title, branch, scope, reason and approval. It is marked `[risk]` when it changes risky paths, files the checks name or tests, and the files to read first follow. When it ran no check, it is marked `[no check]`, and the first line counts it. When the agent's reason stood for a person's approval of lost tests, it is marked `[self-approved]`, and the first line counts it too. When the checks it ran aren't the same commands in the same order as yours, it is marked `[checks differ]` and lists them. With no check set, every merge lists its checks and none is marked.
+When any entry is marked, `deliver` first lists the marked ones, one line each with the commit, title and marks, in up to two groups:
+
+1. Entries that didn't go through `plyline wait`, ran no check or other checks than yours, or lost tests with an approval, whether yours or the agent's own reason: `[without plyline wait]`, `[no check]`, `[checks differ]`, `[approved]` and `[self-approved]`.
+2. Entries marked only `[risk]`, `[tests]` or both.
+
+An entry shows once, in the first group it fits, and each group keeps the merge order. The full list follows, also in merge order, so you can pick a commit to stop at and pass it to `--until`. Each entry there shows its own files and lines changed:
+
+- Each merge made by `plyline wait`, with its title, branch, scope, reason and approval. It is marked `[risk]` when it changes risky paths or files the checks name, and `[tests]` when test files lose lines or tests, or gain skip markers or hollow tests. A test file that is also a risky path, such as `tests/conftest.py`, can give it both. The files behind these marks follow. When it ran no check, it is marked `[no check]`, and the first line counts it. When the agent's reason stood for a person's approval of lost tests, it is marked `[self-approved]`, and the first line counts it too. When a person approved lost tests, skip markers or hollow tests, it is marked `[approved]`, also when an agent relayed the approval. When the checks it ran aren't the same commands in the same order as yours, it is marked `[checks differ]` and lists them. With no check set, every merge lists its checks and none is marked.
 - Each commit that reached the branch without `plyline wait`, marked `[without plyline wait]`: no check vouches for it. Besides a direct push, that covers a commit with the subject of a plyline merge but without the two parents and the `check:` lines that `plyline wait` always writes.
 
 | Option | Purpose |

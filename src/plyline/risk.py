@@ -551,6 +551,12 @@ def describe(found, tests):
     return described
 
 
+def loses_tests(found, tests):
+    """Whether the files found, or those that make a person approve the change, lose test lines or tests, or gain a
+    marker or a hollow test"""
+    return any(found.values()) or tests.blocks() or any(path in found for path, _ in tests.lost())
+
+
 def is_file(git: Git, commit, path):
     """Whether the commit has a file at the path; a folder a command names, such as tests in -s tests, isn't one"""
     found = git.run("cat-file", "-t", f"{commit}:{path}", check=False)

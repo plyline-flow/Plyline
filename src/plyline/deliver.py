@@ -1,10 +1,12 @@
 """deliver: what the integration branch brings since it forked from its target, for the person who sends it on.
 
 One entry per commit on the integration branch's first-parent line: each plyline merge with what its record and the
-merge commit say, and anything that came in without plyline wait, marked, because no check vouches for it.
+merge commit say, and anything that came in without plyline wait, marked, because no check vouches for it. The marked
+ones come first on a list of their own, so a person who gets many tasks at once sees where to start.
 """
 import re
 import sys
+from typing import NamedTuple
 
 from . import risk
 from .approval import SELF_APPROVED
@@ -15,9 +17,18 @@ from .settings import NO_CHECK, Settings
 MERGE_SUBJECT = re.compile(r"Merge (\S+) into (\S+)$")
 # Lines the merge commit carries from the task's record and the wait that made it
 FIELDS = ("scope", "risk", "approved", "check")
-RISK, NO_CHECK_MARK, CHECKS_DIFFER, SELF_APPROVED_MARK, WITHOUT_WAIT = (
-    "[risk]", "[no check]", "[checks differ]", "[self-approved]", "[without plyline wait]")
-MARKS = (RISK, NO_CHECK_MARK, CHECKS_DIFFER, SELF_APPROVED_MARK, WITHOUT_WAIT)
+RISK, TESTS, NO_CHECK_MARK, CHECKS_DIFFER, SELF_APPROVED_MARK, APPROVED_MARK, WITHOUT_WAIT = (
+    "[risk]", "[tests]", "[no check]", "[checks differ]", "[self-approved]", "[approved]", "[without plyline wait]")
+MARKS = (RISK, TESTS, NO_CHECK_MARK, CHECKS_DIFFER, SELF_APPROVED_MARK, APPROVED_MARK, WITHOUT_WAIT)
+# Most tasks that touch CI or edit a test are fine, so these alone put an entry in the second group to read
+SECOND = {RISK, TESTS}
+
+
+class Entry(NamedTuple):
+    merged: bool  # whether plyline wait merged it
+    headline: str  # the commit and its title
+    marks: list
+    lines: list
 
 
 def default_target(git: Git):
@@ -80,20 +91,33 @@ def merged_through_wait(git: Git, sha):
     return False
 
 
-def marks(git: Git, settings: Settings, commit):
-    """The changes a person reads first, from the base before this commit to after it"""
+def risky_changes(git: Git, settings: Settings, commit):
+    """The marks for what a commit changes from the base before it to after it, and the files to read, as lines"""
     parent = f"{commit}^1"
     paths = list(settings.risk_paths) + risk.check_files(git, (parent, commit), settings.commands)
-    return risk.describe(risk.hits(git, parent, commit, paths), risk.test_changes(git, parent, commit))
+    found, tests = risk.hits(git, parent, commit, paths), risk.test_changes(git, parent, commit)
+    marks = []
+    if risk.changed_files(git, parent, commit, paths):
+        marks.append(RISK)
+    if risk.loses_tests(found, tests):
+        marks.append(TESTS)
+    return marks, list(risk.describe(found, tests).values())
+
+
+def size(git: Git, span):
+    """How much a range of commits changes; git counts no lines in a binary file"""
+    rows = [line.split("\t") for line in git.out("diff", "--numstat", span).split("\n") if line]
+    added, removed = (sum(int(row[column]) for row in rows if row[column] != "-") for column in (0, 1))
+    return f"{len(rows)} file{'' if len(rows) == 1 else 's'} changed, +{added} -{removed}"
 
 
 def entry(git: Git, settings: Settings, commit):
     subject, _, body = git.message(commit).partition("\n")
-    hits = list(marks(git, settings, commit).values())
-    risky = [RISK] if hits else []
+    risky, hits = risky_changes(git, settings, commit)
     found = fields(body)
     parents = git.out("log", "-1", "--format=%P", commit).split()
     merged = wait_merge(subject, found, parents)
+    changed = f"    {size(git, f'{commit}^1..{commit}')}"
     lines = []
     if merged:
         title = next((line for line in body.splitlines() if line.strip()), merged[1])
@@ -104,10 +128,10 @@ def entry(git: Git, settings: Settings, commit):
             shown.append(NO_CHECK_MARK)
         elif settings.checks and checks != settings.checks:
             shown.append(CHECKS_DIFFER)
-        if any(SELF_APPROVED in approved for approved in found.get("approved", [])):
-            shown.append(SELF_APPROVED_MARK)
+        for approved in found.get("approved", []):
+            shown.append(SELF_APPROVED_MARK if SELF_APPROVED in approved else APPROVED_MARK)
         shown += risky
-        lines.append(f"{commit[:7]} {title} ({merged[1]})" + "".join(f"  {mark}" for mark in shown))
+        lines += [f"{commit[:7]} {title} ({merged[1]})" + "".join(f"  {mark}" for mark in shown), changed]
         lines += [f"    scope: {scope}" for scope in found.get("scope", [])]
         # The digest told the agent which changes the reason covers; it tells the person nothing
         lines += [f"    Risk: {reason.partition(' ')[2]}" for reason in found.get("risk", [])]
@@ -115,10 +139,18 @@ def entry(git: Git, settings: Settings, commit):
         if checks != settings.checks and not unchecked:
             lines += [f"    check: {check}" for check in checks]
     else:
+        title = subject
         shown = [WITHOUT_WAIT] + risky
-        lines.append(f"{commit[:7]} {WITHOUT_WAIT} {subject}" + "".join(f"  {mark}" for mark in risky))
+        lines += [f"{commit[:7]} {WITHOUT_WAIT} {subject}" + "".join(f"  {mark}" for mark in risky), changed]
     lines += [f"    {hit}" for hit in hits]
-    return bool(merged), shown, lines
+    return Entry(bool(merged), f"{commit[:7]} {title}", shown, lines)
+
+
+def reading_order(entries):
+    """The marked entries in the groups a person reads them in, each in merge order; no group is empty"""
+    first = [e for e in entries if set(e.marks) - SECOND]
+    second = [e for e in entries if e.marks and not set(e.marks) - SECOND]
+    return [group for group in (first, second) if group]
 
 
 def deliver(git: Git, settings: Settings, base, since=None, into=None, until=None):
@@ -140,9 +172,9 @@ def deliver(git: Git, settings: Settings, base, since=None, into=None, until=Non
         print(f"{base} {base_sha[:7]} has nothing to deliver since {described}")
         return
     entries = [entry(git, settings, commit) for commit in commits]
-    tasks = sum(merged for merged, _, _ in entries)
-    unchecked = sum(NO_CHECK_MARK in shown for _, shown, _ in entries)
-    self_approved = sum(SELF_APPROVED_MARK in shown for _, shown, _ in entries)
+    tasks = sum(e.merged for e in entries)
+    unchecked = sum(NO_CHECK_MARK in e.marks for e in entries)
+    self_approved = sum(SELF_APPROVED_MARK in e.marks for e in entries)
     around = len(entries) - tasks
     counts = [f"{tasks} task{'' if tasks == 1 else 's'}"]
     if unchecked:
@@ -152,6 +184,8 @@ def deliver(git: Git, settings: Settings, base, since=None, into=None, until=Non
     if around:
         counts.append(f"{around} commit{'' if around == 1 else 's'} without plyline wait")
     print(f"{base} {end[:7]} since {described}: {', '.join(counts)}")
+    # Three dots, because --since may name a commit the base never had, whose own changes would count as undone
+    print(size(git, f"{start}...{end}"))
     # Checks the reader trusts; a merge that ran others lists them, so a check loosened to get a task through shows
     if settings.unchecked:
         print("plyline.check is none here, so merges made here run no check")
@@ -159,11 +193,18 @@ def deliver(git: Git, settings: Settings, base, since=None, into=None, until=Non
         print("\n".join(f"check set here: {command}" for command in settings.checks))
     else:
         print("no plyline.check set here, so each merge lists the checks it ran")
-    for _, _, lines in entries:
-        print("\n".join(f"  {line}" for line in lines))
+    groups = reading_order(entries)
+    for heading, group in zip(("Read first:", "Then:"), groups):
+        print(heading)
+        for e in group:
+            print("  " + "  ".join([e.headline, *e.marks]))
+    if groups:
+        print("All of it, in merge order:")
+    for e in entries:
+        print("\n".join(f"  {line}" for line in e.lines))
     # For the agent that relays the list: on stderr, so the listing alone goes where stdout goes, such as the pull
     # request the beta-pr workflow writes from it
-    found = [mark for mark in MARKS if any(mark in shown for _, shown, _ in entries)]
+    found = [mark for mark in MARKS if any(mark in e.marks for e in entries)]
     named = ""
     if found:
         listed = f"{', '.join(found[:-1])} and {found[-1]}" if found[1:] else found[0]
