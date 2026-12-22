@@ -116,6 +116,24 @@ class GuardParseTest(unittest.TestCase):
             )
 
 
+class InvalidChecksTest(unittest.TestCase):
+    def test_names_each_malformed_command_and_why(self):
+        found = guard.invalid_checks(["make lint", "a && b", "none", 'python "unclosed', ""])
+        self.assertEqual(len(found), 3, found)
+        for line, command, why in zip(found, ("a && b", 'python "unclosed', ""),
+                                      ("shell syntax", "No closing quotation", "empty check command")):
+            self.assertTrue(line.startswith(f"{command!r}: "), line)
+            self.assertIn(why, line)
+
+    def test_reads_a_command_as_the_system_it_runs_on_does(self):
+        single_quoted = "python -c 'print(1 & 2)'"
+        for platform, count in (("linux", 0), ("win32", 1)):
+            with self.subTest(platform=platform):
+                with mock.patch.object(guard.sys, "platform", platform):
+                    with mock.patch.object(guard.shutil, "which", return_value=None):
+                        self.assertEqual(len(guard.invalid_checks([single_quoted])), count)
+
+
 class GuardRunTest(unittest.TestCase):
     def run_guard(self, command, env=None):
         environ = {**os.environ, **env} if env else None
