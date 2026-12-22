@@ -54,6 +54,8 @@ Without Plyline, a person reviews each branch and then checks the combined resul
   </picture>
 </p>
 
+In this repo, 77 tasks merged through `plyline wait` between December 18 and 22, 2026, and reached `main` in 8 pull requests. The first of those held 48 tasks, the other seven between 1 and 11.
+
 With one feature at a time there is nothing to combine, so Plyline saves no review and you don't need it. Fewer rounds still leave the same amount of code to read; see [Limits](#limits).
 
 A merge queue, such as GitHub's merge queue or GitLab's merge trains, tests pull requests in order after a person has already reviewed each one, and needs that forge and CI. Plyline runs before review with nothing but git: agents register their scopes, merge checked tasks into one branch while Plyline checks for risky changes and lost tests, and you review the combined result once. See [Compared with a merge queue](docs/how-it-works.md#compared-with-a-merge-queue).
