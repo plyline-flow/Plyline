@@ -152,10 +152,19 @@ class NextStepsTest(PlylineTest):
         self.assertTrue(after.stdout.rstrip().splitlines()[-1].startswith("    "), after.stdout)
         self.assertIn("pass all of it on to the person", after.stderr)
         self.assertIn("[risk]", after.stderr)
+        self.assertNotIn("[tests]", after.stderr)
         self.assertNotIn("[no check]", after.stderr)
         self.assertIn(f"A person decides when {BASE} goes on, and how", after.stderr)
         self.assertNotIn("[risk]", before.stderr)
         self.assertIn("pass all of it on to the person", before.stderr)
+
+    def test_deliver_names_the_marks_of_an_approved_lost_test_to_the_agent(self):
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        self.give_reason(worktree)
+        digest = re.search(r"--digest ([0-9a-f]{8})", self.plyline(worktree, "wait").out)[1]
+        self.assertExit(self.plyline(worktree, "approve", "lost", "--digest", digest), 0)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        self.assertIn("the entries marked [tests] and [approved].", self.deliver().stderr)
 
     def test_rules_keep_what_no_command_can_print_and_one_merge_paragraph(self):
         rules = self.plyline(self.main, "rules").out
