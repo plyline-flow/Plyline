@@ -15,7 +15,14 @@ Run several AI agents on the same repo without them breaking each other's code.
 
 AI coding agents such as Claude Code or Codex can take a while to build a feature, so people often run several at once, each on its own branch. The trouble starts when the branches are merged. Say agent A renames `getUser()` to `fetchUser()`, while agent B, who can't see that change, adds a new file that calls `getUser()`. Each branch passes its own tests. Git merges them without a conflict, because they changed different files, but the merged code is broken.
 
-Plyline combines finished work on a separate branch, one task at a time, and keeps a merge only if your tests pass on the result. Here A merges first. B's merge fails its tests, so B's agent fixes the call and tries again. When you're ready, you review the combined result once.
+Plyline combines finished work on a separate branch, `plyline/beta`, one task at a time, and keeps a merge only if your tests pass on the result. Here A merges first. B's merge fails its tests, so B's agent fixes the call and tries again. When you're ready, you review the combined result once.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/example-dark.svg">
+    <img src="docs/example-light.svg" width="960" alt="Without Plyline: branch A renames getUser() to fetchUser() and branch B adds a file that calls getUser(). Each passes its own tests and git merges both into main without a conflict, but main is broken because getUser() is gone. With Plyline: A merges and its tests pass. B tries to merge and the tests fail, so B's agent changes the call to fetchUser(). B merges again, the tests pass, and you review A and B together once.">
+  </picture>
+</p>
 
 You set your test command once, give your agents tasks as usual, and review at the end. The agents run Plyline's commands in between.
 
@@ -30,14 +37,7 @@ You set your test command once, give your agents tasks as usual, and review at t
 
 ## Why
 
-Without Plyline, both A and B from the example above merge, and every agent after that builds on a broken branch. With Plyline, the broken combination never reaches the shared branch, `plyline/beta` by default. The docs call it the integration branch.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/example-dark.svg">
-    <img src="docs/example-light.svg" width="960" alt="Without Plyline: branch A renames getUser() to fetchUser() and branch B adds a file that calls getUser(). Each passes its own tests and git merges both into main without a conflict, but main is broken because getUser() is gone. With Plyline: A merges and its tests pass. B tries to merge and the tests fail, so B's agent changes the call to fetchUser(). B merges again, the tests pass, and you review A and B together once.">
-  </picture>
-</p>
+Without Plyline, both A and B from the example above merge, and every agent after that builds on a broken branch. With Plyline, the broken combination never reaches `plyline/beta`, which the docs call the integration branch.
 
 | | Without Plyline | With Plyline |
 |---|---|---|
@@ -63,7 +63,7 @@ If you already use a merge queue, such as GitHub's: it tests pull requests after
 ## How it works
 
 1. `plyline start` registers an agent's task and opens a worktree for it: a second working folder of the same repo, on a branch of its own. Agents don't touch each other's files.
-2. `plyline wait` merges the finished task with the latest integration branch and runs your checks on the merge. The integration branch moves to that merge only if they pass.
+2. `plyline wait` merges the finished task with the latest integration branch and runs your checks, usually your test command, on the merge. The integration branch moves to that merge only if they pass.
 3. `plyline deliver` lists what the integration branch brings, for you to review. Sending it on, such as a pull request into `main`, is up to your team.
 
 The name comes from plying yarn: twisting single strands together into one that is stronger than any of them.
@@ -77,53 +77,46 @@ The integration branch only ever receives merges that passed the checks on top o
 Python 3.9 or later and git 2.31 or later. Plyline needs no other Python packages. CI tests it on Linux and Windows, but not on macOS yet. With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
 
 ```bash
-uv tool install plyline
-pipx install plyline
+uv tool install plyline    # or: pipx install plyline
 ```
 
-Either gives you a `plyline` command. To try what is on `plyline/beta` before it is released, install from git instead: `uv tool install git+https://github.com/plyline-flow/Plyline@plyline/beta`.
-
-Installing from PyPI over a `plyline` you installed from git leaves the git version in place: uv keeps it because it already counts as `plyline`, and pipx says it is already installed. To move to the release, reinstall it: `uv tool install --reinstall plyline`, or `pipx uninstall plyline` and then `pipx install plyline`.
-
-To upgrade, run `uv tool upgrade plyline` or `pipx upgrade plyline`. `plyline list` and `plyline start` print a line when PyPI has a newer release than the one installed. They look it up at most once a day, and without a network they print nothing. To pin a version, turn the lookup off with `git config --global plyline.updateCheck false`.
+That gives you a `plyline` command. [Installing and setting up](docs/setup.md#installing-and-upgrading) covers upgrades and unreleased versions.
 
 ## Set up a repo
 
-First create the integration branch from `main`:
+1. Create the integration branch from `main`. Nobody should push to it except through Plyline:
 
-```bash
-git push origin main:plyline/beta
-```
+   ```bash
+   git push origin main:plyline/beta
+   ```
 
-Then set the checks every merge must pass, such as your test command:
+2. Set the checks every merge must pass, usually your test command. Repeat `--check` for more than one:
 
-```bash
-plyline init --check "npm run lint" --check "npm test"
-```
+   ```bash
+   plyline init --check "npm test"
+   ```
 
-The integration branch is `plyline/beta` unless you pick another with `--base`. The default has a name of its own so that it doesn't collide with a `beta` the rest of your team uses. Don't pick a branch people push to without Plyline: their commits would reach it unchecked. In a repo with no commits, make the first commit and then create the integration branch with `git branch plyline/beta`.
+   This also adds a short section to `AGENTS.md` or `CLAUDE.md` that tells your agents to follow Plyline's rules. You don't have to commit it: the first task does.
 
-`plyline init` looks the integration branch up on the remote and warns, with the command that creates it, when it isn't there yet.
+3. Give your agents tasks.
 
-In a new repo the check often needs something the integration branch doesn't have yet, such as a Makefile, a script or a test runner config. Until a task brings it, the check fails on every merge, so no task can merge. Land it first, in a task of its own, then start the others. `plyline wait` points this out when a check fails before anything has merged through it, or when the check command isn't found.
-
-A repo with no tests yet can start with `plyline init --no-check`: tasks then merge one at a time without anything testing them, and each merge is marked as unchecked; see [Merging without checks](docs/commands.md#merging-without-checks). The checks run on the merge, in a worktree Plyline keeps on your machine. To have CI decide instead, see [CI as a check](docs/ci.md). [Commands and settings](docs/commands.md) lists every setting.
-
-## Tell your agents
-
-`plyline rules` prints the rules agents follow. The first `plyline init` in a repo adds a short section to `AGENTS.md` and `CLAUDE.md`, whichever the repo has, or creates `AGENTS.md` when it has neither. It leaves a `CLAUDE.md` that imports `@AGENTS.md` alone when `AGENTS.md` exists; without that import, Claude Code reads only `CLAUDE.md` when both exist. If there is no `AGENTS.md`, the section goes into `CLAUDE.md`. The section tells agents to run `plyline rules` and follow them when `git config plyline.check` is set in their clone. The rules they get then match the installed version, and the agents of teammates who don't use Plyline skip the section.
-
-`plyline init` commits nothing. While the integration branch lacks the section, `plyline start` copies it from your checkout into the new task's worktree, and that task commits it and brings it to the integration branch, unless its scope leaves it out: then the next task carries it. Agents in task worktrees read the copy on the integration branch. Once the section reaches the branch your checkout pulls, delete the untracked copy `init` left there first, or `git pull` refuses to overwrite it. To leave it out, delete it: a later `plyline init` only updates the section where it already is once a `plyline.*` setting exists (an `init` without `--check` in a new repo sets none, so the next one still counts as the first), and `plyline init --rules` adds it again.
-
-Without the section, put one line in your global agent instructions instead, for example in `~/.claude/CLAUDE.md`:
-
-> In a repo where `git config plyline.check` is set, run `plyline rules` first and follow them.
-
-After that, give your agents tasks; the rules and what each command prints tell them the rest.
+If your test setup isn't on `main` yet, make it the first task and let it merge before you start others, because every merge fails until it is there. A repo with no tests can start with `plyline init --no-check`, but then nothing catches a break like the one above. [Installing and setting up](docs/setup.md) covers both, along with other branch names, repos without a remote and what goes into `AGENTS.md`.
 
 ## Day to day
 
-Each agent works like this:
+You talk to your agents as you would without Plyline, for example in two terminals:
+
+> **You, to agent A:** Rename `getUser()` to `fetchUser()`.
+>
+> **You, to agent B:** Add a profile page.
+
+Each agent registers its task, does the work and merges it once the checks pass. When both are done, ask either one:
+
+> **You:** What's ready for review?
+
+It runs `plyline deliver` and shows you the merged tasks, with the ones to read first at the top. You can run it yourself too. [Deliver](docs/commands.md#deliver) explains the list.
+
+These are the commands each agent runs on its own:
 
 ```bash
 plyline list                                       # who is doing what; stalled tasks; who is merging
@@ -137,14 +130,6 @@ plyline wait                                       # done: merge once the checks
 ```
 
 `plyline wait` ends with an exit code that tells the agent what to do next, such as fixing a check that failed on the merge or resolving a conflict. Changes to risky files, such as CI files, need a written reason from the agent, and a task that loses tests waits for your approval. See [Reasons and approvals](docs/commands.md#reasons-and-approvals), also for agents that run while you are away.
-
-When you want to send the integration branch on, ask an agent or run:
-
-```bash
-plyline deliver
-```
-
-It lists each task merged since the branch forked from the remote's default branch, with its size, title, scope, reason and approval. Above that list it names the ones to read first: commits that reached the branch without `plyline wait`, such as a direct push, merges that ran no check or other checks than yours, and merges that lost tests with your approval or on the agent's reason alone. Merges that change risky files (`[risk]`) or weaken tests in other ways (`[tests]`) come next.
 
 ## Ways to use it
 
@@ -170,6 +155,7 @@ It lists each task merged since the branch forked from the remote's default bran
 
 ## Docs
 
+- [Installing and setting up](docs/setup.md): upgrades, other branch names, new repos and agent rules
 - [Commands and settings](docs/commands.md), with every exit code
 - [How it works](docs/how-it-works.md): design choices, comparison with a merge queue and limits
 - [Ways to run your agents](docs/dispatch.md): one agent per task, a lead with subagents, or a board
