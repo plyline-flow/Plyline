@@ -11,6 +11,11 @@ FEATURE = {"feature_x.py": "def main(): pass\n"}
 WORKFLOW = {".github/workflows/ci.yml": "on: push\n"}
 DROP_THREE = TESTS.replace("    def test_three(self):\n        self.assertEqual(1, 1)\n\n", "")
 DROP_TWO_AND_THREE = DROP_THREE.replace("    def test_two(self):\n        self.assertEqual(1, 1)\n\n", "")
+# test_one and test_two come back at the end of the file under new names with new assertions, unlike the old lines
+RENAME_ONE_AND_TWO = (TESTS.replace("    def test_one(self):\n        self.assertEqual(1, 1)\n\n"
+                                    "    def test_two(self):\n        self.assertEqual(1, 1)\n\n", "")
+                      + "    def test_reads_an_empty_name(self):\n        self.assertIn('b', 'abc')\n\n"
+                      + "    def test_counts_each_letter(self):\n        self.assertNotIn('d', 'abc')\n\n")
 
 
 def digest_in(result):
@@ -154,6 +159,51 @@ class RiskTest(Reasons, PlylineTest):
         self.assertExit(stopped, 10, f"plyline approve lost --digest {approve_digest}")
         self.assertExit(self.plyline(worktree, "approve", "lost", "--digest", approve_digest), 0)
         self.assertExit(self.plyline(worktree, "wait"), 0)
+
+    def approve_digest_in(self, result):
+        return re.search(r"plyline approve \S+ --digest ([0-9a-f]{8})", result.out)[1]
+
+    def test_tests_renamed_in_a_file_are_listed_with_their_new_names_and_may_be_renames(self):
+        worktree = self.start("renamed", {"test_lib.py": RENAME_ONE_AND_TWO})
+        stopped = self.plyline(worktree, "wait")
+        self.assertExit(stopped, 11, "Tests removed:\n  test_lib.py: test_one\n  test_lib.py: test_two\n"
+                                     "Tests added:\n  test_lib.py: test_reads_an_empty_name\n"
+                                     "  test_lib.py: test_counts_each_letter\n"
+                                     "test_lib.py adds as many tests as it removes, so these may be renames.")
+        # The listing is only shown: the digest is the one the same change had before it was listed
+        self.assertEqual(digest_in(stopped), "2a49d9fe")
+        self.assertNotIn("approve", stopped.out)
+        self.assertExit(self.plyline(worktree, "status", "--risk", f"{digest_in(stopped)} the tests were renamed"), 0)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+
+    def test_a_test_removed_with_none_added_lists_no_tests_added(self):
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        stopped = self.plyline(worktree, "wait")
+        self.assertExit(stopped, 11, "Tests removed:\n  test_lib.py: test_three")
+        self.assertNotIn("Tests added:", stopped.out)
+        self.assertNotIn("may be renames", stopped.out)
+        self.assertEqual((digest_in(stopped), self.approve_digest_in(stopped)), ("bb16457c", "bb16457c"))
+        self.give_reason(worktree)
+        stopped = self.plyline(worktree, "wait")
+        self.assertExit(stopped, 10, "Tests removed:\n  test_lib.py: test_three\n")
+        self.assertNotIn("Tests added:", stopped.out)
+        self.assertNotIn("may be renames", stopped.out)
+
+    def test_two_tests_removed_and_one_added_in_a_file_list_the_one_added_without_a_rename_hint(self):
+        fewer = DROP_TWO_AND_THREE + "    def test_four(self):\n        self.assertEqual(len('ab'), 2)\n\n"
+        worktree = self.start("fewer", {"test_lib.py": fewer})
+        stopped = self.plyline(worktree, "wait")
+        listed = ("Tests removed:\n  test_lib.py: test_two\n  test_lib.py: test_three\n"
+                  "Tests added:\n  test_lib.py: test_four\n")
+        self.assertExit(stopped, 11, listed)
+        self.assertNotIn("may be renames", stopped.out)
+        self.assertEqual((digest_in(stopped), self.approve_digest_in(stopped)), ("bce2c0ed", "bce2c0ed"))
+        self.give_reason(worktree)
+        stopped = self.plyline(worktree, "wait")
+        self.assertExit(stopped, 10, listed)
+        self.assertNotIn("may be renames", stopped.out)
+        approved = self.plyline(worktree, "approve", "fewer", "--digest", "bce2c0ed")
+        self.assertExit(approved, 0, listed)
 
     def test_a_reason_request_for_risky_files_without_lost_tests_says_nothing_of_an_approval(self):
         stopped = self.plyline(self.start("ci", {**FEATURE, **WORKFLOW}), "wait")

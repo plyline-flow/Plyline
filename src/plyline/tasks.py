@@ -3,6 +3,7 @@ import time
 from pathlib import Path
 from typing import Dict, NamedTuple
 
+from . import agent_section
 from .errors import Stop
 from .git import Git, GitError, Push
 from .settings import Settings
@@ -85,6 +86,10 @@ def start(git: Git, settings: Settings, branch, title, scope, base):
         git.run("config", f"branch.{branch}.merge", head_ref)
     print(f"Started {branch} from {base} {base_sha[:7]}")
     print(f"Worktree: {path}")
+    copied = agent_section.carry(Path(git.common_dir()).parent, path)
+    if copied:
+        print(f"Wrote the section that points agents to `plyline rules` into {' and '.join(copied)} there, since {base}"
+              " lacks it: commit it with this task, or leave it untracked if your scope leaves it out.")
 
 
 def set_status(git: Git, branch, **fields):
@@ -106,6 +111,25 @@ def set_status(git: Git, branch, **fields):
     raise Stop(8, f"the record of {branch} kept changing while updating it; try again")
 
 
+def clear_carried(git: Git):
+    """Takes the section start carried into this worktree back out, if the task left it as start wrote it, so that
+    git worktree remove finds nothing to lose there. Returns the worktree's Git"""
+    root = Git(git.out("rev-parse", "--show-toplevel"))
+
+    def committed(name):
+        shown = root.run("show", f"HEAD:{name}", check=False)
+        return shown.stdout if shown.returncode == 0 else None
+
+    cleared = agent_section.retract(Path(root.cwd), committed)
+    # git writes the file back with the line endings it was checked out with
+    tracked = [name for name in cleared if committed(name) is not None]
+    if tracked:
+        root.run("checkout", "HEAD", "--", *tracked)
+    if cleared:
+        print(f"Took the section plyline start wrote out of {' and '.join(cleared)} in the worktree again.")
+    return root
+
+
 def drop(git: Git, branch):
     """Deletes the branch and its record, each only if it is still what was read"""
     head_ref, work_ref = f"refs/heads/{branch}", f"{WORK}{branch}"
@@ -120,8 +144,9 @@ def drop(git: Git, branch):
         if git.local:
             git.run("switch", "-q", branch)
         raise Stop(8, f"{branch} changed while dropping it, or {git.remote} can't be reached; try again")
+    root = clear_carried(git)
     print(f"Dropped {branch}. From outside the worktree, run:")
-    print(f"  git worktree remove {git.out('rev-parse', '--show-toplevel')}")
+    print(f"  git worktree remove {root.cwd}")
     if not git.local:
         # The worktree still has the local branch checked out, so it can only be deleted after the worktree is gone
         print(f"  git branch -D {branch}")
@@ -138,6 +163,26 @@ def idle_text(seconds):
     return f"{int(seconds // 3600)}h" if seconds >= 3600 else f"{int(seconds // 60)}m"
 
 
+def history(git: Git, branch):
+    """Each version of the task's record, oldest first, with only the fields that version changed"""
+    ref = f"{WORK}{branch}"
+    sha = git.remote_sha(ref)
+    if sha is None:
+        raise Stop(1, f"no task is registered for {branch}")
+    git.fetch(ref)
+    lines = []
+    previous = {}
+    for version in git.out("rev-list", "--reverse", sha).split():
+        record = Record.parse(git.message(version))
+        if not lines:
+            lines.append(f"{branch}: {record.title}")
+        changed = {key: value for key, value in record.fields.items() if previous.get(key) != value}
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(git.commit_time(version)))
+        lines.append(f"{when} {'; '.join(f'{key}: {value}' for key, value in changed.items())}")
+        previous = record.fields
+    print("\n".join(lines))
+
+
 def list_tasks(git: Git, settings: Settings):
     refs = git.remote_refs(f"{WORK}*", f"{LOCKS}*", "refs/heads/*")
     works = sorted(ref for ref in refs if ref.startswith(WORK))
@@ -147,6 +192,7 @@ def list_tasks(git: Git, settings: Settings):
     git.fetch(*works, *branches, *locks)
     now = time.time()
     lines = []
+    any_stalled = False
     for ref in works:
         branch = ref[len(WORK):]
         present = [sha for sha in (refs[ref], refs.get(f"refs/heads/{branch}")) if sha and git.has(sha)]
@@ -154,7 +200,9 @@ def list_tasks(git: Git, settings: Settings):
             continue  # it moved between the listing and the fetch; the next list shows it
         record = Record.parse(git.message(refs[ref]))
         idle = now - max(git.commit_time(sha) for sha in present)
-        mark = f"[stalled {idle_text(idle)}]" if idle > settings.stale else "[in progress]"
+        stalled = idle > settings.stale
+        any_stalled = any_stalled or stalled
+        mark = f"[stalled {idle_text(idle)}]" if stalled else "[in progress]"
         fields = record.fields
         lines.append(f"{mark} {branch} -> {fields.get('base', '?')} | {record.title} | {fields.get('scope', '')}"
                      f" | {fields.get('status', '')} | idle {idle_text(idle)}")
@@ -162,3 +210,7 @@ def list_tasks(git: Git, settings: Settings):
         holder = git.message(refs[ref]).split()[1] if git.has(refs[ref]) else "?"
         lines.append(f"[merging] {holder} into {ref[len(LOCKS):]}")
     print("\n".join(lines) if lines else "nothing in progress")
+    if any_stalled:
+        print("Agents: a task marked [stalled ...] is still taken: never take it over on your own. Tell the person who"
+              " gave you your task its branch, status and idle time, once for each such task; only they can tell"
+              " whether its agent is gone.")

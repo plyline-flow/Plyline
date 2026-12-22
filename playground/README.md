@@ -1,6 +1,6 @@
 # playground
 
-Small programs for trying the Plyline flow. The three modules are unrelated and each has its own tests. This repo's checks run them, so a task that breaks one can't get into `beta`.
+Small programs for trying the Plyline flow. The three modules are unrelated and each has its own tests. This repo's checks run them, so a task that breaks one can't get into `plyline/beta`.
 
 | File | Functions |
 |---|---|
@@ -16,12 +16,12 @@ python3 -m unittest discover -s playground
 
 ## How to try it
 
-Try it in a copy of this repo, so the trial merges stay out of this repo's `beta`. The copy keeps everything in itself, with no remote:
+Try it in a copy of this repo, so the trial merges stay out of this repo's `plyline/beta`. The copy keeps everything in itself, with no remote:
 
 ```bash
 git clone https://github.com/plyline-flow/Plyline plyline-trial
 cd plyline-trial
-git branch beta origin/beta
+git branch beta origin/plyline/beta
 plyline init --remote . --base beta --check "python3 -m unittest discover -s playground"
 ```
 

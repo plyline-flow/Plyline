@@ -18,6 +18,7 @@ UNITS = {"": 1, "s": 1, "m": 60, "h": 3600}
 # value of plyline.check so that the setting agents look for still says Plyline is on
 NO_CHECK = "none"
 SELF_APPROVE = "plyline.selfApprove"
+UPDATE_CHECK = "plyline.updateCheck"
 
 
 def seconds(text):
@@ -37,6 +38,7 @@ class Settings(NamedTuple):
     stale: float
     timeout: float
     self_approve: bool
+    update_check: bool
 
     @property
     def unchecked(self):
@@ -58,6 +60,15 @@ def self_approve(git: Git):
     return found.stdout.strip() == "true"
 
 
+def update_check(git: Git):
+    """Whether list and start look on PyPI for a newer plyline; on unless set to false"""
+    found = git.run("config", "--type=bool", "--get", UPDATE_CHECK, check=False)
+    if found.returncode not in (0, 1):
+        raise ValueError(f"{UPDATE_CHECK} is neither true nor false; turn the check off with git config {UPDATE_CHECK}"
+                         f" false, or remove it with git config --unset {UPDATE_CHECK}")
+    return found.stdout.strip() != "false"
+
+
 def load(git: Git):
     def value(name):
         return git.config(f"plyline.{name}", DEFAULTS[name])
@@ -66,4 +77,4 @@ def load(git: Git):
     risk_paths = git.config_all("plyline.riskPath") or risk.RISK_PATHS
     return Settings(value("remote"), value("base"), git.config_all("plyline.check"), risk_paths,
                     seconds(value("every")), seconds(value("turn")), seconds(value("stale")), seconds(value("timeout")),
-                    self_approve(git))
+                    self_approve(git), update_check(git))

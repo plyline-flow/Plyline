@@ -43,6 +43,8 @@ Checks run in a worktree kept for each integration branch on the machine that ru
 
 **Digests cover the task's own changes.** A reason or an approval names a digest of the changes it covers. The digest leaves out what the task merged in from its integration branch, file headers and line numbers, so an update from the integration branch doesn't ask again, while any further change to those files does.
 
+**A hook for agents that missed the rules.** An agent finds Plyline through the section in `AGENTS.md` or `CLAUDE.md`, and some never load it: a tool that reads neither file, or a subagent started without them. Tried in a clone without the section, agents edited files on `main` as in any repo, even with `plyline.check` set. The `pre-commit` hook `plyline init` installs stops such a commit and names `plyline rules`, whichever tool made it. It lives in `.git/hooks`, which git doesn't track, so it reaches no one else's clone, and it calls the installed `plyline`, so an upgrade changes what it does without touching the file.
+
 **Delivery is left to the team.** Sending the integration branch on, to `main` or elsewhere, brings a person back to review it, and teams already have their own way of doing that. Plyline lists what goes and marks what to read first, and stays out of the rest.
 
 **Nothing in the repo or its settings.** Plyline touches no rulesets, protected branches, CI or files in the repo. One person can use it for their own agents in a repo the rest of the team works on as before.

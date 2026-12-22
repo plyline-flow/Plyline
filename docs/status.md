@@ -17,7 +17,7 @@ In this repo `plyline wait` hands each merge to CI, as [CI as a check](ci.md) de
 plyline init --check "bash scripts/ci-check.sh"
 ```
 
-`scripts/ci-check.sh` pushes the merge to `plyline-try/<branch>`, waits for the `ci` workflow on it, and deletes the branch. `beta` then moves to the commit CI ran on, so CI doesn't run again on `beta`. A merge that changes only `docs/` or `playground/README.md` passes without a run. CI runs once more on the pull request that sends `beta` into `main`.
+`scripts/ci-check.sh` pushes the merge to `plyline-try/<branch>`, waits for the `ci` workflow on it, and deletes the branch. `plyline/beta` then moves to the commit CI ran on, so CI doesn't run again on `plyline/beta`. A merge that changes only `docs/` or `playground/README.md` passes without a run. CI runs once more on the pull request that sends `plyline/beta` into `main`.
 
 CI has no macOS job, and this check runs nothing on your machine. To run the tests of the `plyline` command there in four shares at once:
 

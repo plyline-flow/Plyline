@@ -22,6 +22,7 @@ class CheckResult(NamedTuple):
     lost_lock: bool = False
     command: Optional[str] = None
     log: Optional[Path] = None
+    status: Optional[int] = None
 
 
 def _lock_file(handle):
@@ -119,7 +120,7 @@ class Gate:
                 finally:
                     _stop(guard)
             if guard.returncode != 0:
-                return CheckResult(False, command=command, log=log_path)
+                return CheckResult(False, command=command, log=log_path, status=guard.returncode)
         return CheckResult(True)
 
 

@@ -1,6 +1,7 @@
 """What a task needs before it merges: a reason for risky changes, and for lost tests a person's approval, or the
 agent's reason alone where plyline.selfApprove is on"""
 import sys
+from collections import Counter
 from typing import NamedTuple, Optional
 
 from . import risk
@@ -39,10 +40,28 @@ def summary(tests: risk.Tests):
 
 
 def listing(tests: risk.Tests):
-    lost = "".join(f"\n  {path}: {name}" for path, name in tests.lost())
+    lost = tests.lost()
+    # Nets names out the way lost() does, so a test moved to another file shows on neither list
+    again = Counter(name for _, name in tests.removed)
+    fresh = []
+    for path, name in tests.added:
+        if again[name]:
+            again[name] -= 1
+        else:
+            fresh.append((path, name))
+    # A rename or a rewrite shows as a test removed and another added in the same file
+    losing = Counter(path for path, _ in lost)
+    added = [(path, name) for path, name in fresh if path in losing]
+    gained = Counter(path for path, _ in added)
+    renames = "".join(f"\n{path} adds as many tests as it removes, so these may be renames. A renamed test counts as"
+                      f" removed; keeping the old names can spare the task the reason or the approval."
+                      for path in losing if losing[path] == gained[path])
+    removed = "".join(f"\n  {path}: {name}" for path, name in lost)
+    new = "".join(f"\n  {path}: {name}" for path, name in added)
     markers = "".join(f"\n  {path}: {line}" for path, line in tests.markers)
     hollow = "".join(f"\n  {path}: {item}" for path, item in tests.hollow)
-    return ((f"\nTests removed:{lost}" if lost else "")
+    return ((f"\nTests removed:{removed}" if removed else "")
+            + (f"\nTests added:{new}" if new else "") + renames
             + (f"\nMarkers added:{markers}" if markers else "")
             + (f"\nHollow tests:{hollow}" if hollow else ""))
 
@@ -68,7 +87,8 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
         files = "".join(f"\n  {line}" for line in review.record.values())
         # The person's yes comes after the reason anyway, so the agent can ask for both in one turn
         if not needs_approval:
-            also = ""
+            # Removed tests the gate lets through still show with their replacements, so a rename reads as one
+            also = listing(review.tests) if review.tests.lost() else ""
         elif can_self_approve:
             also = (f"\nThis task removes tests or adds markers that skip them.{listing(review.tests)}\n"
                     f"{SELF_APPROVE} is on here, so your reason stands for a person's approval and nobody reads it"
@@ -101,8 +121,8 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
         note = (f" ({SELF_APPROVE} doesn't cover hollow tests)"
                 if settings.self_approve and tests.hollow else "")
         raise Stop(10, f"{branch} {' and '.join(why)}, so a person approves it before it merges{note}.{listing(tests)}\n"
-                       f"{UNDO} Otherwise tell the person who gave you the task what is listed and why. Once they"
-                       f" approve it in the conversation, record their approval with:\n"
+                       f"{UNDO} Otherwise, once the person who gave you the task approves it in the conversation,"
+                       f" record their approval with:\n"
                        f"{approve_commands(branch, review.approval_digest)}\nThen run plyline wait again")
     who = git.out("log", "-1", "--format=%an", approved_sha)
     relayed = f" {RELAYED}" if RELAYED in git.message(approved_sha).splitlines() else ""

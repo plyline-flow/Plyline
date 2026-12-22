@@ -12,7 +12,7 @@ Both tools give each session a branch of its own and a way to send it on: Conduc
 
 ## One agent that splits a task among subagents
 
-For a long task, a lead agent can split the work and hand each part to a subagent, such as Claude Code's [subagents](https://code.claude.com/docs/en/sub-agents). To Plyline a subagent is an agent like any other: it runs `plyline list`, starts a task of its own and waits for its own merge. A Claude Code subagent starts with the same `CLAUDE.md` and `AGENTS.md` files as the main conversation, so it finds the rules. The built-in Explore and Plan agents, and a subagent whose definition sets `omitClaudeMd`, [start without them](https://code.claude.com/docs/en/sub-agents#what-loads-at-startup).
+For a long task, a lead agent can split the work and hand each part to a subagent, such as Claude Code's [subagents](https://code.claude.com/docs/en/sub-agents). To Plyline a subagent is an agent like any other: it runs `plyline list`, starts a task of its own and waits for its own merge. A Claude Code subagent starts with the same `CLAUDE.md` and `AGENTS.md` files as the main conversation, so it finds the rules. The built-in Explore and Plan agents, and a subagent whose definition sets `omitClaudeMd`, [start without them](https://code.claude.com/docs/en/sub-agents#what-loads-at-startup). A subagent of [oh-my-pi](https://github.com/can1357/oh-my-pi) (`omp`) starts without any file named `AGENTS.md` but gets `CLAUDE.md`, also when `CLAUDE.md` pulls `AGENTS.md` in with `@AGENTS.md`. In a repo whose section is only in `AGENTS.md`, its subagents don't find the rules: add a `CLAUDE.md` holding the line `@AGENTS.md`, or have the lead tell each subagent to run `plyline rules` and follow them. Either way, the `pre-commit` hook `plyline init` installs stops a subagent's commit outside a task.
 
 When you give the lead its task, tell it how to split:
 
@@ -23,7 +23,7 @@ When you give the lead its task, tell it how to split:
 
 The rules are written for an agent that talks to a person, and a subagent's task comes from the lead:
 
-- What the rules say to tell the person, a subagent tells the lead: a stalled task, a `wait` that ended with 4, a check that failed twice for no reason it can find. Ask the lead to pass each of these on to you when it arrives, without waiting for the other subagents.
+- What the rules and Plyline's output say to tell the person, a subagent tells the lead: a stalled task, a `wait` that ended with 4, a check that failed twice for no reason it can find. Ask the lead to pass each of these on to you when it arrives, without waiting for the other subagents.
 - A task that loses tests ends with 10 and waits for your approval. The rules count only a yes you gave in the agent's own conversation, and never another agent's word, so the lead can't approve for you. Run `plyline approve <branch>` at a terminal, then have the lead tell the subagent to run `plyline wait` again. To let the subagents go on without you, run `plyline init --self-approve` before you start the lead: a subagent's reason then stands for your approval, and `plyline deliver` marks the merge `[self-approved]`; see [Letting agents approve lost tests](commands.md#letting-agents-approve-lost-tests).
 - A subagent that ends early leaves its task registered. The rules let another agent continue a task only when you hand it over yourself, so tell the lead which tasks to give to a new subagent and which to drop.
 

@@ -4,7 +4,7 @@ import sys
 from importlib import resources
 from pathlib import Path
 
-from . import VERSION, agent_section, approval, deliver, settings as settings_module, tasks, wait
+from . import VERSION, agent_section, approval, deliver, hook, settings as settings_module, tasks, update, wait
 from .errors import Stop
 from .git import Git, GitError
 
@@ -38,9 +38,11 @@ def build_parser():
                            help="have a person approve lost tests again, as by default")
     init.add_argument("--remote", help='where the refs live: a remote name, or "." for this repo itself')
     init.add_argument("--rules", action="store_true",
-                      help="add the section that points agents to plyline rules, even if it was deleted")
+                      help="add the section that points agents to plyline rules and the pre-commit hook, even if"
+                           " they were deleted")
 
     commands.add_parser("rules", help="print the rules agents follow")
+    commands.add_parser("hook", help="for the pre-commit hook: stop a commit made outside a task's worktree")
 
     start = commands.add_parser("start", help="register a task and open a worktree for it")
     start.add_argument("branch")
@@ -58,7 +60,8 @@ def build_parser():
                                           " for the changes plyline wait listed with this digest")
 
     commands.add_parser("drop", help="give up the task in this worktree: delete its branch and record")
-    commands.add_parser("list", help="show who is doing what, and which tasks stalled")
+    listing = commands.add_parser("list", help="show who is doing what, and which tasks stalled")
+    listing.add_argument("branch", nargs="?", help="show each update of this task's record instead, oldest first")
     commands.add_parser("wait", help="merge the task in this worktree into its base once the checks pass")
 
     send = commands.add_parser("deliver", help="list what the integration branch brings, to send it on")
@@ -72,6 +75,7 @@ def build_parser():
 def init(git: Git, args):
     # Only the first init adds the section, so deleting it is how a person says they don't want it
     first = not git.run("config", "--get-regexp", r"^plyline\.", check=False).stdout.strip()
+    first_check = not git.config_all("plyline.check") and args.check
     if args.base:
         git.run("config", "plyline.base", args.base)
     if args.remote:
@@ -95,11 +99,48 @@ def init(git: Git, args):
         print(f"\n{settings_module.SELF_APPROVE} is true: a task that loses tests or adds markers that skip them merges"
               " once its agent wrote the reason, without a person's approval, and plyline deliver marks each"
               " [self-approved]")
-    changed = agent_section.update(Path(git.out("rev-parse", "--show-toplevel")), add=first or args.rules)
+    base = git.config("plyline.base", settings_module.DEFAULTS["base"])
+    check_base(Git(git.cwd, git.config("plyline.remote", settings_module.DEFAULTS["remote"])), base)
+    if first_check:
+        print(f"\nIf {base} can't run the check yet, because the Makefile, script or test runner config it needs isn't"
+              " on it, land that first in a task of its own before starting others: no task merges until it does.")
+    root = Path(git.out("rev-parse", "--show-toplevel"))
+    changed = agent_section.update(root, add=first or args.rules)
     if changed:
         print(f"\nWrote the section that points agents to `plyline rules` into {' and '.join(changed)}.")
-        print("To keep it, commit it: agents in task worktrees see it once it is on the integration branch.")
+        print(f"The next plyline start copies it into its task's worktree, for that task to commit and bring to {base}.")
+        for line in Git(root).out("status", "--porcelain", "--", *changed).splitlines():
+            name = line[3:]
+            # Once the section comes back through a pull, git won't overwrite the copy init left here
+            if line.startswith("??"):
+                print(f"{name} isn't tracked here: once the section reaches the branch this checkout pulls, delete"
+                      f" {name} here first, or git pull refuses to overwrite it.")
+            else:
+                print(f"{name} has changes here that aren't committed, the section among them: once the section"
+                      f" reaches the branch this checkout pulls, undo them here first, or git pull refuses to"
+                      f" overwrite {name}.")
         print("To leave it out, delete it. plyline init adds it again only with --rules.")
+    hook.install(Git(root), add=first or args.rules)
+
+
+def check_base(git: Git, base):
+    """init writes the settings either way; plyline start is what needs the base, and it stops without it"""
+    try:
+        found = git.remote_sha(f"refs/heads/{base}")
+    except GitError as error:
+        print(f"\nWarning: can't check whether {base} exists on {git.remote}, which plyline start needs:\n{error}")
+        return
+    if found:
+        return
+    if git.local:
+        create = f"create it with git branch {base}"
+        if not git.ok("rev-parse", "--verify", "-q", "HEAD"):
+            create += " after the first commit"
+    else:
+        target = deliver.default_target(git)
+        create = (f"create it from {target} with git push {git.remote} {target}:{base}" if target
+                  else f"create it by pushing a branch to it: git push {git.remote} <branch>:{base}")
+    print(f"\nWarning: {base} doesn't exist on {git.remote}, and plyline start needs it; {create}")
 
 
 def main(argv=None):
@@ -120,6 +161,7 @@ def main(argv=None):
             init(git, args)
         elif args.command == "start":
             tasks.start(git, settings, args.branch, args.title, args.scope, args.base or settings.base)
+            update.notice(settings)
         elif args.command == "status":
             fields = {key: value for key, value in (("status", args.text), ("risk", args.risk)) if value}
             if not fields:
@@ -130,9 +172,15 @@ def main(argv=None):
         elif args.command == "drop":
             tasks.drop(git, tasks.current_task(git))
         elif args.command == "list":
-            tasks.list_tasks(git, settings)
+            if args.branch:
+                tasks.history(git, args.branch)
+            else:
+                tasks.list_tasks(git, settings)
+            update.notice(settings)
         elif args.command == "wait":
             return wait.run(git, settings)
+        elif args.command == "hook":
+            hook.check(git, settings)
         elif args.command == "deliver":
             deliver.deliver(git, settings, args.base or settings.base, args.since, args.into, args.until)
         return 0

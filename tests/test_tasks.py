@@ -1,4 +1,6 @@
 """start, status, list and init: registering tasks so agents see who is doing what"""
+import re
+import subprocess
 import time
 from pathlib import Path
 
@@ -154,6 +156,88 @@ class TasksTest(PlylineTest):
         self.assertEqual(git(self.main, "branch", "--list", "feat/x"), "")
         self.start("feat/x")
 
+    def start_with_section(self, branch):
+        """A task whose worktree got the section from start, because the main checkout has it and the base doesn't"""
+        self.assertExit(self.plyline(self.main, "init", "--rules"), 0, "AGENTS.md")
+        result = self.plyline(self.main, "start", branch, "Title", "Scope")
+        self.assertExit(result, 0, "commit it with this task")
+        worktree = Path(result.out.split("Worktree: ")[1].splitlines()[0])
+        identify(worktree, branch)
+        return worktree
+
+    def follow(self, out):
+        """Runs the git commands drop printed, as its agent does, and returns what failed"""
+        steps = [line.strip() for line in out.splitlines() if line.strip().startswith("git ")]
+        self.assertTrue(steps, out)
+        failed = []
+        for step in steps:
+            done = subprocess.run(step.split(), cwd=self.main, capture_output=True, text=True)
+            if done.returncode:
+                failed.append(f"{step}: {done.stderr}")
+        return failed
+
+    def test_user_drops_a_task_before_committing_and_what_drop_printed_removes_the_worktree(self):
+        worktree = self.start_with_section("given-up")
+        self.assertEqual(git(worktree, "status", "--porcelain"), "?? AGENTS.md")
+        result = self.plyline(worktree, "drop")
+        self.assertExit(result, 0, "AGENTS.md")
+        self.assertEqual(self.follow(result.out), [])
+        self.assertFalse(worktree.exists())
+
+    def test_drop_takes_the_section_back_out_of_a_file_the_base_already_had(self):
+        seed = self.start("seed", {"AGENTS.md": "# Agents\n\nBe kind.\n"})
+        self.assertExit(self.plyline(seed, "wait"), 0)
+        worktree = self.start_with_section("given-up")
+        self.assertEqual(git(worktree, "status", "--porcelain"), "M AGENTS.md")
+        result = self.plyline(worktree, "drop")
+        self.assertExit(result, 0)
+        self.assertEqual((worktree / "AGENTS.md").read_text(), "# Agents\n\nBe kind.\n")
+        self.assertEqual(self.follow(result.out), [])
+        self.assertFalse(worktree.exists())
+
+    def test_drop_leaves_a_section_file_the_agent_changed_and_git_keeps_the_worktree(self):
+        worktree = self.start_with_section("given-up")
+        with open(worktree / "AGENTS.md", "a") as file:
+            file.write("\nNotes of my own.\n")
+        result = self.plyline(worktree, "drop")
+        self.assertExit(result, 0)
+        self.assertIn("contains modified or untracked files", "".join(self.follow(result.out)))
+        self.assertIn("Notes of my own.", (worktree / "AGENTS.md").read_text())
+
+    def test_drop_leaves_other_uncommitted_work_and_git_keeps_the_worktree(self):
+        worktree = self.start_with_section("given-up")
+        (worktree / "draft.py").write_text("x = 1\n")
+        result = self.plyline(worktree, "drop")
+        self.assertExit(result, 0)
+        self.assertIn("contains modified or untracked files", "".join(self.follow(result.out)))
+        self.assertEqual((worktree / "draft.py").read_text(), "x = 1\n")
+
+    def test_drop_leaves_a_section_the_task_committed(self):
+        worktree = self.start_with_section("given-up")
+        write(worktree, {}, "Add the plyline section")
+        self.push(worktree)
+        result = self.plyline(worktree, "drop")
+        self.assertExit(result, 0)
+        self.assertNotIn("AGENTS.md", result.out)
+        self.assertIn("plyline rules", (worktree / "AGENTS.md").read_text())
+
+    def test_a_drop_that_fails_leaves_the_section_start_wrote(self):
+        worktree = self.start_with_section("given-up")
+        git(worktree, "config", "plyline.remote", str(self.tmp / "nowhere"))
+        self.assertNotEqual(self.plyline(worktree, "drop").code, 0)
+        self.assertIn("plyline rules", (worktree / "AGENTS.md").read_text())
+
+    def test_a_task_that_leaves_the_section_untracked_merges_and_what_wait_printed_removes_the_worktree(self):
+        worktree = self.start_with_section("scoped")
+        (worktree / "feature_scoped.py").write_text("def main(): pass\n")
+        git(worktree, "add", "feature_scoped.py")
+        git(worktree, "commit", "-q", "-m", "Add a feature, leave the section out")
+        self.push(worktree)
+        result = self.plyline(worktree, "wait")
+        self.assertExit(result, 0, "AGENTS.md")
+        self.assertEqual(self.follow(result.out), [])
+        self.assertFalse(worktree.exists())
+
     def test_drop_on_a_branch_that_isnt_a_task_ends_with_1_and_leaves_it(self):
         git(self.main, "switch", "-q", "-c", "develop", self.beta)
         write(self.main, {"feature_develop.py": "def main(): pass\n"}, "work on develop")
@@ -180,6 +264,28 @@ class TasksTest(PlylineTest):
 
     def test_list_says_when_nothing_is_in_progress(self):
         self.assertExit(self.plyline(self.main, "list"), 0, "nothing in progress")
+
+    def test_list_with_a_branch_shows_each_update_of_its_record_oldest_first(self):
+        worktree = self.start("feat/search")
+        self.assertExit(self.plyline(worktree, "status", "writing tests"), 0)
+        self.assertExit(self.plyline(worktree, "status", "--risk", "1a2b3c4d tests renamed"), 0)
+        self.assertExit(self.plyline(worktree, "status", "waiting: approval"), 0)
+        # Another machine sees the same history, which is what the history is for
+        other = self.main if self.SELF else self.clone("other")
+        result = self.plyline(other, "list", "feat/search")
+        self.assertExit(result, 0, "Task feat/search")
+        entries = [line for line in result.out.splitlines() if re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} ", line)]
+        self.assertEqual(len(entries), 4, result.out)
+        self.assertIn("scope: scope of feat/search", entries[0])
+        self.assertIn(f"base: {BASE}", entries[0])
+        self.assertIn("status: started", entries[0])
+        self.assertTrue(entries[1].endswith("status: writing tests"), entries[1])
+        self.assertTrue(entries[2].endswith("risk: 1a2b3c4d tests renamed"), entries[2])
+        self.assertTrue(entries[3].endswith("status: waiting: approval"), entries[3])
+
+    def test_list_with_a_branch_that_isnt_a_task_ends_with_1(self):
+        self.start("feat/search")
+        self.assertExit(self.plyline(self.main, "list", "feat/nope"), 1, "no task is registered for feat/nope")
 
     def test_init_writes_the_settings_and_rules_prints_the_rules(self):
         fresh = self.tmp / "fresh"

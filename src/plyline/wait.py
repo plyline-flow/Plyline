@@ -9,20 +9,25 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from . import approval
+from . import approval, deliver
 from . import gate as gates
 from .approval import APPROVALS, Vetted
 from .errors import Stop
 from .git import Git, GitError, Push
 from .lock import Lock
 from .settings import NO_CHECK, Settings
-from .tasks import WORK, Record, current_task
+from .tasks import WORK, Record, clear_carried, current_task
 
 # Seconds between looks at the remote after a push whose answer never came
 CONFIRM_TRIES = 5
 CONFIRM_WAIT = 2.0
 # How long the remote may stay out of reach while waiting for the lock before the wait gives up with 8
 OUTAGE_LIMIT = 300
+# The exit status a shell, and the guard, give a command that isn't there
+NOT_FOUND = 127
+# Exit code for anything plyline itself can't do, as the cli names it
+FAILED = 8
+TELL = "tell the person who gave you the task"
 
 
 def merge_message(branch, base, record: Optional[Record], vetted: Vetted, checks):
@@ -45,6 +50,7 @@ class Waiter:
         self.work_ref = f"{WORK}{self.branch}"
         self.approval_ref = f"{APPROVALS}{self.branch}"
         self.vetted: Optional[Vetted] = None
+        self.unchecked = False  # whether the merge ran without a check, which the agent then tells the person
 
     def read(self, lock: Lock):
         """Everything one look needs, in one read of the remote"""
@@ -187,11 +193,11 @@ class Waiter:
         with gates.Gate(self.git, self.base) as gate:
             merged = gate.merge(base_sha, head, message)
             if merged is None:
-                raise Stop(5, f"{self.branch} conflicts with {self.base}: merge {self.base} into it, resolve, test,"
-                              " commit, then wait again")
+                raise Stop(5, f"{self.branch} conflicts with {self.base}")
             if self.settings.unchecked:
                 print(f"Warning: plyline.check is none, so nothing tests {self.branch} {head[:7]} merged with"
                       f" {self.base} {base_sha[:7]}; the merge records that it ran no check")
+                self.unchecked = True
                 result = gates.CheckResult(True)
             else:
                 env = {"PLYLINE_BASE": self.base, "PLYLINE_BRANCH": self.branch, "PLYLINE_BASE_SHA": base_sha,
@@ -202,8 +208,21 @@ class Waiter:
             print(f"{self.branch}: lost the lock while checking; queueing again")
             return None
         if not result.passed:
-            raise Stop(2, f"check failed: {result.command}\nOutput: {result.log}\n{gates.tail(result.log)}")
+            raise Stop(2, f"check failed: {result.command}\nOutput: {result.log}\n{gates.tail(result.log)}"
+                          + self.bootstrap_hint(result, base_sha))
         return self.land(lock, refs, merged)
+
+    def bootstrap_hint(self, result, base_sha):
+        """In a new repo the check may fail only because the task that brings what it runs hasn't merged yet, which
+        the agent can't fix in its own task"""
+        if result.status == NOT_FOUND:
+            return ("\nThe check command was not found on the merge result. If another task brings it, that task has"
+                    " to merge first; then run plyline wait again.")
+        if not deliver.merged_through_wait(self.git, base_sha):
+            return (f"\nNothing has merged into {self.base} through plyline wait yet. If the check command itself,"
+                    f" such as its Makefile, script or test runner config, isn't on {self.base} yet, the task that"
+                    " brings it has to merge first, and this one waits for it; then run plyline wait again.")
+        return ""
 
     def gone(self, base_sha):
         """The branch is no longer there: fine if its last commit is already in the base"""
@@ -269,6 +288,54 @@ class Waiter:
         raise GitError(f"can't reach {self.git.remote} to learn whether the merge of {self.branch} landed")
 
 
+def merge_base_command(waiter: Waiter):
+    """How the agent brings the base into its branch from where the refs live"""
+    git = waiter.git
+    return f"git merge {waiter.base}" if git.local else f"git pull --no-rebase {git.remote} {waiter.base}"
+
+
+def next_steps(code, waiter: Optional[Waiter]):
+    """What the agent does after wait ends with this code. Agents often read only the end of the output, so this
+    comes last, after whichever message ended the wait. Only 8 can come before the waiter knows its task"""
+    if code == FAILED:
+        return ["Next: if what it names is yours to fix, such as uncommitted changes or commits on the remote branch"
+                " your worktree lacks, fix it and run plyline wait again.",
+                "Otherwise, such as when the remote refuses your commits because the token may not change workflow"
+                f" files, run plyline wait once more, and if it ends with 8 again, {TELL} and include the output."]
+    if code == 0:
+        # A section start carried in and the task left untracked would stop git worktree remove
+        top = clear_carried(waiter.git).cwd
+        lines = [f"Next: {TELL} what to try now"
+                 + (", and that nothing tested the merge since plyline.check is none." if waiter.unchecked else "."),
+                 "Then remove the worktree from outside it:", f"  git worktree remove {top}"]
+        # With no remote the merge deleted the branch; otherwise the worktree still has its own copy checked out
+        if waiter.git.ok("rev-parse", "--verify", "-q", f"refs/heads/{waiter.branch}"):
+            lines.append(f"  git branch -D {waiter.branch}")
+        return lines + ["To change something after this merged, start a new task."]
+    if code == 2:
+        return ["Next: if your change caused it, fix it, test, commit, push and run plyline wait again.",
+                f"If a task merged before yours caused it, first merge {waiter.base} into your branch, then do the"
+                f" same:", f"  {merge_base_command(waiter)}",
+                "If it looks unrelated to any change, such as a flaky test or one that depends on the machine, run"
+                f" plyline wait once more without changing anything; if it fails again, {TELL} and include the"
+                " output.",
+                "Don't change other tasks' tests to get through."]
+    if code == 4:
+        return [f"Next: {TELL} that plyline wait timed out waiting for its turn."]
+    if code == 5:
+        return [f"Next: merge {waiter.base} into your branch, resolve the conflicts, test, commit, push and run"
+                f" plyline wait again:", f"  {merge_base_command(waiter)}"]
+    if code == 10:
+        return [f'Next: run plyline status "waiting: approval", {TELL} what is listed and why each test goes or is'
+                " skipped, then stop until they answer.",
+                "If they approve at a terminal instead, run plyline wait again once they say they did."]
+    if code == 11:
+        return ["Next, if the task needs these changes: write the reason for the person who reads the merge, and only"
+                " what is true: what each change is for and, for each removed test, why it no longer applies.",
+                "Another change to those files needs a new reason with the new digest."]
+    return []
+
+
 def _end(number, _frame):
     raise SystemExit(128 + number)
 
@@ -277,4 +344,14 @@ def run(git: Git, settings: Settings):
     # Ctrl-C unwinds through the finally blocks that stop the check and give the lock back; a plain kill must too,
     # or others wait plyline.turn seconds for a lock nobody holds
     signal.signal(signal.SIGTERM, _end)
-    return Waiter(git, settings, os.getcwd()).wait()
+    waiter = None
+    try:
+        waiter = Waiter(git, settings, os.getcwd())
+        code = waiter.wait()
+    except Stop as stop:
+        raise Stop(stop.code, "\n".join([stop.message, *next_steps(stop.code, waiter)]))
+    except (GitError, ValueError) as error:
+        # Worded as the cli words a failure it catches, so the steps can follow it
+        raise Stop(FAILED, "\n".join([f"plyline failed: {error}", *next_steps(FAILED, waiter)]))
+    print("\n".join(next_steps(code, waiter)))
+    return code

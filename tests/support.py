@@ -45,6 +45,11 @@ _EMPTY_CONFIG = Path(tempfile.mkdtemp(prefix="plyline-gitconfig-")) / "config"
 _EMPTY_CONFIG.write_text("")
 os.environ["GIT_CONFIG_GLOBAL"] = str(_EMPTY_CONFIG)
 os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+# list and start look for a newer plyline: here they find none at once, without the network, and keep that in a cache
+# of the tests' own instead of the user's
+_CACHE = Path(tempfile.mkdtemp(prefix="plyline-cache-"))
+os.environ["XDG_CACHE_HOME"] = os.environ["LOCALAPPDATA"] = str(_CACHE)
+os.environ["PLYLINE_UPDATE_URL"] = (_CACHE / "no-pypi.json").as_uri()
 
 # Short enough for the tests to run quickly, long enough for a slow Windows runner to renew the lock in time
 FAST = {"plyline.every": "0.2", "plyline.turn": "4", "plyline.timeout": "120"}
@@ -70,6 +75,25 @@ def plyline_command(*args):
     if INSTALLED:
         return [INSTALLED, *args], environ
     return [PYTHON, "-m", "plyline", *args], {**environ, "PYTHONPATH": str(SRC)}
+
+
+def _put_on_path():
+    """git runs the pre-commit hook init installs, and the hook runs whichever plyline is on PATH: here, the one under
+    test, never one the person running the tests has installed"""
+    folder = Path(tempfile.mkdtemp(prefix="plyline-bin-"))
+    command, environ = plyline_command()
+    # Forward slashes and single quotes, since the sh that runs hooks on Windows reads a backslash as an escape
+    words = " ".join(f"'{Path(word).as_posix() if i == 0 else word}'" for i, word in enumerate(command))
+    path = f"export PYTHONPATH='{SRC.as_posix()}'\n" if "PYTHONPATH" in environ and not INSTALLED else ""
+    with open(folder / "plyline", "w", newline="\n") as launcher:
+        launcher.write(f"#!/bin/sh\n{path}exec {words} \"$@\"\n")
+    os.chmod(folder / "plyline", 0o755)
+    os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ['PATH']}"
+    return folder
+
+
+# Where the plyline under test is on PATH; shutil.which can't find it on Windows, which looks only at PATHEXT names
+PLYLINE_ON_PATH = _put_on_path()
 
 
 def git(cwd, *args, check=True, env=None):

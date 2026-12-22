@@ -2,14 +2,14 @@
 
 Part of the [Plyline](../README.md) docs.
 
-A release is a version of `beta` sent into `main` with a higher `VERSION` in `src/plyline/__init__.py`. The release workflow then tags it `v<VERSION>`, publishes a GitHub release and uploads the package to PyPI, which is where users install it from. The upload uses PyPI's trusted publishing for `release.yml` in the `pypi` environment, so the repo holds no PyPI token.
+A release is a version of `plyline/beta` sent into `main` with a higher `VERSION` in `src/plyline/__init__.py`. The release workflow then tags it `v<VERSION>`, publishes a GitHub release and uploads the package to PyPI, which is where users install it from. The upload uses PyPI's trusted publishing for `release.yml` in the `pypi` environment, so the repo holds no PyPI token.
 
 ## Before
 
 When a person asks an agent to release, the agent runs `release/candidate.py` before and `release/smoke.py` after the release itself, and passes on what they printed.
 
 1. `VERSION` is raised, without a `.dev` suffix: the workflow releases whatever `VERSION` reaches `main`. PyPI takes each version once, so a release that went out wrong can only be fixed by a higher one. If users have to do anything by hand to update, [Moving from the scripts](upgrading.md) or the [release notes](#release-notes) say what.
-2. CI passed on the `beta` commit you send. `tests-passed` covers the tests on Ubuntu with Python 3.9 and on Windows, the playground's tests, and installing the package. `plyline wait` runs it on each merge before `beta` moves to it, except a merge that changes only `docs/` or `playground/README.md`; the pull request into `main` runs it again on the commit you send.
+2. CI passed on the `plyline/beta` commit you send. `tests-passed` covers the tests on Ubuntu with Python 3.9 and on Windows, the playground's tests, and installing the package. `plyline wait` runs it on each merge before `plyline/beta` moves to it, except a merge that changes only `docs/` or `playground/README.md`; the pull request into `main` runs it again on the commit you send.
 3. When the release changes how `plyline` talks to a remote (pushes, fetches, the refs under `refs/plyline/`, the lock), run `release/remote.py` on GitHub and on GitLab. The tests run against a bare repo on disk, so this is the only check of what a real forge does: accept and list the refs under `refs/plyline/`, renew the lock under real latency, and refuse a push to a protected base. It runs ten scenarios from two clones: start, list and drop, two tasks waiting at once with a conflict, a red check, a risk reason, a lost test approved at a terminal, another merged on its agent's reason with `plyline.selfApprove` on, a check longer than `plyline.turn` with another task queued behind it, an unpushed and a stalled task, `plyline deliver`, and a base the forge protects. It prints PASS or FAIL with the time for each and ends with 0 only when all pass.
 
    It tests the `plyline` on `PATH`, or the executable `--plyline` names, such as the one `uv tool install` put in a throwaway `UV_TOOL_BIN_DIR`. Each run makes its own base and deliver target, named after the time it started, and touches no other branch. At the end it deletes every branch and ref it made and removes the protection it added, also when a scenario fails. It takes about five minutes on GitHub and two on GitLab, most of it in the slow check.
@@ -28,7 +28,7 @@ When a person asks an agent to release, the agent runs `release/candidate.py` be
    python3 release/gitlab_env.py down
    ```
 
-4. Run `python3 release/candidate.py` in a clone of the repo. It needs git, uv and the network. It checks `origin/beta`, or the commit you name: `VERSION` must be X.Y.Z, or X.Y.ZrcN for a [release candidate](#release-candidates), above the newest `v*` tag, release candidates included, and not on PyPI yet. A release candidate counts below its release: `0.6.0rc2` comes after `0.6.0rc1` and before `0.6.0`. It then builds the sdist and the wheel from that commit with the builder `release.yml` uses, and checks the description PyPI will show: `setup.py` points the README's relative links at the files as the tag `v<VERSION>` will have them, and each must be pinned to that tag and name a file or folder the commit has. It installs each package with `uv tool install` into a throwaway folder, checks that `plyline --version` and `plyline rules` print the commit's version and `rules.md`, and runs the commit's tests against the installed wheel's `plyline`, which takes about five minutes. It ends with `pass`, or lists what failed and keeps its files to look at. The tests run against any installed `plyline` the same way when `PLYLINE_EXECUTABLE` holds its path.
+4. Run `python3 release/candidate.py` in a clone of the repo. It needs git, uv and the network. It checks `origin/plyline/beta`, or the commit you name: `VERSION` must be X.Y.Z, or X.Y.ZrcN for a [release candidate](#release-candidates), above the newest `v*` tag, release candidates included, and not on PyPI yet. A release candidate counts below its release: `0.6.0rc2` comes after `0.6.0rc1` and before `0.6.0`. It then builds the sdist and the wheel from that commit with the builder `release.yml` uses, and checks the description PyPI will show: `setup.py` points the README's relative links at the files as the tag `v<VERSION>` will have them, and each must be pinned to that tag and name a file or folder the commit has. It installs each package with `uv tool install` into a throwaway folder, checks that `plyline --version` and `plyline rules` print the commit's version and `rules.md`, and runs the commit's tests against the installed wheel's `plyline`, which takes about five minutes. It ends with `pass`, or lists what failed and keeps its files to look at. The tests run against any installed `plyline` the same way when `PLYLINE_EXECUTABLE` holds its path.
 
 ## Release notes
 
@@ -38,7 +38,7 @@ Links in the notes lead from the release page, so make them absolute, pinned to 
 
 ## Sending it
 
-Open a pull request from `beta` into `main` and merge it with a merge commit. A squash would make the two branches diverge, and the next release would conflict. `tests-passed` refuses a pull request into `main` with commits `beta` doesn't have.
+Open a pull request from `plyline/beta` into `main` and merge it with a merge commit. A squash would make the two branches diverge, and the next release would conflict. `tests-passed` refuses a pull request into `main` with commits `plyline/beta` doesn't have.
 
 ## After
 
@@ -48,13 +48,13 @@ If the upload to PyPI failed, rerun the release workflow: it skips the GitHub re
 
 ## Release candidates
 
-A release candidate puts what `beta` holds on PyPI for people to try before the release, without changing `beta` or `main`. Its version is the coming release's with `rc<N>`, such as `0.6.0rc1`. `pip install plyline` and `uv tool install plyline` skip it once a release is on PyPI, and install it only when asked for, such as `uv tool install plyline==0.6.0rc1`. While PyPI has no release yet, both take the newest release candidate.
+A release candidate puts what `plyline/beta` holds on PyPI for people to try before the release, without changing `plyline/beta` or `main`. Its version is the coming release's with `rc<N>`, such as `0.6.0rc1`. `pip install plyline` and `uv tool install plyline` skip it once a release is on PyPI, and install it only when asked for, such as `uv tool install plyline==0.6.0rc1`. While PyPI has no release yet, both take the newest release candidate.
 
-It goes out from a tag on a commit of its own, made on top of `beta`, that only changes `VERSION`. The commit is on no branch, so `beta` keeps the coming release's `VERSION`. In a clone of the repo:
+It goes out from a tag on a commit of its own, made on top of `plyline/beta`, that only changes `VERSION`. The commit is on no branch, so `plyline/beta` keeps the coming release's `VERSION`. In a clone of the repo:
 
 ```bash
 git fetch origin
-git worktree add --detach ../plyline-rc origin/beta
+git worktree add --detach ../plyline-rc origin/plyline/beta
 cd ../plyline-rc
 # set VERSION = "0.6.0rc1" in src/plyline/__init__.py
 git commit -am "Release 0.6.0rc1"
@@ -65,4 +65,4 @@ git push origin v0.6.0rc1
 
 Pushing the tag starts the release workflow. It ends with an error, and uploads nothing, unless the tag is `v<VERSION>` of the commit it is on and that `VERSION` is a release candidate; for the same reason, a release candidate's `VERSION` that reaches `main` ends the workflow with an error. It publishes the GitHub release as a pre-release, so the latest release stays the one before, and uploads the package to PyPI as for a release. Then run `python3 release/smoke.py 0.6.0rc1`, which also checks that GitHub shows it as a pre-release, and remove the worktree.
 
-The release that follows the candidates is sent into `main` as usual, with the `VERSION` that `beta` has.
+The release that follows the candidates is sent into `main` as usual, with the `VERSION` that `plyline/beta` has.
