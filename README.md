@@ -11,13 +11,16 @@
 
 # Plyline
 
-A flow for several AI agents developing in the same repo at once, with nothing but git.
+Run several AI agents on the same repo without them breaking each other's code.
 
-- **Agents don't block each other or wait for you.** Each agent works on its own branch. When its task is done, `plyline wait` merges it into the integration branch, `plyline/beta` by default, as soon as your checks pass on the merge. Only a task that removes more tests than it adds, or skips some, waits for your approval first, and `plyline init --self-approve` lets its agent's written reason stand for that while nobody is there.
-- **Everything meets on the integration branch.** Each task is merged with everything merged before it and checked there, one at a time, so the branch always holds all the agents' work combined.
-- **You review once, not once per task.** When the integration branch is ready to go on, `plyline deliver` lists what it brings, starting with the tasks to read first, such as those that remove tests or change CI files.
+An AI agent can take a while to build a feature, so people often run several at once, each on a feature of its own. The trouble starts when the work is combined. Say agent A renames `getUser()` to `fetchUser()` while agent B writes a feature that calls `getUser()`. Each one's tests pass, but together the code is broken.
 
-Plyline needs no GitHub or GitLab, no rulesets and no CI. Its settings live in git config, and what the agents share, such as who works on what and who is merging, lives in refs on your remote, or in the repo itself when there is no remote. The only thing it writes into your files is a short section in `AGENTS.md` or `CLAUDE.md` that tells agents to follow its rules, and you decide whether to keep it. It runs on Linux, macOS and Windows.
+Plyline combines finished work on a separate branch, one task at a time, and keeps a merge only if your tests pass on the result. Here A merges first. B's merge fails its tests, so B's agent fixes the call and tries again. When you're ready, you review the combined result once.
+
+You set your test command once, give your agents tasks as usual, and review at the end. The agents run Plyline's commands in between.
+
+- **Made for you if** you run two or more agents at once on a project with tests.
+- **You don't need it yet if** you run one agent at a time.
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=XFqS5-m9fPs"><img src="https://img.youtube.com/vi/XFqS5-m9fPs/maxresdefault.jpg" width="640" alt="Video: Plyline: several AI agents, one repo, nothing but git (YouTube)"></a>
@@ -27,7 +30,7 @@ Plyline needs no GitHub or GitLab, no rulesets and no CI. Its settings live in g
 
 ## Why
 
-Two branches can each pass their tests and still break when combined. Without Plyline both merge, and every agent after that builds on a broken branch. With Plyline the second task is merged with the first and checked before the integration branch moves, so its agent finds the break and fixes it.
+Without Plyline, both A and B from the example above merge, and every agent after that builds on a broken branch. With Plyline, the broken combination never reaches the shared branch, `plyline/beta` by default. The docs call it the integration branch.
 
 <p align="center">
   <picture>
@@ -38,11 +41,8 @@ Two branches can each pass their tests and still break when combined. Without Pl
 
 | | Without Plyline | With Plyline |
 |---|---|---|
-| Who is doing what | Agents work blind and often pick the same task | `plyline start` registers each task before any code; `plyline list` shows scopes, statuses and stalled tasks |
-| Integration | Each branch merges once it passes on its own; together they may break | Each task is merged with the latest integration branch and checked there, one at a time |
-| Broken integration branch | Nobody owns it | The branch moves only to a merge that passed; a task that fails stays on its own branch for its agent to fix |
-| When an agent is stuck | It waits for a person to look | `plyline wait` ends with an exit code that tells it what to do next |
-| Long tasks | You split the work, start each agent and check on each one | One agent splits a long task into subtasks and hands each to a subagent on its own branch, starting the next once the ones it depends on have merged. It can run for hours without you, and `plyline list` marks a task stalled after 2 hours without an update. It stops for you only when a subtask really needs to remove or skip tests: its agent is first told to undo the change if the task didn't need it, and a person approves the rest, or the agent's reason does where you ran `plyline init --self-approve` |
+| Combining work | Each branch merges once it passes on its own; together they may break | Each task is merged with everything merged before it and tested there, one at a time. If that fails, its agent fixes it |
+| Who is doing what | Agents can't see each other's work and often pick the same task | Each agent registers its task before writing code, and `plyline list` shows them all |
 | Human review of N features | N reviews, plus a check of the combined result | One review of the combined version, with the tasks to read first at the top |
 
 Without Plyline, a person reviews each branch and then checks the combined result once more. With Plyline, a person reviews only the combined version:
@@ -56,21 +56,21 @@ Without Plyline, a person reviews each branch and then checks the combined resul
 
 In this repo, 77 tasks merged through `plyline wait` between December 18 and 22, 2026, and reached `main` in 8 pull requests. The first of those held 48 tasks, the other seven between 1 and 11.
 
-With one feature at a time there is nothing to combine, so Plyline saves no review and you don't need it. Fewer rounds still leave the same amount of code to read; see [Limits](#limits).
+Fewer rounds still leave the same amount of code to read; see [Limits](#limits).
 
 A merge queue, such as GitHub's merge queue or GitLab's merge trains, tests pull requests in order after a person has already reviewed each one, and needs that forge and CI. Plyline runs before review with nothing but git: agents register their scopes, merge checked tasks into one branch while Plyline checks for risky changes and lost tests, and you review the combined result once. See [Compared with a merge queue](docs/how-it-works.md#compared-with-a-merge-queue).
 
 ## How it works
 
-The name comes from plying yarn: single strands are spun one by one, then twisted together into one yarn that is stronger than any of them.
+1. `plyline start` registers an agent's task and opens a worktree for it, on a branch of its own.
+2. `plyline wait` merges the finished task with the latest integration branch and runs your checks on the merge. The integration branch moves to that merge only if they pass.
+3. `plyline deliver` lists what the integration branch brings, for you to review. Sending it on, such as a pull request into `main`, is up to your team.
 
-| Stage | In yarn | Here |
-|---|---|---|
-| **Spin** | Each single strand is spun on its own | `plyline start` registers the task with its title and scope, creates its branch from the integration branch and opens a worktree for it. The agent works there and keeps its status up to date |
-| **Ply** | The strands are twisted together, one turn at a time | `plyline wait` takes the integration branch's lock, merges the task with the latest integration branch, runs your checks on the merge, and moves the branch to that merge only if they pass |
-| **Deliver** | A finished length is wound off, ready for use | `plyline deliver` lists what the integration branch brings. Sending it on, such as a pull request into `main`, is up to your team |
+The name comes from plying yarn: twisting single strands together into one that is stronger than any of them.
 
-Only one task merges into an integration branch at a time, and each waits for the lock in turn. The integration branch only ever receives merges that passed the checks on top of it. That holds as long as everyone merges through `plyline wait` and nobody changes the checks: Plyline runs on your machine and can't stop anyone who goes around it. [How it works](docs/how-it-works.md) has the details.
+Plyline needs no GitHub or GitLab, no rulesets and no CI. Its settings live in git config, and what the agents share, such as who works on what and who is merging, lives in refs on your remote, or in the repo itself when there is no remote. The only thing it writes into your files is a short section in `AGENTS.md` or `CLAUDE.md` that tells agents to follow its rules, and you decide whether to keep it. It runs on Linux, macOS and Windows.
+
+The integration branch only ever receives merges that passed the checks on top of it. That holds as long as everyone merges through `plyline wait` and nobody changes the checks: Plyline runs on your machine and can't stop anyone who goes around it. [How it works](docs/how-it-works.md) has the details.
 
 ## Install
 
@@ -95,7 +95,7 @@ In the repo, set the checks every merge must pass:
 plyline init --check "npm run lint" --check "npm test"
 ```
 
-The integration branch is `plyline/beta` unless you pick another with `--base`, and it has to exist first: `git push origin main:plyline/beta`. The default has a name of its own so that it doesn't collide with a `beta` the rest of your team uses. Don't pick a branch people push to without Plyline: their commits would reach it unchecked. Agents in worktrees of one clone with no remote can keep everything in the repo itself with `--remote .`. In a repo with no commits, make the first commit and then create the integration branch with `git branch plyline/beta`.
+The integration branch is `plyline/beta` unless you pick another with `--base`, and it has to exist first: `git push origin main:plyline/beta`. The default has a name of its own so that it doesn't collide with a `beta` the rest of your team uses. Don't pick a branch people push to without Plyline: their commits would reach it unchecked. In a repo with no commits, make the first commit and then create the integration branch with `git branch plyline/beta`.
 
 `plyline init` looks the integration branch up on the remote and warns, with the command that creates it, when it isn't there yet.
 
@@ -130,7 +130,7 @@ plyline status "writing tests"                     # update the status, at least
 plyline wait                                       # done: merge once the checks pass on the merge
 ```
 
-`plyline wait` ends with an exit code that tells the agent what to do next, such as fixing a check that failed on the merge or resolving a conflict. A task that changes risky files, such as CI files or the checks' own scripts, needs a reason from its agent first, and one that loses tests needs your approval, which you give the agent in the conversation or at a terminal with `plyline approve <branch>`. For agents that run while you are away, `plyline init --self-approve` lets the agent's reason stand for your approval, and `plyline deliver` marks those merges `[self-approved]`. See [Commands and settings](docs/commands.md).
+`plyline wait` ends with an exit code that tells the agent what to do next, such as fixing a check that failed on the merge or resolving a conflict. Changes to risky files, such as CI files, need a written reason from the agent, and a task that loses tests waits for your approval. See [Reasons and approvals](docs/commands.md#reasons-and-approvals), also for agents that run while you are away.
 
 When you want to send the integration branch on, ask an agent or run:
 
