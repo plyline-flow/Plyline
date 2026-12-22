@@ -2,6 +2,17 @@
 
 Part of the [Plyline](../README.md) docs.
 
+## The whole flow
+
+Branch A renames `f` to `g` while branch B still calls `f`. The numbers in brackets are the [exit codes](commands.md#exit-codes) of `plyline wait`.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="flow-dark.svg">
+    <img src="flow-light.svg" width="1000" alt="Without Plyline: branch A renames f to g, branch B still calls f, each passes on its own and both merge into main; main breaks, every agent builds on it, and nobody owns the fix. With Plyline: each agent checks who is doing what, registers its task with plyline start and works alone in its own worktree. plyline wait first looks at the changes: the agent writes a reason for risky ones, and a person approves lost tests. Then it takes the lock, merges the task with the latest plyline/beta and runs the checks there. B fails because f is gone, so plyline/beta doesn't move; B's agent fixes it in its worktree and runs plyline wait again, which looks at the changes again. A conflict goes the same way. A person reviews what plyline deliver lists and sends A and B on to main">
+  </picture>
+</p>
+
 ## What the agents share
 
 Everything the agents share lives in refs on the remote, `plyline.remote`, or in the repo itself when that is `.`:

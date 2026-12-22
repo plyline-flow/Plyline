@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" role="img" data-theme="light" font-family='system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif'>
+  <title>Two agents' changes, without and with Plyline</title>
+  <desc>Without Plyline: branch A renames getUser() to fetchUser() and branch B adds a file that calls getUser(). Each passes its own tests and git merges both into main without a conflict, but main is broken because getUser() is gone. With Plyline: A merges and its tests pass. B tries to merge and the tests fail, so B's agent changes the call to fetchUser(). B merges again, the tests pass, and you review A and B together once.</desc>
+  <style><![CDATA[
+    svg { --bg:#FAF9F5; --surface:#F3F1EA; --border:#D6D3C7; --text:#3D3A33; --muted:#8A867C;
+          --pri:#2F6DB0; --pri-fill:#E8F0FA; --pri-text:#173F6B;
+          --sec:#5B7A2E; --sec-fill:#EEF3E6; --sec-text:#364B17;
+          --bad:#B3261E; --bad-fill:#FCEBEA; --bad-text:#7A1A14; }
+    @media (prefers-color-scheme: dark) {
+      svg:not([data-theme="light"]) {
+        --bg:#1F1E1B; --surface:#2A2925; --border:#45423B; --text:#E8E4D8; --muted:#8F8A7E;
+        --pri:#78AEEA; --pri-fill:#1B2A3C; --pri-text:#CFE2F8;
+        --sec:#9CBF6B; --sec-fill:#263020; --sec-text:#D3E6B8;
+        --bad:#F2928A; --bad-fill:#3B1E1C; --bad-text:#F9C9C4; }
+    }
+    svg[data-theme="dark"] {
+      --bg:#1F1E1B; --surface:#2A2925; --border:#45423B; --text:#E8E4D8; --muted:#8F8A7E;
+      --pri:#78AEEA; --pri-fill:#1B2A3C; --pri-text:#CFE2F8;
+      --sec:#9CBF6B; --sec-fill:#263020; --sec-text:#D3E6B8;
+      --bad:#F2928A; --bad-fill:#3B1E1C; --bad-text:#F9C9C4; }
+
+    .canvas { fill: var(--bg); }
+    .boundary { fill: none; stroke: var(--border); stroke-width: 1.25; stroke-dasharray: 6 4; }
+
+    .node rect, .node path, .node ellipse { fill: var(--surface); stroke: var(--border); stroke-width: 1.25; }
+    .node .title { fill: var(--text); font-size: 16px; font-weight: 600; }
+    .node .sub { fill: var(--muted); font-size: 13px; }
+    .node.primary rect { fill: var(--pri-fill); stroke: var(--pri); stroke-width: 1.5; }
+    .node.primary .title { fill: var(--pri-text); }
+    .node.primary .sub { fill: var(--pri); }
+    .node.data rect, .node.data path, .node.data ellipse { fill: var(--sec-fill); stroke: var(--sec); }
+    .node.data .title { fill: var(--sec-text); }
+    .node.data .sub { fill: var(--sec); }
+    .node.bad rect { fill: var(--bad-fill); stroke: var(--bad); stroke-width: 1.5; stroke-dasharray: 5 3; }
+    .node.bad .title { fill: var(--bad-text); }
+    .node.bad .sub { fill: var(--bad); }
+
+    text { dominant-baseline: central; }
+    .c { text-anchor: middle; }
+
+    .edge { fill: none; stroke: var(--muted); stroke-width: 1.25; stroke-linejoin: round; marker-end: url(#arrow); }
+    .edge-label { fill: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .section { fill: var(--text); font-size: 16px; font-weight: 600; }
+  ]]></style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1.5 1.5 L8.5 5 L1.5 8.5" fill="none" style="stroke:var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect class="canvas" width="960" height="410" rx="12"/>
+  <text class="section" x="20" y="28">Without Plyline</text>
+  <rect class="boundary" x="20" y="46" width="920" height="190" rx="12"/>
+  <g class="node data" transform="translate(37,62)"><rect width="230" height="64" rx="8"/><text class="title c" x="115" y="23">Branch A: tests pass</text><text class="sub c" x="115" y="44">renames getUser() to fetchUser()</text></g>
+  <g class="node data" transform="translate(37,156)"><rect width="230" height="64" rx="8"/><text class="title c" x="115" y="23">Branch B: tests pass</text><text class="sub c" x="115" y="44">new file calls getUser()</text></g>
+  <path class="edge" d="M267 94 H320 V130 H376"/>
+  <path class="edge" d="M267 188 H320 V152 H376"/>
+  <g class="node" transform="translate(378,109)"><rect width="210" height="64" rx="8"/><text class="title c" x="105" y="23">Merged into main</text><text class="sub c" x="105" y="44">git reports no conflict</text></g>
+  <path class="edge" d="M588 141 H691"/>
+  <g class="node bad" transform="translate(693,109)"><rect width="230" height="64" rx="8"/><text class="title c" x="115" y="23">main is broken</text><text class="sub c" x="115" y="44">B calls getUser(), which is gone</text></g>
+  <text class="section" x="20" y="268">With Plyline: one merge at a time</text>
+  <rect class="boundary" x="20" y="286" width="920" height="104" rx="12"/>
+  <g class="node data" transform="translate(37,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">A merges</text><text class="sub c" x="75" y="44">tests pass</text></g>
+  <path class="edge" d="M187 338 H219"/>
+  <g class="node bad" transform="translate(221,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">B tries to merge</text><text class="sub c" x="75" y="44">tests fail</text></g>
+  <path class="edge" d="M371 338 H403"/>
+  <g class="node" transform="translate(405,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">B's agent fixes it</text><text class="sub c" x="75" y="44">now calls fetchUser()</text></g>
+  <path class="edge" d="M555 338 H587"/>
+  <g class="node data" transform="translate(589,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">B merges</text><text class="sub c" x="75" y="44">tests pass</text></g>
+  <path class="edge" d="M739 338 H771"/>
+  <g class="node primary" transform="translate(773,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">You review once</text><text class="sub c" x="75" y="44">A and B together</text></g>
+</svg>
