@@ -20,7 +20,7 @@ Plyline combines finished work on a separate branch, `plyline/beta`, one task at
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/example-dark.svg">
-    <img src="docs/example-light.svg" width="720" alt="Agents A, B and C work at the same time. Each finished task is merged and tested automatically, one at a time. A passes and joins plyline/beta. B still calls getUser(), which A renamed, so its tests fail and it goes back to its agent, and plyline/beta stays as it was. C passes in the meantime. B's agent changes the call to fetchUser() and B passes. You review all three once.">
+    <img src="docs/example-light.svg" width="720" alt="Agents A, B and C work at the same time. Finished tasks are taken one at a time: each is merged with the latest plyline/beta and tested automatically. A passes and joins plyline/beta. B still calls getUser(), which A renamed, so its tests fail and it goes back to its agent, and plyline/beta stays as it was. C passes in the meantime. B's agent changes the call to fetchUser() and B passes. You review all three once.">
   </picture>
   <br>
   <sub>Prefer a video? <a href="https://www.youtube.com/watch?v=XFqS5-m9fPs">Watch it on YouTube</a></sub>
