@@ -22,18 +22,14 @@ Plyline combines finished work on a separate branch, `plyline/beta`, one task at
     <source media="(prefers-color-scheme: dark)" srcset="docs/example-dark.svg">
     <img src="docs/example-light.svg" width="720" alt="Agents A, B and C work at the same time. Each finished task is merged and tested automatically, one at a time. A passes and joins plyline/beta. B still calls getUser(), which A renamed, so its tests fail and it goes back to its agent, and plyline/beta stays as it was. C passes in the meantime. B's agent changes the call to fetchUser() and B passes. You review all three once.">
   </picture>
+  <br>
+  <sub>Prefer a video? <a href="https://www.youtube.com/watch?v=XFqS5-m9fPs">Watch it on YouTube</a></sub>
 </p>
 
 You set your test command once, give your agents tasks as usual, and review at the end. The agents run Plyline's commands in between.
 
 - **Made for you if** you run two or more agents at once on a project with tests.
 - **You don't need it yet if** you run one agent at a time.
-
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=XFqS5-m9fPs"><img src="https://img.youtube.com/vi/XFqS5-m9fPs/maxresdefault.jpg" width="640" alt="Video: Plyline: several AI agents, one repo, nothing but git (YouTube)"></a>
-  <br>
-  <a href="https://www.youtube.com/watch?v=XFqS5-m9fPs"><b>Watch the video on YouTube</b></a>
-</p>
 
 ## Why
 
