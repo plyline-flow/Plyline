@@ -20,7 +20,7 @@ Plyline combines finished work on a separate branch, `plyline/beta`, one task at
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/example-dark.svg">
-    <img src="docs/example-light.svg" width="960" alt="Without Plyline: branch A renames getUser() to fetchUser() and branch B adds a file that calls getUser(). Each passes its own tests and git merges both into main without a conflict, but main is broken because getUser() is gone. With Plyline: A merges and its tests pass. B tries to merge and the tests fail, so B's agent changes the call to fetchUser(). B merges again, the tests pass, and you review A and B together once.">
+    <img src="docs/example-light.svg" width="720" alt="Agents A, B and C work at the same time. Each finished task is merged and tested automatically, one at a time. A passes and joins plyline/beta. B still calls getUser(), which A renamed, so its tests fail and it goes back to its agent, and plyline/beta stays as it was. C passes in the meantime. B's agent changes the call to fetchUser() and B passes. You review all three once.">
   </picture>
 </p>
 
