@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" role="img" data-theme="dark" font-family='system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif'>
-  <title>Two agents' changes, without and with Plyline</title>
-  <desc>Without Plyline: branch A renames getUser() to fetchUser() and branch B adds a file that calls getUser(). Each passes its own tests and git merges both into main without a conflict, but main is broken because getUser() is gone. With Plyline: A merges and its tests pass. B tries to merge and the tests fail, so B's agent changes the call to fetchUser(). B merges again, the tests pass, and you review A and B together once.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 470" role="img" data-theme="dark" font-family='system-ui, -apple-system, "Segoe UI", sans-serif'>
+  <title>Several agents' work merged and tested automatically</title>
+  <desc>Agents A, B and C work at the same time. Each finished task is merged and tested automatically, one at a time. A passes and joins plyline/beta. B still calls getUser(), which A renamed, so its tests fail and it goes back to its agent, and plyline/beta stays as it was. C passes in the meantime. B's agent changes the call to fetchUser() and B passes. You review all three once.</desc>
   <style><![CDATA[
     svg { --bg:#FAF9F5; --surface:#F3F1EA; --border:#D6D3C7; --text:#3D3A33; --muted:#8A867C;
           --pri:#2F6DB0; --pri-fill:#E8F0FA; --pri-text:#173F6B;
@@ -19,53 +19,57 @@
       --sec:#9CBF6B; --sec-fill:#263020; --sec-text:#D3E6B8;
       --bad:#F2928A; --bad-fill:#3B1E1C; --bad-text:#F9C9C4; }
 
-    .canvas { fill: var(--bg); }
-    .boundary { fill: none; stroke: var(--border); stroke-width: 1.25; stroke-dasharray: 6 4; }
 
-    .node rect, .node path, .node ellipse { fill: var(--surface); stroke: var(--border); stroke-width: 1.25; }
-    .node .title { fill: var(--text); font-size: 16px; font-weight: 600; }
-    .node .sub { fill: var(--muted); font-size: 13px; }
-    .node.primary rect { fill: var(--pri-fill); stroke: var(--pri); stroke-width: 1.5; }
-    .node.primary .title { fill: var(--pri-text); }
-    .node.primary .sub { fill: var(--pri); }
-    .node.data rect, .node.data path, .node.data ellipse { fill: var(--sec-fill); stroke: var(--sec); }
-    .node.data .title { fill: var(--sec-text); }
-    .node.data .sub { fill: var(--sec); }
-    .node.bad rect { fill: var(--bad-fill); stroke: var(--bad); stroke-width: 1.5; stroke-dasharray: 5 3; }
-    .node.bad .title { fill: var(--bad-text); }
-    .node.bad .sub { fill: var(--bad); }
-
-    text { dominant-baseline: central; }
+    text { dominant-baseline: central; fill: var(--text); }
     .c { text-anchor: middle; }
-
-    .edge { fill: none; stroke: var(--muted); stroke-width: 1.25; stroke-linejoin: round; marker-end: url(#arrow); }
-    .edge-label { fill: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .section { fill: var(--text); font-size: 16px; font-weight: 600; }
+    .t { font-size: 22px; font-weight: 600; } .s { font-size: 20px; fill: var(--muted); } .l { font-size: 17px; font-weight: 700; fill: var(--bg); }
+    .canvas { fill: var(--bg); } .auto { fill: none; stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+    .primary rect { fill: var(--pri-fill); stroke: var(--pri); stroke-width: 2; } .primary .t { fill: var(--pri-text); }
+    .data rect { fill: var(--sec-fill); stroke: var(--sec); stroke-width: 1.5; } .data .s, .good { fill: var(--sec-text); }
+    .hole { fill: none; stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 4 4; }
+    .dot { fill: var(--text); } .data .dot { fill: var(--sec); }
+    .edge { fill: none; stroke: var(--muted); stroke-width: 1.75; marker-end: url(#arrow); }
+    #back path { stroke: var(--bad); marker-end: url(#bad); } .fail { fill: var(--bad-text) !important; }
+    #bred { fill: var(--bad-fill); stroke: var(--bad); stroke-width: 2; }
+    /* As drawn, this is the finished picture: what shows with reduced motion or where nothing animates */
+    .token, #run, #ok, #no, #b2, #b3, #bred { opacity: 0; }
+    @media (prefers-reduced-motion: no-preference) {
+      #ta { animation: ta 17s linear infinite; } #tb { animation: tb 17s linear infinite; } #tc { animation: tc 17s linear infinite; } #sa { animation: sa 17s linear infinite; } #sb { animation: sb 17s linear infinite; } #sc { animation: sc 17s linear infinite; } #run { animation: run 17s linear infinite; } #ok { animation: ok 17s linear infinite; } #no { animation: no 17s linear infinite; } #idle { animation: idle 17s linear infinite; } #back { animation: back 17s linear infinite; } #b1 { animation: b1 17s linear infinite; } #b2 { animation: b2 17s linear infinite; } #b3 { animation: b3 17s linear infinite; } #bred { animation: bred 17s linear infinite; } #you { animation: you 17s linear infinite; }
+    }
+    @keyframes ta { 0.00% { transform:translate(222px,96px);opacity:0 } 5.82% { transform:translate(222px,96px);opacity:0 } 5.88% { transform:translate(222px,96px);opacity:1 } 7.35% { transform:translate(256px,96px);opacity:1 } 8.82% { transform:translate(256px,156px);opacity:1 } 10.00% { transform:translate(290px,156px);opacity:1 } 11.76% { transform:translate(385px,240px);opacity:1 } 17.65% { transform:translate(385px,240px);opacity:1 } 19.41% { transform:translate(480px,203px);opacity:1 } 20.59% { transform:translate(530px,203px);opacity:1 } 22.94% { transform:translate(566px,126px);opacity:1 } 23.00% { transform:translate(566px,126px);opacity:0 } 100.00% { transform:translate(566px,126px);opacity:0 } }
+    @keyframes tb { 0.00% { transform:translate(222px,184px);opacity:0 } 23.47% { transform:translate(222px,184px);opacity:0 } 23.53% { transform:translate(222px,184px);opacity:1 } 25.00% { transform:translate(256px,184px);opacity:1 } 26.47% { transform:translate(256px,184px);opacity:1 } 27.65% { transform:translate(290px,184px);opacity:1 } 29.41% { transform:translate(385px,240px);opacity:1 } 38.82% { transform:translate(385px,240px);opacity:1 } 40.59% { transform:translate(290px,222px);opacity:1 } 43.53% { transform:translate(222px,222px);opacity:1 } 43.59% { transform:translate(222.0px,221.9px);opacity:0 } 64.65% { transform:translate(222px,184px);opacity:0 } 64.71% { transform:translate(222px,184px);opacity:1 } 66.18% { transform:translate(256px,184px);opacity:1 } 67.65% { transform:translate(256px,184px);opacity:1 } 68.82% { transform:translate(290px,184px);opacity:1 } 70.59% { transform:translate(385px,240px);opacity:1 } 76.47% { transform:translate(385px,240px);opacity:1 } 78.24% { transform:translate(480px,203px);opacity:1 } 79.41% { transform:translate(530px,203px);opacity:1 } 81.76% { transform:translate(566px,250px);opacity:1 } 81.82% { transform:translate(566px,250px);opacity:0 } 100.00% { transform:translate(566px,250px);opacity:0 } }
+    @keyframes tc { 0.00% { transform:translate(222px,310px);opacity:0 } 47.00% { transform:translate(222px,310px);opacity:0 } 47.06% { transform:translate(222px,310px);opacity:1 } 48.53% { transform:translate(256px,310px);opacity:1 } 50.00% { transform:translate(256px,250px);opacity:1 } 51.18% { transform:translate(290px,250px);opacity:1 } 52.94% { transform:translate(385px,240px);opacity:1 } 58.82% { transform:translate(385px,240px);opacity:1 } 60.59% { transform:translate(480px,203px);opacity:1 } 61.76% { transform:translate(530px,203px);opacity:1 } 64.12% { transform:translate(566px,188px);opacity:1 } 64.18% { transform:translate(566px,188px);opacity:0 } 100.00% { transform:translate(566px,188px);opacity:0 } }
+    @keyframes sa { 0.00% { opacity:0 } 21.76% { opacity:0 } 22.94% { opacity:1 } 97.65% { opacity:1 } 98.82% { opacity:0 } 100.00% { opacity:0 } }
+    @keyframes sc { 0.00% { opacity:0 } 62.94% { opacity:0 } 64.12% { opacity:1 } 97.65% { opacity:1 } 98.82% { opacity:0 } 100.00% { opacity:0 } }
+    @keyframes sb { 0.00% { opacity:0 } 80.59% { opacity:0 } 81.76% { opacity:1 } 97.65% { opacity:1 } 98.82% { opacity:0 } 100.00% { opacity:0 } }
+    @keyframes run { 0.00% { opacity:0 } 11.47% { opacity:0 } 11.76% { opacity:1 } 15.29% { opacity:1 } 15.59% { opacity:0 } 29.12% { opacity:0 } 29.41% { opacity:1 } 32.94% { opacity:1 } 33.24% { opacity:0 } 52.65% { opacity:0 } 52.94% { opacity:1 } 56.47% { opacity:1 } 56.76% { opacity:0 } 70.29% { opacity:0 } 70.59% { opacity:1 } 74.12% { opacity:1 } 74.41% { opacity:0 } 100.00% { opacity:0 } }
+    @keyframes ok { 0.00% { opacity:0 } 15.59% { opacity:0 } 15.88% { opacity:1 } 21.18% { opacity:1 } 21.47% { opacity:0 } 56.76% { opacity:0 } 57.06% { opacity:1 } 62.35% { opacity:1 } 62.65% { opacity:0 } 74.41% { opacity:0 } 74.71% { opacity:1 } 80.00% { opacity:1 } 80.29% { opacity:0 } 100.00% { opacity:0 } }
+    @keyframes no { 0.00% { opacity:0 } 33.24% { opacity:0 } 33.53% { opacity:1 } 42.94% { opacity:1 } 43.24% { opacity:0 } 100.00% { opacity:0 } }
+    @keyframes idle { 0.00% { opacity:0 } 0.06% { opacity:0 } 0.06% { opacity:1 } 10.00% { opacity:1 } 10.29% { opacity:0 } 22.06% { opacity:0 } 22.35% { opacity:1 } 27.65% { opacity:1 } 27.94% { opacity:0 } 43.82% { opacity:0 } 44.12% { opacity:1 } 51.18% { opacity:1 } 51.47% { opacity:0 } 63.24% { opacity:0 } 63.53% { opacity:1 } 68.82% { opacity:1 } 69.12% { opacity:0 } 80.88% { opacity:0 } 81.18% { opacity:1 } 100.00% { opacity:1 } }
+    @keyframes back { 0.00% { opacity:.35 } 32.35% { opacity:.35 } 33.53% { opacity:1 } 47.06% { opacity:1 } 48.24% { opacity:.35 } 100.00% { opacity:.35 } }
+    @keyframes b1 { 0.00% { opacity:0 } 0.06% { opacity:0 } 0.06% { opacity:1 } 33.53% { opacity:1 } 33.82% { opacity:0 } 98.53% { opacity:0 } 98.82% { opacity:1 } 100.00% { opacity:1 } }
+    @keyframes b2 { 0.00% { opacity:0 } 33.82% { opacity:0 } 34.12% { opacity:1 } 50.59% { opacity:1 } 50.88% { opacity:0 } 100.00% { opacity:0 } }
+    @keyframes b3 { 0.00% { opacity:0 } 50.88% { opacity:0 } 51.18% { opacity:1 } 98.24% { opacity:1 } 98.53% { opacity:0 } 100.00% { opacity:0 } }
+    @keyframes bred { 0.00% { opacity:0 } 32.94% { opacity:0 } 34.12% { opacity:1 } 50.59% { opacity:1 } 51.76% { opacity:0 } 100.00% { opacity:0 } }
+    @keyframes you { 0.00% { opacity:.35 } 82.35% { opacity:.35 } 84.71% { opacity:1 } 97.65% { opacity:1 } 100.00% { opacity:.35 } 100.00% { opacity:.35 } }
   ]]></style>
-  <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M1.5 1.5 L8.5 5 L1.5 8.5" fill="none" style="stroke:var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-  </defs>
-  <rect class="canvas" width="960" height="410" rx="12"/>
-  <text class="section" x="20" y="28">Without Plyline</text>
-  <rect class="boundary" x="20" y="46" width="920" height="190" rx="12"/>
-  <g class="node data" transform="translate(37,62)"><rect width="230" height="64" rx="8"/><text class="title c" x="115" y="23">Branch A: tests pass</text><text class="sub c" x="115" y="44">renames getUser() to fetchUser()</text></g>
-  <g class="node data" transform="translate(37,156)"><rect width="230" height="64" rx="8"/><text class="title c" x="115" y="23">Branch B: tests pass</text><text class="sub c" x="115" y="44">new file calls getUser()</text></g>
-  <path class="edge" d="M267 94 H320 V130 H376"/>
-  <path class="edge" d="M267 188 H320 V152 H376"/>
-  <g class="node" transform="translate(378,109)"><rect width="210" height="64" rx="8"/><text class="title c" x="105" y="23">Merged into main</text><text class="sub c" x="105" y="44">git reports no conflict</text></g>
-  <path class="edge" d="M588 141 H691"/>
-  <g class="node bad" transform="translate(693,109)"><rect width="230" height="64" rx="8"/><text class="title c" x="115" y="23">main is broken</text><text class="sub c" x="115" y="44">B calls getUser(), which is gone</text></g>
-  <text class="section" x="20" y="268">With Plyline: one merge at a time</text>
-  <rect class="boundary" x="20" y="286" width="920" height="104" rx="12"/>
-  <g class="node data" transform="translate(37,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">A merges</text><text class="sub c" x="75" y="44">tests pass</text></g>
-  <path class="edge" d="M187 338 H219"/>
-  <g class="node bad" transform="translate(221,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">B tries to merge</text><text class="sub c" x="75" y="44">tests fail</text></g>
-  <path class="edge" d="M371 338 H403"/>
-  <g class="node" transform="translate(405,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">B's agent fixes it</text><text class="sub c" x="75" y="44">now calls fetchUser()</text></g>
-  <path class="edge" d="M555 338 H587"/>
-  <g class="node data" transform="translate(589,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">B merges</text><text class="sub c" x="75" y="44">tests pass</text></g>
-  <path class="edge" d="M739 338 H771"/>
-  <g class="node primary" transform="translate(773,306)"><rect width="150" height="64" rx="8"/><text class="title c" x="75" y="23">You review once</text><text class="sub c" x="75" y="44">A and B together</text></g>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1.5 1.5 L8.5 5 L1.5 8.5" fill="none" style="stroke:var(--muted)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1.5 1.5 L8.5 5 L1.5 8.5" fill="none" style="stroke:var(--bad)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+  <rect class="canvas" width="720" height="470" rx="12"/>
+  <text class="t" x="14" y="20">Automatic</text>
+  <rect class="auto" x="12" y="40" width="696" height="326" rx="12"/>
+  <g class="node"><rect x="26" y="56" width="196" height="80" rx="10"/><text class="t c" x="124.0" y="84.0">Agent A</text><text class="s c" x="124.0" y="112.0">renames getUser()</text></g>
+  <g class="node"><rect x="26" y="163" width="196" height="80" rx="10"/><rect id="bred" style="fill:var(--bad-fill);stroke:var(--bad)" x="26" y="163" width="196" height="80" rx="10"/><text class="t c" x="124" y="191">Agent B</text><text class="s c" id="b1" x="124" y="219">calls getUser()</text><text class="s c fail" id="b2" x="124" y="219">getUser() is gone</text><text class="s c" id="b3" x="124" y="219">calls fetchUser()</text></g>
+  <g class="node"><rect x="26" y="270" width="196" height="80" rx="10"/><text class="t c" x="124.0" y="298.0">Agent C</text><text class="s c" x="124.0" y="326.0">adds search</text></g>
+  <path class="edge" d="M222 96 H256 V156 H288"/><path class="edge" d="M222 184 H288"/><path class="edge" d="M222 310 H256 V250 H288"/>
+  <g class="node"><rect x="290" y="138" width="190" height="130" rx="10"/><text class="t c" x="385" y="166">Merge and test</text>
+    <text class="s c" id="idle" x="385" y="196">one at a time</text><text class="s c" id="run" x="385" y="196">testing...</text><text class="s c good" id="ok" x="385" y="196">tests pass</text><text class="s c fail" id="no" x="385" y="196">tests fail</text></g>
+  <g id="back"><path class="edge" d="M290 222 H224"/><text class="s c fail" x="385" y="293">Tests fail?</text><text class="s c fail" x="385" y="318">Its agent fixes it</text></g>
+  <path class="edge" d="M480 203 H528"/>
+  <g class="node"><rect x="530" y="56" width="170" height="294" rx="10"/><text class="t c" x="615" y="79">plyline/beta</text></g>
+  <rect class="hole" x="542" y="102" width="146" height="48" rx="8"/><g id="sa" class="data"><rect x="542" y="102" width="146" height="48" rx="8"/><circle class="dot" cx="566" cy="126" r="15"/><text class="l c" x="566" y="126">A</text><text class="s" x="592" y="126">passed</text></g><rect class="hole" x="542" y="164" width="146" height="48" rx="8"/><g id="sc" class="data"><rect x="542" y="164" width="146" height="48" rx="8"/><circle class="dot" cx="566" cy="188" r="15"/><text class="l c" x="566" y="188">C</text><text class="s" x="592" y="188">passed</text></g><rect class="hole" x="542" y="226" width="146" height="48" rx="8"/><g id="sb" class="data"><rect x="542" y="226" width="146" height="48" rx="8"/><circle class="dot" cx="566" cy="250" r="15"/><text class="l c" x="566" y="250">B</text><text class="s" x="592" y="250">fixed</text></g>
+  <text class="s c" x="615" y="312">always tested</text>
+  <path class="edge" d="M615 350 V396"/>
+  <g id="you"><g class="primary"><rect x="12" y="398" width="696" height="58" rx="10"/><text class="t c" x="360.0" y="427.0">You review everything once</text></g></g>
+  <g id="ta" class="token"><circle class="dot" r="15"/><text class="l c">A</text></g><g id="tb" class="token"><circle class="dot" r="15"/><text class="l c">B</text></g><g id="tc" class="token"><circle class="dot" r="15"/><text class="l c">C</text></g>
 </svg>
