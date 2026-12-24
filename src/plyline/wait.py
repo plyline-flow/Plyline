@@ -42,8 +42,10 @@ def merge_message(branch, base, record: Optional[Record], vetted: Vetted, checks
 
 
 class Waiter:
-    def __init__(self, git: Git, settings: Settings, root):
+    def __init__(self, git: Git, settings: Settings, root, named=None):
         self.git, self.settings = git, settings
+        self.named = named  # the commit --head names, as given
+        self.pinned: Optional[str] = None  # its full id, once the worktree turned out to be at it
         self.root = Path(root)
         self.branch = current_task(git)
         self.base = self.base_ref = None
@@ -60,6 +62,26 @@ class Waiter:
             raise Stop(8, f"{self.base} doesn't exist on {self.git.remote}")
         self.git.fetch(*[ref for ref in (self.base_ref, self.head_ref, self.work_ref, self.approval_ref) if ref in refs])
         return refs
+
+    def pin(self):
+        """Compares prefixes instead of asking git what --head means, since git would also take a branch or tag that
+        has such a name"""
+        if self.named is None:
+            return
+        local = self.git.out("rev-parse", "HEAD")
+        if not local.startswith(self.named):
+            raise Stop(8, f"this worktree is at {local}, and --head names {self.named}: nothing was pushed or merged",
+                       [f"Next: if that is new work of yours, test and push it. Then stop and {both_commits()}"])
+        self.pinned = local
+
+    def require_pinned(self, head):
+        """Whoever named the commit hasn't seen another one, so the wait ends instead of merging that"""
+        if self.pinned and head and head != self.pinned:
+            raise Stop(8, f"{self.branch} is at {head} now, and --head names {self.pinned}: nothing was merged",
+                       [f"Next: stop and {both_commits()}"])
+
+    def local_head(self):
+        return self.pinned or self.git.out("rev-parse", "HEAD")
 
     def record(self, refs):
         sha = refs.get(self.work_ref)
@@ -87,11 +109,12 @@ class Waiter:
                        + '\nplyline init --check "<command>" corrects it. That replaces every check, so it takes one'
                          " --check for each check to keep.",
                        [f"Next: {TELL} which check is wrong and why, and ask them to correct it with plyline init"
-                        " --check. Don't change the setting yourself, and leave your task as it is; run plyline"
-                        " wait again once they say it's corrected."])
+                        " --check. Don't change the setting yourself, and leave your task as it is; run"
+                        f" {command(self.named)} again once they say it's corrected."])
         if self.git.out("rev-parse", "--is-shallow-repository") == "true":
             raise Stop(8, "this clone is shallow, so the task's changes can't be compared with its base:"
                           " run git fetch --unshallow")
+        self.pin()
         if not self.identify():
             return 0
         gates.require_free(self.git, self.base)
@@ -112,6 +135,7 @@ class Waiter:
                     raise
                 time.sleep(self.settings.every)
                 continue
+            self.require_pinned(refs.get(self.head_ref))
             self.vet(refs)
             if not lock.acquire(refs.get(lock.ref)):
                 if not waiting_said:
@@ -150,7 +174,7 @@ class Waiter:
         """The remote branch that holds the worktree's last commit, if any. The record, and the base it named, went
         away with the merge, so plyline.base is fetched and looked at first, then the branches whose commits this
         repo has, such as an integration branch another worktree of it merged into"""
-        local = self.git.out("rev-parse", "HEAD")
+        local = self.local_head()
         heads = self.git.remote_refs("refs/heads/*")
         first = f"refs/heads/{self.settings.base}"
         if first in heads:
@@ -176,15 +200,16 @@ class Waiter:
         """What the agent committed but didn't push yet would otherwise be left out of the merge"""
         if self.git.local:
             return
-        local = self.git.out("rev-parse", "HEAD")
+        local = self.local_head()
         remote = self.git.remote_sha(self.head_ref)
         if remote is None or remote == local:
             return
-        pushed, reason = self.git.push_with_reason(f"HEAD:{self.head_ref}")
+        pushed, reason = self.git.push_with_reason(f"{self.pinned or 'HEAD'}:{self.head_ref}")
         if pushed is not Push.OK:
             if self.git.has(remote) and self.git.is_ancestor(remote, local):
                 raise Stop(8, f"{self.git.remote} didn't take the commits of {self.branch}; git says:\n{reason}\n"
                               "Fix what it names, then wait again")
+            self.require_pinned(remote)
             raise Stop(8, f"{self.branch} on {self.git.remote} has commits this worktree lacks; pull them, then"
                           " wait again")
         print(f"Pushed {self.branch} {local[:7]}")
@@ -195,6 +220,7 @@ class Waiter:
         base_sha, head = refs[self.base_ref], refs.get(self.head_ref)
         if head is None:
             return self.gone(base_sha)
+        self.require_pinned(head)
         if self.vetted is None or self.vetted.head != head:
             return None  # the branch moved since it was vetted: vet it again before merging
         record = self.record(refs)
@@ -237,7 +263,7 @@ class Waiter:
 
     def gone(self, base_sha):
         """The branch is no longer there: fine if its last commit is already in the base"""
-        local = self.git.out("rev-parse", "HEAD")
+        local = self.local_head()
         if self.git.has(local) and self.git.is_ancestor(local, base_sha):
             print(f"{self.branch} is already merged into {self.base} {base_sha[:7]}")
             return 0
@@ -305,9 +331,42 @@ def merge_base_command(waiter: Waiter):
     return f"git merge {waiter.base}" if git.local else f"git pull --no-rebase {git.remote} {waiter.base}"
 
 
-def next_steps(code, waiter: Optional[Waiter]):
+def command(named):
+    return f"plyline wait --head {named}" if named else "plyline wait"
+
+
+def both_commits():
+    return f"{TELL} both commits. Run plyline wait --head only with the commit they then release."
+
+
+def steps_with_head(code, waiter: Optional[Waiter], named):
+    """next_steps for a wait that names its commit: a new commit goes back to whoever released this one, so the steps
+    that take one end there instead of in another wait"""
+    if code == FAILED:
+        steps = [f"Next: fix what it names if that is yours to fix. Otherwise run {command(named)} once more, and if it"
+                 f" ends with 8 again, {TELL} and include the output."]
+    elif code == 2:
+        steps = ["Next: if your change caused it, fix it.",
+                 f"If a task merged before yours caused it, merge {waiter.base} into your branch and fix it there:",
+                 f"  {merge_base_command(waiter)}",
+                 "If it looks unrelated to any change, such as a flaky test or one that depends on the machine, run"
+                 f" {command(named)} once more; if it fails again, {TELL} and include the output.",
+                 "Don't change other tasks' tests to get through."]
+    elif code == 5:
+        steps = [f"Next: merge {waiter.base} into your branch and resolve the conflicts:",
+                 f"  {merge_base_command(waiter)}"]
+    else:
+        steps = next_steps(code, waiter)
+    return steps + [f"To run plyline wait again without a new commit, use {command(named)}.",
+                    f"After a new commit, don't run it yet: test and push it, {TELL} the new commit, and stop until"
+                    " they release it for --head."]
+
+
+def next_steps(code, waiter: Optional[Waiter], named=None):
     """What the agent does after wait ends with this code. Agents often read only the end of the output, so this
     comes last, after whichever message ended the wait. Only 8 can come before the waiter knows its task"""
+    if named and code:
+        return steps_with_head(code, waiter, named)
     if code == FAILED:
         return ["Next: if what it names is yours to fix, such as uncommitted changes or commits on the remote branch"
                 " your worktree lacks, fix it and run plyline wait again.",
@@ -351,19 +410,19 @@ def _end(number, _frame):
     raise SystemExit(128 + number)
 
 
-def run(git: Git, settings: Settings):
+def run(git: Git, settings: Settings, named=None):
     # Ctrl-C unwinds through the finally blocks that stop the check and give the lock back; a plain kill must too,
     # or others wait plyline.turn seconds for a lock nobody holds
     signal.signal(signal.SIGTERM, _end)
     waiter = None
     try:
-        waiter = Waiter(git, settings, os.getcwd())
+        waiter = Waiter(git, settings, os.getcwd(), named)
         code = waiter.wait()
     except Stop as stop:
-        steps = stop.next_steps or next_steps(stop.code, waiter)
+        steps = stop.next_steps or next_steps(stop.code, waiter, named)
         raise Stop(stop.code, "\n".join([stop.message, *steps]))
     except (GitError, ValueError) as error:
         # Worded as the cli words a failure it catches, so the steps can follow it
-        raise Stop(FAILED, "\n".join([f"plyline failed: {error}", *next_steps(FAILED, waiter)]))
+        raise Stop(FAILED, "\n".join([f"plyline failed: {error}", *next_steps(FAILED, waiter, named)]))
     print("\n".join(next_steps(code, waiter)))
     return code

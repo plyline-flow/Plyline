@@ -13,6 +13,7 @@ plyline start feat/search "Redo search" "search"   # register the task, open its
 plyline status "writing tests"                     # in the worktree: update the task's status
 plyline status --risk "1a2b3c4d why"               # in the worktree: the reason wait asked for
 plyline wait                                       # in the worktree: merge once the checks pass
+plyline wait --head 4f2c9ab                        # the same, but merge only this commit
 plyline drop                                       # in the worktree: give the task up
 plyline approve feat/search                        # a person, at a terminal: approve lost tests
 plyline approve feat/search --digest 3f2a9c1d      # an agent: record the approval its person gave in the conversation
@@ -45,6 +46,17 @@ The first `plyline init` also installs a `pre-commit` hook in the clone's `.git/
 
 The merge commit's message holds the task's title, scope, reason, approval and the checks that ran, which is where `plyline deliver` reads them.
 
+### Merging only a reviewed commit
+
+Without `--head`, `wait` merges whatever the task's branch holds when its turn comes, including commits made after someone reviewed it. `plyline wait --head <commit>` merges only the commit you name. Give the full id or at least its first 7 hex digits; names such as `HEAD` or a branch are refused. `wait` then ends with 8 and prints both commits when:
+
+- the worktree's `HEAD` is another commit. This comes before `wait` pushes anything.
+- the task's branch on the remote is at another commit, whether it moved there earlier, while `wait` was queued or while the checks ran. `wait` gives the lock back and merges nothing.
+
+When only the integration branch moves, the task queues again as usual. A commit made in the worktree while `wait` runs is neither pushed nor merged. Once the commit has merged, the same command ends with 0 and says so, as `wait` does without `--head`.
+
+When `wait --head` ends without merging, what the agent does next depends on whether that takes a new commit. After a flaky test, a timeout, a reason or an approval, it runs the same command again. After a fix, a resolved conflict or any other new commit, it tests and pushes, tells the person who gave it the task the new commit, and stops until they release that one.
+
 ### Exit codes
 
 | Code | Meaning | What the agent does |
@@ -53,7 +65,7 @@ The merge commit's message holds the task's title, scope, reason, approval and t
 | 2 | A check failed on the merge. Plyline printed the check, the end of its output, the path of the full log and [what merged since the branch last had the integration branch](#newer-merges). When the check command wasn't found (exit status 127), or nothing has merged into the integration branch through `plyline wait` yet, it adds that the task bringing the check command may have to merge first | If the failure comes from its change or from a task merged earlier, fixes it, first merging the integration branch into its own for the latter, then pushes and waits again. If the failure looks unrelated to any change, such as a flaky test or one that depends on the machine, runs `plyline wait` once more unchanged; if it fails again, tells the person and shows the output, without changing other tasks' tests to get through |
 | 4 | Timed out after `plyline.timeout` | Tells the person |
 | 5 | The branch conflicts with the integration branch. Plyline printed the files that conflict and [the newer merges that touch them](#newer-merges) | Merges the integration branch into its own, resolves, tests, pushes and waits again |
-| 8 | Plyline couldn't go on; the message says why, such as a branch that isn't a registered task, uncommitted changes, commits on the remote branch the worktree lacks, a push of the task's commits the remote refused (its reason follows), a merge that failed without a conflict (git's output follows), a shallow clone, a git older than 2.31, no check set, a check that can't run as written, or an integration branch the remote protects from pushes | Fixes what the message names, or tries once more and then tells the person. For a check that can't run as written, asks the person to correct it with `plyline init --check` and leaves the setting and its own code alone |
+| 8 | Plyline couldn't go on; the message says why, such as a branch that isn't a registered task, uncommitted changes, commits on the remote branch the worktree lacks, another commit than `--head` names, a push of the task's commits the remote refused (its reason follows), a merge that failed without a conflict (git's output follows), a shallow clone, a git older than 2.31, no check set, a check that can't run as written, or an integration branch the remote protects from pushes | Fixes what the message names, or tries once more and then tells the person. For a check that can't run as written, asks the person to correct it with `plyline init --check` and leaves the setting and its own code alone |
 | 10 | The task loses tests, adds markers that skip tests, or leaves hollow tests (empty test bodies or tautological boolean assertions), and no person approved that. While `plyline.selfApprove` is true, the reason asked for with 11 stands for lost tests and skip markers, but hollow tests still stop here for a person | Undoes it, or asks the person to approve |
 | 11 | The task changes risky files and its record has no reason for that | Undoes it, or writes the reason |
 
