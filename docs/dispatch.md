@@ -24,7 +24,7 @@ When you give the lead its task, tell it how to split:
 The rules are written for an agent that talks to a person, and a subagent's task comes from the lead:
 
 - What the rules and Plyline's output say to tell the person, a subagent tells the lead: a stalled task, a `wait` that ended with 4, a check that failed twice for no reason it can find. Ask the lead to pass each of these on to you when it arrives, without waiting for the other subagents.
-- A task that loses tests ends with 10 and waits for your approval. The rules count only a yes you gave in the agent's own conversation, and never another agent's word, so a subagent can't act on the lead's report that you agreed, and the lead can't decide for you. Have the lead show you the listed tests. If you say yes in its conversation, it records that with `plyline approve <branch> --digest <digest>` and tells the subagent to run `plyline wait` again. You can also run `plyline approve <branch>` at a terminal yourself. To let the subagents go on without you, run `plyline init --self-approve` before you start the lead: a subagent's reason then stands for your approval, and `plyline deliver` marks the merge `[self-approved]`; see [Letting agents approve lost tests](commands.md#letting-agents-approve-lost-tests).
+- A task that loses tests ends with 10 and waits for your approval. The rules count only a yes you gave in the agent's own conversation, and never another agent's word, so a subagent can't act on the lead's report that you agreed, and the lead can't decide for you. Have the lead show you the listed tests. If you say yes in its conversation, it records that with `plyline approve <branch> --digest <digest>` and tells the subagent to run the same `wait` command again. You can also run `plyline approve <branch>` at a terminal yourself. To let the subagents go on without you, run `plyline init --self-approve` before you start the lead: a subagent's reason then stands for your approval, and `plyline deliver` marks the merge `[self-approved]`; see [Letting agents approve lost tests](commands.md#letting-agents-approve-lost-tests).
 - A subagent that ends early leaves its task registered. The rules let another agent continue a task only when you hand it over yourself, so tell the lead which tasks to give to a new subagent and which to drop.
 
 ### Reviewing each task before it merges
@@ -40,8 +40,8 @@ A subagent merges its task as soon as it is done, unless whoever gave it the tas
    git diff FETCH_HEAD...HEAD
    ```
 
-   With `plyline.remote` set to `.`, it skips the fetch and runs `git diff <integration branch>...HEAD`.
-3. The lead releases that commit: it gives the subagent the whole command, `plyline wait --head <commit>`, or runs it in the subagent's worktree itself.
+   If `plyline.remote` names another remote, it fetches from that one. If it is `.`, it skips the fetch and runs `git diff <integration branch>...HEAD`.
+3. The lead releases that commit by giving the subagent the whole command, `plyline wait --head <commit>`.
 
 With `--head`, `wait` merges only that commit. When a failed check or a conflict takes a new commit, `wait` tells the subagent to push it and stop again, and the lead reviews and releases the new one; see [Merging only a reviewed commit](commands.md#merging-only-a-reviewed-commit). Nothing but the agents enforces the review: a subagent that runs `plyline wait` without `--head` merges whatever its branch holds.
 
