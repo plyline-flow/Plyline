@@ -63,7 +63,7 @@ When `wait --head` ends without merging, what the agent does next depends on whe
 
 | Code | Meaning | What the agent does |
 |---|---|---|
-| 0 | Merged | Tells the person what to try, then removes the worktree |
+| 0 | Merged | Tells the person what to try, then removes the worktree. When the worktree holds a commit made too late for the merge, Plyline names it, and the agent keeps the worktree and tells the person about that commit too |
 | 2 | A check failed on the merge. Plyline printed the check, the end of its output, the path of the full log and [what merged since the branch last had the integration branch](#newer-merges). When the check command wasn't found (exit status 127), or nothing has merged into the integration branch through `plyline wait` yet, it adds that the task bringing the check command may have to merge first | If the failure comes from its change or from a task merged earlier, fixes it, first merging the integration branch into its own for the latter, then pushes and waits again. If the failure looks unrelated to any change, such as a flaky test or one that depends on the machine, runs `plyline wait` once more unchanged; if it fails again, tells the person and shows the output, without changing other tasks' tests to get through |
 | 4 | Timed out after `plyline.timeout` | Tells the person |
 | 5 | The branch conflicts with the integration branch. Plyline printed the files that conflict and [the newer merges that touch them](#newer-merges) | Merges the integration branch into its own, resolves, tests, pushes and waits again |

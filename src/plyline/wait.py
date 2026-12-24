@@ -48,6 +48,7 @@ class Waiter:
         self.git, self.settings = git, settings
         self.named = named  # the commit --head names, as given
         self.pinned: Optional[str] = None  # its full id, once the worktree turned out to be at it
+        self.landed: Optional[str] = None  # the task's commit this wait merged
         self.root = Path(root)
         self.branch = current_task(git)
         self.base = self.base_ref = None
@@ -290,6 +291,7 @@ class Waiter:
             pushed = self.confirm(merged)
         if pushed is Push.OK:
             lock.sha = None  # the push took the lock away with it
+            self.landed = head
             print(f"{self.branch} merged into {self.base} as {merged[:7]}")
             return 0
         if detached:
@@ -373,9 +375,11 @@ def next_steps(code, waiter: Optional[Waiter], named=None):
     if code == 0:
         tell = (f"Next: {TELL} what to try now"
                 + (", and that nothing tested the merge since plyline.check is none." if waiter.unchecked else "."))
-        if named:
+        # Without either, the worktree's own commit was found merged
+        merged = waiter.landed or waiter.pinned
+        if merged:
             left = waiter.git.out("rev-parse", "HEAD")
-            if left != waiter.pinned:
+            if not waiter.git.is_ancestor(left, merged):
                 return [tell, f"The worktree is at {left}, which didn't merge: don't remove the worktree, and tell them"
                         " about that commit too. To merge it, start a new task and bring it there."]
         # A section start carried in and the task left untracked would stop git worktree remove
@@ -427,5 +431,5 @@ def run(git: Git, settings: Settings, named=None):
     except (GitError, ValueError) as error:
         # Worded as the cli words a failure it catches, so the steps can follow it
         raise Stop(FAILED, "\n".join([f"plyline failed: {error}", *next_steps(FAILED, waiter, named)]))
-    print("\n".join(next_steps(code, waiter, named)))
+    print("\n".join(next_steps(code, waiter)))
     return code
