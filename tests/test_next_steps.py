@@ -4,7 +4,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from support import BASE, CORE, TESTS, LockHolder, PlylineTest, git, identify, plyline_command, write
+from support import BASE, CORE, PYTHON, TESTS, LockHolder, PlylineTest, git, identify, plyline_command, write
 
 WORKFLOW = {".github/workflows/ci.yml": "on: push\n"}
 DROP_THREE = TESTS.replace("    def test_three(self):\n        self.assertEqual(1, 1)\n\n", "")
@@ -196,6 +196,43 @@ class NextStepsWithRemoteTest(PlylineTest):
         result = self.plyline(worktree, "wait")
         self.assertExit(result, 8, "plyline failed")
         self.assertIn("if it ends with 8 again, tell the person who gave you the task", tail(result, 1))
+
+    def during_the_first_check(self, cwd, *git_args):
+        """Has the check run git there the first time, so that something moves while the wait checks"""
+        script, done = self.tmp / "once.py", self.tmp / "once-done"
+        script.write_text("import os, subprocess\n"
+                          f"if not os.path.exists({str(done)!r}):\n"
+                          f"    open({str(done)!r}, 'w').close()\n"
+                          f"    subprocess.run(['git', *{list(git_args)!r}], cwd={str(cwd)!r}, check=True)\n")
+        git(self.main, "config", "--add", "plyline.check", f'"{PYTHON}" "{script}"')
+
+    def test_a_merge_that_left_a_later_commit_behind_keeps_the_worktree(self):
+        worktree = self.start("late", {"feature_late.py": "def main(): pass\n"})
+        checked = git(worktree, "rev-parse", "HEAD")
+        self.during_the_first_check(worktree, "commit", "-q", "--allow-empty", "-m", "made during the check")
+        result = self.plyline(worktree, "wait")
+        self.assertExit(result, 0, f"late merged into {BASE}")
+        left = git(worktree, "rev-parse", "HEAD")
+        self.assertNotEqual(left, checked)
+        self.assertEqual(git(self.store, "rev-parse", f"{BASE}^2"), checked)
+        end = tail(result, 2)
+        self.assertIn("tell the person who gave you the task what to try now", end)
+        self.assertIn(f"The worktree is at {left}, which didn't merge: don't remove the worktree", end)
+        self.assertNotIn("git worktree remove", result.out)
+        self.assertNotIn("git branch -D", result.out)
+
+    def test_a_worktree_behind_what_merged_can_go(self):
+        worktree = self.start("behind", {"feature_behind.py": "def main(): pass\n"})
+        other = self.clone("other")
+        git(other, "switch", "-q", "behind")
+        identify(other, "other")
+        newer = write(other, {"feature_newer.py": "def main(): pass\n"}, "pushed from elsewhere")
+        self.during_the_first_check(other, "push", "-q", "origin", "HEAD")
+        result = self.plyline(worktree, "wait")
+        self.assertExit(result, 0, f"behind merged into {BASE}")
+        self.assertEqual(git(self.store, "rev-parse", f"{BASE}^2"), newer)
+        self.assertNotEqual(git(worktree, "rev-parse", "HEAD"), newer)
+        self.assertIn("  git worktree remove ", result.out)
 
 
 class NextStepsInOneRepoTest(NextStepsTest):
