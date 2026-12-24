@@ -29,6 +29,8 @@ NOT_FOUND = 127
 # Exit code for anything plyline itself can't do, as the cli names it
 FAILED = 8
 TELL = "tell the person who gave you the task"
+# What the agent does when --head names another commit than the worktree or the branch is at
+OTHER_COMMIT = [f"Next: stop and {TELL} both commits. Run plyline wait --head only with the commit they then release."]
 
 
 def merge_message(branch, base, record: Optional[Record], vetted: Vetted, checks):
@@ -70,15 +72,15 @@ class Waiter:
             return
         local = self.git.out("rev-parse", "HEAD")
         if not local.startswith(self.named):
-            raise Stop(8, f"this worktree is at {local}, and --head names {self.named}: nothing was pushed or merged",
-                       [f"Next: if that is new work of yours, test and push it. Then stop and {both_commits()}"])
+            raise Stop(8, f"this worktree is at {local}, and --head names {self.named}: this wait pushed and merged"
+                          " nothing", OTHER_COMMIT)
         self.pinned = local
 
     def require_pinned(self, head):
         """Whoever named the commit hasn't seen another one, so the wait ends instead of merging that"""
         if self.pinned and head and head != self.pinned:
-            raise Stop(8, f"{self.branch} is at {head} now, and --head names {self.pinned}: nothing was merged",
-                       [f"Next: stop and {both_commits()}"])
+            raise Stop(8, f"{self.branch} is at {head} now, and --head names {self.pinned}: this wait merged nothing",
+                       OTHER_COMMIT)
 
     def local_head(self):
         return self.pinned or self.git.out("rev-parse", "HEAD")
@@ -93,7 +95,7 @@ class Waiter:
         if head is None or (self.vetted and self.vetted.head == head):
             return
         self.vetted = approval.vet(self.git, self.settings, self.branch, refs[self.base_ref], head, self.record(refs),
-                                   refs.get(self.approval_ref))
+                                   refs.get(self.approval_ref), approval.UNDO_WITH_HEAD if self.named else approval.UNDO)
 
     def wait(self):
         if not self.settings.checks:
@@ -190,7 +192,7 @@ class Waiter:
         if changed:
             listed = "".join(f"\n  {line}" for line in changed)
             raise Stop(8, f"{self.branch} has changes that aren't committed, and plyline wait merges only commits:"
-                          f"{listed}\nCommit them, or stash them, then run plyline wait again")
+                          f"{listed}\nCommit them, or stash them{'.' if self.named else ', then run plyline wait again'}")
         untracked = self.git.run("ls-files", "--others", "--exclude-standard").stdout.splitlines()
         if untracked:
             listed = "".join(f"\n  {name}" for name in untracked)
@@ -208,7 +210,7 @@ class Waiter:
         if pushed is not Push.OK:
             if self.git.has(remote) and self.git.is_ancestor(remote, local):
                 raise Stop(8, f"{self.git.remote} didn't take the commits of {self.branch}; git says:\n{reason}\n"
-                              "Fix what it names, then wait again")
+                              f"Fix what it names{'.' if self.named else ', then wait again'}")
             self.require_pinned(remote)
             raise Stop(8, f"{self.branch} on {self.git.remote} has commits this worktree lacks; pull them, then"
                           " wait again")
@@ -335,10 +337,6 @@ def command(named):
     return f"plyline wait --head {named}" if named else "plyline wait"
 
 
-def both_commits():
-    return f"{TELL} both commits. Run plyline wait --head only with the commit they then release."
-
-
 def steps_with_head(code, waiter: Optional[Waiter], named):
     """next_steps for a wait that names its commit: a new commit goes back to whoever released this one, so the steps
     that take one end there instead of in another wait"""
@@ -373,11 +371,16 @@ def next_steps(code, waiter: Optional[Waiter], named=None):
                 "Otherwise, such as when the remote refuses your commits because the token may not change workflow"
                 f" files, run plyline wait once more, and if it ends with 8 again, {TELL} and include the output."]
     if code == 0:
+        tell = (f"Next: {TELL} what to try now"
+                + (", and that nothing tested the merge since plyline.check is none." if waiter.unchecked else "."))
+        if named:
+            left = waiter.git.out("rev-parse", "HEAD")
+            if left != waiter.pinned:
+                return [tell, f"The worktree is at {left}, which didn't merge: don't remove the worktree, and tell them"
+                        " about that commit too. To merge it, start a new task and bring it there."]
         # A section start carried in and the task left untracked would stop git worktree remove
         top = clear_carried(waiter.git).cwd
-        lines = [f"Next: {TELL} what to try now"
-                 + (", and that nothing tested the merge since plyline.check is none." if waiter.unchecked else "."),
-                 "Then remove the worktree from outside it:", f"  git worktree remove {top}"]
+        lines = [tell, "Then remove the worktree from outside it:", f"  git worktree remove {top}"]
         # With no remote the merge deleted the branch; otherwise the worktree still has its own copy checked out
         if waiter.git.ok("rev-parse", "--verify", "-q", f"refs/heads/{waiter.branch}"):
             lines.append(f"  git branch -D {waiter.branch}")
@@ -424,5 +427,5 @@ def run(git: Git, settings: Settings, named=None):
     except (GitError, ValueError) as error:
         # Worded as the cli words a failure it catches, so the steps can follow it
         raise Stop(FAILED, "\n".join([f"plyline failed: {error}", *next_steps(FAILED, waiter, named)]))
-    print("\n".join(next_steps(code, waiter)))
+    print("\n".join(next_steps(code, waiter, named)))
     return code

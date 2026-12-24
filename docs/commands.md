@@ -53,7 +53,9 @@ Without `--head`, `wait` merges whatever the task's branch holds when its turn c
 - the worktree's `HEAD` is another commit. This comes before `wait` pushes anything.
 - the task's branch on the remote is at another commit, whether it moved there earlier, while `wait` was queued or while the checks ran. `wait` gives the lock back and merges nothing.
 
-When only the integration branch moves, the task queues again as usual. A commit made in the worktree while `wait` runs is neither pushed nor merged. Once the commit has merged, the same command ends with 0 and says so, as `wait` does without `--head`.
+When only the integration branch moves, the task queues again as usual. A commit made in the worktree while `wait` runs is neither pushed nor merged. If the named commit merges all the same, `wait` ends with 0, names the commit left in the worktree and tells the agent to keep the worktree and tell you about it. Merging that commit takes a new task, since the record of this one is gone.
+
+Once the commit has merged, the same command ends with 0 and says so, as long as the worktree is still at that commit. At another commit it ends with 8 as above.
 
 When `wait --head` ends without merging, what the agent does next depends on whether that takes a new commit. After a flaky test, a timeout, a reason or an approval, it runs the same command again. After a fix, a resolved conflict or any other new commit, it tests and pushes, tells the person who gave it the task the new commit, and stops until they release that one.
 

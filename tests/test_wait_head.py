@@ -47,16 +47,29 @@ class HeadCase(PlylineTest):
         """It ended with 8, showed both commits, and sent the agent to the person instead of to another try"""
         self.assertExit(result, 8, found)
         self.assertIn(named, result.out)
-        self.assertIn("tell the person who gave you the task both commits", result.out.splitlines()[-1])
+        self.assertIn("Next: stop and tell the person who gave you the task both commits", result.out.splitlines()[-1])
+        self.assertIn("this wait", result.out)
+        self.assertNotIn("push it", result.out)
         self.assertNotIn("again", result.out)
         self.assertNotIn("pull", result.out)
 
     def assertSaysHowToGoOn(self, result, head):
         """The same command while the commit is the same, and a stop until the person releases a new one"""
+        # Followed as written, a step to commit and then wait again merges a commit nobody released
+        self.assertNotRegex(result.out, r"(?i)\b(commit|fix|undo)\b[^.\n]*\bwait again")
         same, new = result.out.rstrip().splitlines()[-2:]
         self.assertIn(f"without a new commit, use plyline wait --head {head}", same)
         self.assertIn("After a new commit", new)
         self.assertIn("test and push it, tell the person who gave you the task the new commit, and stop", new)
+
+    def assertKeepsTheWorktree(self, result, left):
+        """The merge went through, but the worktree holds a commit that removing it would lose"""
+        end = "\n".join(result.out.rstrip().splitlines()[-2:])
+        self.assertIn("tell the person who gave you the task what to try now", end)
+        self.assertIn(f"The worktree is at {left}, which didn't merge: don't remove the worktree", end)
+        self.assertIn("start a new task", end)
+        self.assertNotIn("git worktree remove", result.out)
+        self.assertNotIn("git branch -D", result.out)
 
 
 class WaitHeadTest(HeadCase):
@@ -178,6 +191,7 @@ class WaitHeadTest(HeadCase):
         (worktree / "lib.py").write_text("def f(): return 2\n")
         result = self.plyline(worktree, "wait", "--head", self.head(worktree))
         self.assertExit(result, 8, "lib.py")
+        self.assertIn("Commit them, or stash them.\n", result.out)
         self.assertSaysHowToGoOn(result, self.head(worktree))
 
     def test_a_reason_and_an_approval_need_no_new_commit(self):
@@ -185,11 +199,13 @@ class WaitHeadTest(HeadCase):
         head = self.head(worktree)
         result = self.plyline(worktree, "wait", "--head", head)
         self.assertExit(result, 11, "ci.yml")
+        self.assertIn("undo them and commit. Otherwise write why", result.out)
         self.assertSaysHowToGoOn(result, head)
         digest = re.search(r'--risk "([0-9a-f]{8}) <reason>"', result.out)[1]
         self.assertExit(self.plyline(worktree, "status", "--risk", f"{digest} the task needs it"), 0)
         result = self.plyline(worktree, "wait", "--head", head)
         self.assertExit(result, 10, "test_three")
+        self.assertIn("undo them and commit. Otherwise, once", result.out)
         self.assertSaysHowToGoOn(result, head)
         digest = re.search(r"--digest ([0-9a-f]{8})", result.out)[1]
         self.assertExit(self.plyline(worktree, "approve", "lost", "--digest", digest), 0)
@@ -221,8 +237,10 @@ class WaitHeadWithRemoteTest(HeadCase):
                           f'  git -C "{worktree.as_posix()}" commit -q --allow-empty -m late >&2\nfi\n'
                           'exec git-upload-pack "$@"\n')
         git(worktree, "config", "remote.origin.uploadpack", f"sh '{script.as_posix()}'")
-        self.assertExit(self.plyline(worktree, "wait", "--head", reviewed), 0, f"Pushed unpushed {reviewed[:7]}")
+        result = self.plyline(worktree, "wait", "--head", reviewed)
+        self.assertExit(result, 0, f"Pushed unpushed {reviewed[:7]}")
         self.assertNotEqual(self.head(worktree), reviewed)
+        self.assertKeepsTheWorktree(result, self.head(worktree))
         self.assertEqual(git(self.store, "rev-parse", f"{BASE}^2"), reviewed)
 
     def test_commits_on_the_remote_branch_the_worktree_lacks_end_with_a_stop_not_a_pull(self):
@@ -251,7 +269,19 @@ class WaitHeadWithRemoteTest(HeadCase):
         worktree = self.start("done", B)
         reviewed = self.head(worktree)
         for text in (f"merged into {BASE} as", f"done is already merged into {BASE}"):
-            self.assertExit(self.plyline(worktree, "wait", "--head", reviewed), 0, text)
+            result = self.plyline(worktree, "wait", "--head", reviewed)
+            self.assertExit(result, 0, text)
+            self.assertIn("  git worktree remove ", result.out)
+            self.assertIn("  git branch -D done", result.out)
+
+    def test_the_same_command_after_the_merge_and_a_new_commit_stops_without_asking_for_a_push(self):
+        worktree = self.start("after", B)
+        reviewed = self.head(worktree)
+        self.assertExit(self.plyline(worktree, "wait", "--head", reviewed), 0)
+        later = write(worktree, MORE, "made after the merge")
+        before = self.refs()
+        self.assertStopped(self.plyline(worktree, "wait", "--head", reviewed), later, reviewed)
+        self.assertEqual(self.refs(), before)
 
     def test_the_commit_merged_by_another_wait_counts_though_the_worktree_moved_on(self):
         worktree = self.start("twice", B)
@@ -269,6 +299,7 @@ class WaitHeadWithRemoteTest(HeadCase):
         with LockHolder(self.store, renew=False):
             result = self.wait_and_once_queued(worktree, reviewed, merged_elsewhere)
         self.assertExit(result, 0, f"twice is already merged into {BASE}")
+        self.assertKeepsTheWorktree(result, self.head(worktree))
 
 
 class WaitHeadInOneRepoTest(WaitHeadTest):
