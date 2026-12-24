@@ -1,5 +1,6 @@
 """plyline <command>: the one entry point, the same on Linux, macOS and Windows"""
 import argparse
+import re
 import sys
 from importlib import resources
 from pathlib import Path
@@ -18,6 +19,13 @@ class Parser(argparse.ArgumentParser):
         self.print_usage(sys.stderr)
         print(f"plyline: {message}", file=sys.stderr)
         raise SystemExit(FAILED)
+
+
+def commit_id(text):
+    """Only an id: a name such as HEAD would follow the branch to commits made after the one that was meant"""
+    if not re.fullmatch(r"[0-9a-fA-F]{7,64}", text):
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a commit id: give 7 or more hex digits of it")
+    return text.lower()
 
 
 def build_parser():
@@ -63,7 +71,10 @@ def build_parser():
     commands.add_parser("drop", help="give up the task in this worktree: delete its branch and record")
     listing = commands.add_parser("list", help="show who is doing what, and which tasks stalled")
     listing.add_argument("branch", nargs="?", help="show each update of this task's record instead, oldest first")
-    commands.add_parser("wait", help="merge the task in this worktree into its base once the checks pass")
+    waiting = commands.add_parser("wait", help="merge the task in this worktree into its base once the checks pass")
+    waiting.add_argument("--head", type=commit_id, metavar="<commit>",
+                         help="merge only this commit, such as one a person reviewed, given as 7 or more hex digits of"
+                              " its id: stop with 8 when the worktree or the task's branch is at another one")
 
     send = commands.add_parser("deliver", help="list what the integration branch brings, to send it on")
     send.add_argument("--base", help="the integration branch, instead of plyline.base")
@@ -182,7 +193,7 @@ def main(argv=None):
                 tasks.list_tasks(git, settings)
             update.notice(settings)
         elif args.command == "wait":
-            return wait.run(git, settings)
+            return wait.run(git, settings, args.head)
         elif args.command == "hook":
             hook.check(git, settings)
         elif args.command == "deliver":

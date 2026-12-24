@@ -17,6 +17,8 @@ RELAYED = "relayed by an agent"
 SELF_APPROVED = "self-approved by the task's agent"
 # wait otherwise names only how to get the change through, and an agent follows it for a change it made by accident
 UNDO = "If the task doesn't need these changes, undo them, commit and run plyline wait again."
+# With wait --head the commit that undoes them has to be released first, which the end of the output says
+UNDO_WITH_HEAD = "If the task doesn't need these changes, undo them and commit."
 
 
 class Vetted(NamedTuple):
@@ -72,7 +74,7 @@ def approve_commands(branch, digest):
             f"  plyline approve {branch}")
 
 
-def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[Record], approved_sha):
+def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[Record], approved_sha, undo=UNDO):
     """Ends with 11 when risky changes have no reason with their digest, with 10 when lost tests, new markers or
     hollow tests have no approval of their digest and the reason doesn't stand for one; otherwise what the merge
     records about it"""
@@ -102,7 +104,7 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
                     f" markers, or leaves hollow tests{note}.{listing(review.tests)}\n"
                     f"{approve_commands(branch, review.approval_digest)}")
         raise Stop(11, f"{branch} changes files whose reason goes on record before it merges:{files}\n"
-                       f"{UNDO} Otherwise write why the task needs them, then run plyline wait again:\n"
+                       f"{undo} Otherwise write why the task needs them, then run plyline wait again:\n"
                        f'  plyline status --risk "{review.reason_digest} <reason>"{also}')
     if not review.approval_digest:
         return Vetted(head, None)
@@ -121,7 +123,7 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
         note = (f" ({SELF_APPROVE} doesn't cover hollow tests)"
                 if settings.self_approve and tests.hollow else "")
         raise Stop(10, f"{branch} {' and '.join(why)}, so a person approves it before it merges{note}.{listing(tests)}\n"
-                       f"{UNDO} Otherwise, once the person who gave you the task approves it in the conversation,"
+                       f"{undo} Otherwise, once the person who gave you the task approves it in the conversation,"
                        f" record their approval with:\n"
                        f"{approve_commands(branch, review.approval_digest)}\nThen run plyline wait again")
     who = git.out("log", "-1", "--format=%an", approved_sha)
