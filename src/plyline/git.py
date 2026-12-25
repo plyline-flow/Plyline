@@ -127,6 +127,15 @@ class Git:
         repo = common.parent if common.name == ".git" else common
         return repo.with_name(f"{repo.name}-worktrees")
 
+    def main_checkout(self):
+        """The checkout the repo's other worktrees come from, or None for a repo without one, such as a bare one"""
+        common = Path(self.common_dir())
+        if common.name == ".git":
+            return common.parent
+        # git keeps a submodule's checkout here, relative to its git directory
+        checkout = self.config("core.worktree")
+        return (common / checkout).resolve() if checkout else None
+
     def current_branch(self):
         result = self.run("symbolic-ref", "-q", "--short", "HEAD", check=False)
         return result.stdout.strip() or None

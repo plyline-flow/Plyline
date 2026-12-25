@@ -3,6 +3,7 @@
 It stays between merges so that files git ignores, such as installed dependencies and build caches, are still there.
 """
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -80,9 +81,28 @@ class Gate:
     def __exit__(self, *_):
         self._handle.close()
 
+    def _belongs_to_repo(self):
+        """Whether the folder holds a worktree of this repo: a repo that was deleted or moved leaves its gate behind,
+        and the next repo in its place finds it"""
+        if not (self.path / ".git").exists():
+            return False
+        found = Git(self.path, self.git.remote).run("rev-parse", "--path-format=absolute", "--git-common-dir",
+                                                    check=False)
+        return found.returncode == 0 and os.path.samefile(found.stdout.strip(), self.git.common_dir())
+
+    def _remove_left_over(self):
+        if not self.path.is_dir():
+            return
+        try:
+            shutil.rmtree(self.path)
+        except OSError as error:
+            raise GitError(f"{self.path} is left over from another repo and can't be removed: {error}\n"
+                           "The gate holds nothing but files of past checks; delete it by hand") from error
+
     def merge(self, base_sha, head_sha, message):
         """The merge commit of head into base_sha, or None when they conflict, with the files that conflict"""
-        if not (self.path / ".git").exists():
+        if not self._belongs_to_repo():
+            self._remove_left_over()
             self.git.run("worktree", "prune")
             self.git.run("worktree", "add", "-q", "--detach", str(self.path), base_sha)
         gate = Git(self.path, self.git.remote)
