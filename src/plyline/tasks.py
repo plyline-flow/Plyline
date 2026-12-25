@@ -37,9 +37,7 @@ def require_one_line(**values):
 
 
 def worktree_path(git: Git, branch):
-    """Next to the repo, as <repo>-worktrees/<branch with / as ->"""
-    main = Path(git.common_dir()).parent
-    return main.with_name(f"{main.name}-worktrees") / branch.replace("/", "-")
+    return git.worktrees_dir() / branch.replace("/", "-")
 
 
 def start(git: Git, settings: Settings, branch, title, scope, base):
