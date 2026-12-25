@@ -57,7 +57,7 @@ A session you work in from a terminal has no time limit on background commands.
 
 ## From a board
 
-On a board such as [Multica](https://www.multica.ai/docs), you assign an issue to an agent, and a runtime on a connected computer [starts the coding tool there](https://www.multica.ai/docs/how-multica-works). The steps below were tried in December 2026 with Plyline 0.6.6, a self-hosted Multica v0.17.4 and Claude Code. Codex, Multica Cloud and the `in_place` mode of a local directory have not been tried.
+On a board such as [Multica](https://www.multica.ai/docs), you assign an issue to an agent, and a runtime on a connected computer [starts the coding tool there](https://www.multica.ai/docs/how-multica-works). The steps below were tried in December 2026 with Plyline 0.6.7, a self-hosted Multica v0.17.4 and Claude Code. Codex and Multica Cloud have not been tried.
 
 ### Set up Multica
 
@@ -82,7 +82,7 @@ multica project resource add <project-id> --type local_directory \
   --local-path /absolute/path/to/clone --daemon-id <daemon-id> --execution-mode worktree
 ```
 
-Multica's worktrees share your clone's git config, so the `plyline.*` settings apply in them. The task and gate worktrees land next to your clone.
+Multica's worktrees share your clone's git config, so the `plyline.*` settings apply in them. The task and gate worktrees land next to your clone. The default mode, `in_place`, works too: the agent starts in the clone itself and still commits only in the worktree `plyline start` opens. Multica then runs one issue at a time in that directory.
 
 #### By Git URL
 
@@ -96,12 +96,12 @@ This repository merges through Plyline. Right after `multica repo checkout`, run
 
 The settings go into the cache, where later runs find them, and running the command again changes nothing.
 
-Link only one repo that uses Plyline this way per Multica workspace and computer. Multica keeps the caches of a workspace's repos side by side in one folder, and Plyline then gives them all the same folder for its worktrees. The first repo to merge takes the gate worktree, and `plyline wait` ends with 8 in the others. Local directories don't have this problem.
+Link as many repos that use Plyline as you like, each in a Multica project of its own with its own `plyline init` line. This needs Plyline 0.6.7: before it, the repos of a Multica workspace shared one folder for their worktrees, and only the first of them could merge.
 
 ### What to expect
 
 - A run that shows `completed` has only ended, and an issue `in_review` may hold work that hasn't merged. The task has merged when `plyline list` no longer shows it and `plyline deliver` lists it.
 - When a task loses tests, the agent asks on the issue, in a question card that lists them. Only a member of the workspace can answer the card, and your answer starts a new run, which records it with `plyline approve <branch> --digest <digest>` and merges. The merge names the git user of the clone as the one who approved, whoever answered the card. If the task has to resolve a conflict in a test file first, the digest changes and the agent asks again. You can also run `plyline approve <branch>` at a terminal, in the clone you linked, and trigger the agent again, or let the agent's reason stand for your approval with `plyline init --self-approve`.
-- Multica sets [no time limit on a run](https://www.multica.ai/docs/environment-variables), but it stops one that stays silent for 2 hours (`MULTICA_AGENT_IDLE_WATCHDOG`), and the time Claude Code spends waiting for a background command counts as silence. The default `plyline.timeout` of 90 minutes fits under that. If you raise the timeout, raise the watchdog too.
+- Multica sets [no time limit on a run](https://www.multica.ai/docs/environment-variables), but it stops one that stays silent for 2 hours (`MULTICA_AGENT_IDLE_WATCHDOG`), and the time Claude Code spends waiting for a background command counts as silence. The default `plyline.timeout` of 90 minutes fits under that. If you raise the timeout, raise the watchdog too. A check of 11 minutes ran and merged within one run.
 - A daemon runs up to 20 runs at once (`MULTICA_DAEMON_MAX_CONCURRENT_TASKS`). Merges still go [one at a time](how-it-works.md#limits), each taking as long as the checks, and a `wait` that hasn't had its turn after `plyline.timeout` ends with 4.
 - An agent on a board can split its issue among subagents as described above. The limits on unattended sessions apply to it, and for Codex, Multica keeps native subagents off by default: a run ends when the parent thread does, and [results the subagents haven't handed back are lost](https://www.multica.ai/docs/daemon-runtimes).
