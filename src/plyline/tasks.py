@@ -84,7 +84,8 @@ def start(git: Git, settings: Settings, branch, title, scope, base):
         git.run("config", f"branch.{branch}.merge", head_ref)
     print(f"Started {branch} from {base} {base_sha[:7]}")
     print(f"Worktree: {path}")
-    copied = agent_section.carry(Path(git.common_dir()).parent, path)
+    main = git.main_checkout()
+    copied = agent_section.carry(main, path) if main else []
     if copied:
         print(f"Wrote the section that points agents to `plyline rules` into {' and '.join(copied)} there, since {base}"
               " lacks it: commit it with this task, or leave it untracked if your scope leaves it out.")
