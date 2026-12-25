@@ -57,10 +57,9 @@ def _stop(guard):
 
 class Gate:
     def __init__(self, git: Git, base):
-        main = Path(git.common_dir()).parent
         safe = base.replace("/", "-")
         self.git = git
-        self.path = main.with_name(f"{main.name}-worktrees") / "_gate" / safe
+        self.path = git.worktrees_dir() / "_gate" / safe
         self.logs = Path(git.common_dir()) / "plyline" / "logs"
         self._lock_path = Path(git.common_dir()) / "plyline" / f"gate-{safe}.lock"
         self._no_hooks = Path(git.common_dir()) / "plyline" / "no-hooks"

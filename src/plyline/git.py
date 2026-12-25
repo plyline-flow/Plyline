@@ -3,6 +3,7 @@ import enum
 import os
 import re
 import subprocess
+from pathlib import Path
 
 from .errors import Stop
 
@@ -118,6 +119,13 @@ class Git:
     def common_dir(self):
         """The repo's .git, shared by all its worktrees"""
         return self.out("rev-parse", "--path-format=absolute", "--git-common-dir")
+
+    def worktrees_dir(self):
+        """Next to the repo, as <repo>-worktrees"""
+        common = Path(self.common_dir())
+        # The folder above a bare repo or a submodule's git directory can hold other repos too, so it can't name this one
+        repo = common.parent if common.name == ".git" else common
+        return repo.with_name(f"{repo.name}-worktrees")
 
     def current_branch(self):
         result = self.run("symbolic-ref", "-q", "--short", "HEAD", check=False)
