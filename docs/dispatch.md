@@ -27,6 +27,8 @@ The rules are written for an agent that talks to a person, and a subagent's task
 - A task that loses tests ends with 10 and waits for your approval. The rules count only a yes you gave in the agent's own conversation, and never another agent's word, so a subagent can't act on the lead's report that you agreed, and the lead can't decide for you. Have the lead show you the listed tests. If you say yes in its conversation, it records that with `plyline approve <branch> --digest <digest>` and tells the subagent to run the same `wait` command again. You can also run `plyline approve <branch>` at a terminal yourself. To let the subagents go on without you, run `plyline init --self-approve` before you start the lead: a subagent's reason then stands for your approval, and `plyline deliver` marks the merge `[self-approved]`; see [Letting agents approve lost tests](commands.md#letting-agents-approve-lost-tests).
 - A subagent that ends early leaves its task registered. The rules let another agent continue a task only when you hand it over yourself, so tell the lead which tasks to give to a new subagent and which to drop.
 
+The [`plyline-long-task`](https://github.com/plyline-flow/skills) skill gives a lead in Claude Code these instructions, along with a plan file it can resume from and the review below.
+
 ### Reviewing each task before it merges
 
 A subagent merges its task as soon as it is done, unless whoever gave it the task asked to review it first. To have the lead read every task before it merges, say so when you give the lead its work:
