@@ -155,6 +155,7 @@ plyline wait                                       # done: merge once the checks
 - [Commands and settings](docs/commands.md), with every exit code
 - [How it works](docs/how-it-works.md): design choices, comparison with a merge queue and limits
 - [Ways to run your agents](docs/dispatch.md): one agent per task, a lead with subagents, or a board
+- [Skills](https://github.com/plyline-flow/skills): for Claude Code, a lead that splits a long task among subagents
 - [Across several repos](docs/multi-repo.md): a check against the other repo, or an umbrella repo
 - [CI as a check](docs/ci.md): letting GitHub Actions or GitLab CI decide
 - [Server-side guardrails](docs/server-guardrails.md): optional GitHub rulesets, GitLab branch protection and Git `pre-receive` hooks
