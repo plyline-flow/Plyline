@@ -63,7 +63,7 @@ On a board such as [Multica](https://www.multica.ai/docs), you assign an issue t
 
 ### Set up Multica
 
-1. Install `plyline` on every computer that runs a Multica daemon. In your clone, run [`plyline init`](commands.md#commands) and bring the section it writes into `AGENTS.md` to the integration branch, so that agents find the rules.
+1. Install `plyline` on every computer that runs a Multica daemon. In your clone, run [`plyline init`](commands.md#commands). It writes a section that points agents to the rules into `AGENTS.md` or `CLAUDE.md`. If the integration branch doesn't have that section yet, the next `plyline start` copies it into its task's worktree, and it merges with that task.
 2. Link the repo to the Multica project in one of the two ways below.
 3. Add this to the agent's instructions in Multica:
 
@@ -71,9 +71,13 @@ On a board such as [Multica](https://www.multica.ai/docs), you assign an issue t
    If `git config plyline.check` prints anything, Plyline delivers the work, not the branch this run started on. Commit only in the worktree `plyline start` opens, and never copy or cherry-pick that work onto the `agent/...` branch. Leaving that branch without commits is correct here.
 
    Run `plyline wait` as a background command with the longest timeout your tool allows, and end the run only after it has reported back.
+
+   Before you end the run, comment on the issue with the line `plyline wait` printed, such as "merged into plyline/beta as <commit>". If it did not merge, say so and why, and do not move the issue to in_review.
    ```
 
    In `worktree` mode Multica tells the agent to deliver on an `agent/...` branch of its own. Without the first paragraph, one of two agents merged through Plyline and then cherry-picked the same commit onto that branch.
+
+   The third paragraph makes `in_review` mean that the task has merged into the integration branch. By default Multica leaves `done` to a person, so move the issue there once you have delivered its work.
 
 #### As a local directory
 
@@ -102,7 +106,7 @@ Link as many repos that use Plyline as you like, each in a Multica project of it
 
 ### What to expect
 
-- A run that shows `completed` has only ended, and an issue `in_review` may hold work that hasn't merged. The task has merged when `plyline list` no longer shows it and `plyline deliver` lists it.
+- A run that shows `completed` has only ended. With the instructions above, the agent moved the issue to `in_review` once its task had merged, left it `in_progress` while it waited for an approval, and set it to `blocked` when the checks couldn't pass. The agent sets these statuses itself, so ask Plyline when you need to be sure: the task has merged when `plyline list` no longer shows it and `plyline deliver` lists it.
 - When a task loses tests, the agent asks on the issue, in a question card that lists them. Only a member of the workspace can answer the card, and your answer starts a new run, which records it with `plyline approve <branch> --digest <digest>` and merges. The merge names the git user of the clone as the one who approved, whoever answered the card. If the task has to resolve a conflict in a test file first, the digest changes and the agent asks again. You can also run `plyline approve <branch>` at a terminal, in the clone you linked, and trigger the agent again, or let the agent's reason stand for your approval with `plyline init --self-approve`.
 - Multica sets [no time limit on a run](https://www.multica.ai/docs/environment-variables), but it stops one that stays silent for 2 hours (`MULTICA_AGENT_IDLE_WATCHDOG`), and the time Claude Code spends waiting for a background command counts as silence. The default `plyline.timeout` of 90 minutes fits under that. If you raise the timeout, raise the watchdog too. A check of 11 minutes ran and merged within one run.
 - A daemon runs up to 20 runs at once (`MULTICA_DAEMON_MAX_CONCURRENT_TASKS`). Merges still go [one at a time](how-it-works.md#limits), each taking as long as the checks, and a `wait` that hasn't had its turn after `plyline.timeout` ends with 4.
