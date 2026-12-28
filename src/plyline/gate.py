@@ -42,7 +42,7 @@ def lock_file(handle):
 
 
 def _unlock_file(handle):
-    """Lets the lock go also for the processes that inherited the handle. On Windows none do, and closing it is enough"""
+    """Lets the lock go also for a daemon that inherited the handle. On Windows none does, and closing it is enough"""
     if sys.platform != "win32":
         import fcntl
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
@@ -114,18 +114,23 @@ class Gate:
         """Yields the lock that each git in the gate has to inherit, once none of an earlier wait is at work there.
 
         A git can outlive a wait that was killed, and what git started can outlive a git that was stopped; both then
-        still hold the lock. Its file stays only when a wait was stopped while it ran git. Without the file nothing is
-        cleaned up, since a lock found in the gate may then belong to a git elsewhere in the clone, such as git gc"""
-        stopped_before = self._git_lock_path.exists()
-        with self._take_git_lock() if stopped_before else self._new_git_lock() as handle:
-            if stopped_before:
+        still hold the lock. Its file stays when a wait was stopped while it ran git, or when git failed: a lock or a
+        garbled index in the gate may be why, and a git that was killed may have left a lock. Without the file nothing
+        is cleaned up, since a lock found in the gate may then belong to a git elsewhere in the clone, such as git gc"""
+        unfinished = self._git_lock_path.exists()
+        with self._take_git_lock() if unfinished else self._new_git_lock() as handle:
+            if unfinished:
                 self._recover(self._gate_git(self.path, handle))
             try:
                 yield handle
             except Exception:
-                self._give_back(handle)
+                _unlock_file(handle)
                 raise
-            self._give_back(handle)
+            _unlock_file(handle)
+        # Not before it is closed, since Windows doesn't remove an open file. A file that stays only makes the next wait
+        # clean up for nothing
+        with contextlib.suppress(OSError):
+            self._git_lock_path.unlink()
 
     def _new_git_lock(self):
         handle = open(self._git_lock_path, "a+")
@@ -133,7 +138,7 @@ class Gate:
         return handle
 
     def _take_git_lock(self):
-        """The lock of a wait that was stopped, or a new one when only a daemon still holds that"""
+        """The lock an earlier wait left, or a new one when only a daemon still holds that"""
         handle = open(self._git_lock_path, "a+")
         if _within_limit(lambda: lock_file(handle)):
             return handle
@@ -146,13 +151,6 @@ class Gate:
         # hook started
         self._git_lock_path.unlink()
         return self._new_git_lock()
-
-    def _give_back(self, handle):
-        _unlock_file(handle)
-        handle.close()  # Windows doesn't remove an open file
-        # A file that stays only makes the next wait clean up for nothing
-        with contextlib.suppress(OSError):
-            self._git_lock_path.unlink()
 
     def _gate_git(self, cwd, handle):
         # The file system monitor is a daemon that would inherit the lock and outlive the wait

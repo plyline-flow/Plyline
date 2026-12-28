@@ -42,7 +42,9 @@ Checks run in a worktree kept for each integration branch on the machine that ru
 
 A wait stopped by Ctrl-C or SIGTERM lets the git command it is running remove its own lock files, such as `index.lock`, and kills it only if that takes more than a few seconds. On Windows terminating a process is a kill, so there git gets no chance to do that. After a kill or a crash of the machine, lock files can stay behind, and git can still be at work in the gate.
 
-The next wait learns of this from `.git/plyline/git-<base>.lock`. That file is there while `wait` runs git in the gate, and stays only when the wait was stopped during that time. Without it, `wait` removes no lock it finds in the gate, since a `git gc` elsewhere in the clone may hold it. Each git command in the gate, and whatever it starts, inherits an OS lock on the file. A wait that finds the file first gives them up to a minute to let go of that lock:
+The next wait learns of this from `.git/plyline/git-<base>.lock`. `wait` makes that file before it runs git in the gate and removes it once the merge is made or turned out to conflict. The file stays when the wait was stopped before that, or when git failed, such as when only git was killed. Without the file, `wait` removes no lock it finds in the gate, since a `git gc` elsewhere in the clone may hold it. If such a lock makes git fail, that wait ends with 8 and the next one removes it.
+
+Each git command in the gate, and whatever it starts, inherits an OS lock on the file, which `wait` lets go of for all of them when git failed. A wait that finds the file first gives them up to a minute to let go of that lock:
 
 - Once they have, it removes the lock files in the gate worktree's own git directory, makes the worktree's index again, since a crash can leave that empty or garbled, and goes on.
 - If they haven't and there are lock files, git may still be at work. `wait` ends with 8 and lists the files, to be deleted once no git runs in the gate.

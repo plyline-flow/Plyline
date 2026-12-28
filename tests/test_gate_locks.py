@@ -30,7 +30,7 @@ class GateLocksTest(StateCase):
         self.in_checkout = self.tmp / "in_checkout"
         self.go = self.tmp / "go"
         self.addCleanup(self.let_go)
-        # There from when a wait starts git in the gate until git ended in order
+        # There from when a wait starts git in the gate until git has done all it was started for
         self.mark = self.common / "plyline" / f"git-{self.gate.name}.lock"
         self.left = self.common / "worktrees" / self.gate.name
 
@@ -201,6 +201,45 @@ class GateLocksTest(StateCase):
         self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
         self.assertEqual(self.locks(), [folder])
         self.assertTrue(all(lock.exists() for lock in kept), kept)
+        self.assertFalse(self.mark.exists())
+
+    @unittest.skipIf(sys.platform == "win32", "needs ps to find the git of the wait")
+    def test_the_lock_of_a_git_that_was_killed_under_its_wait_is_removed_by_the_next_wait(self):
+        worktree = self.task_in_a_used_gate()
+        self.hold_checkouts()
+        wait = self.wait_until_in_checkout(worktree)
+        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,args="], capture_output=True, text=True, check=True)
+        processes = [line.split(None, 2) for line in listed.stdout.splitlines()]
+        checkout, = (int(pid) for pid, parent, command in processes
+                     if parent == str(wait.pid) and " checkout " in command)
+        os.kill(checkout, signal.SIGKILL)
+        self.let_go()
+        self.assertEqual(wait.wait(timeout=LONG), 8)
+        self.assertEqual([path.name for path in self.locks()], ["index.lock"])
+        self.assertMerges(worktree)
+
+    def assertFailsOnceThenMerges(self, worktree, reason):
+        self.assertFalse(self.mark.exists())
+        self.assertExit(self.plyline(worktree, "wait"), 8, reason)
+        self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
+        self.assertEqual(self.locks(), [])
+        self.assertFalse(self.mark.exists())
+
+    def test_a_lock_from_before_waits_left_a_mark_fails_one_wait_only(self):
+        worktree = self.task_in_a_used_gate()
+        (self.left / "index.lock").write_text("")
+        self.assertFailsOnceThenMerges(worktree, "index.lock")
+
+    def test_an_index_garbled_after_the_wait_was_done_with_git_fails_one_wait_only(self):
+        worktree = self.task_in_a_used_gate()
+        (self.left / "index").write_bytes(b"\0" * 4096)
+        self.assertFailsOnceThenMerges(worktree, "index file corrupt")
+
+    def test_a_conflict_leaves_nothing_for_the_next_wait_to_clean_up(self):
+        first, second = (self.start(name, {"lib.py": f"{name} = 1\n"}) for name in ("first", "second"))
+        git(self.main, "config", "--replace-all", "plyline.check", f'"{PYTHON}" -c "pass"')
+        self.assertExit(self.plyline(first, "wait"), 0)
+        self.assertExit(self.plyline(second, "wait"), 5)
         self.assertFalse(self.mark.exists())
 
     def test_a_lock_in_the_gate_stays_when_no_wait_was_stopped_there(self):
