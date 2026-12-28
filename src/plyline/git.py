@@ -29,8 +29,8 @@ class Git:
         self.remote = remote
 
     def run(self, *args, check=True, env=None):
-        result = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True,
-                                env={**os.environ, **env} if env else None)
+        result = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, encoding="utf-8",
+                                errors="replace", env={**os.environ, **env} if env else None)
         if check and result.returncode:
             raise GitError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
         return result

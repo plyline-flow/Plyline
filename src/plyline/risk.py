@@ -13,7 +13,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 from typing import NamedTuple
 
-from .git import Git
+from .git import Git, GitError
 
 # Test runner config files can turn tests off for the whole repo. Files that also hold other settings, such as
 # pyproject.toml or package.json, are left to each repo: every dependency bump would need a reason.
@@ -111,6 +111,10 @@ def changed_files(git: Git, old, new, pathspecs):
     # -z keeps names as they are; otherwise git quotes non-ASCII ones, and they no longer match as a pathspec
     out = git.run("diff", "--numstat", "-z", "--no-renames", old, new, "--", *pathspecs).stdout
     files = [record.split("\t", 2) for record in out.split("\0") if record]
+    for _, _, path in files:
+        # Decoding replaced the bytes that aren't UTF-8, so git finds no such file and every look at it would be empty
+        if "\ufffd" in path:
+            raise GitError(f"can't tell what changed in {path}: its name isn't UTF-8")
     return {path: 0 if removed == "-" else int(removed) for _, removed, path in files}
 
 
@@ -571,10 +575,7 @@ def blob(git: Git, commit, path):
 
 def read_file(git: Git, commit, path):
     """The file's text in the commit, or None when the commit doesn't have it"""
-    try:
-        found = git.run("cat-file", "-p", f"{commit}:{path}", check=False)
-    except UnicodeDecodeError:
-        return None
+    found = git.run("cat-file", "-p", f"{commit}:{path}", check=False)
     return found.stdout if found.returncode == 0 else None
 
 
