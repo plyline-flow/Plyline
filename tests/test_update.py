@@ -1,6 +1,7 @@
 """The notice list and start print when PyPI has a newer plyline, from a local server and a cache of the test's own"""
 import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -9,7 +10,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from support import PlylineTest, git, plyline_command
+from support import PYTHON, SRC, PlylineTest, git, plyline_command
 
 FILE = [{"filename": "plyline.whl", "yanked": False}]
 
@@ -34,6 +35,8 @@ class UpdateNoticeTest(PlylineTest):
     def setUp(self):
         super().setUp()
         self.version = self.plyline(self.main, "--version").out.split()[-1]
+        # The tests also run against an installed release candidate, which comes before the release of this number
+        self.final, self.candidate, _ = self.version.partition("rc")
         self.newer = f"{int(self.version.split('.')[0]) + 1}.0.0"
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), PyPI)
         self.server.requests, self.server.body = 0, releases(self.version, self.newer)
@@ -43,9 +46,16 @@ class UpdateNoticeTest(PlylineTest):
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/pypi/plyline/json"
         self.cache = Path(tempfile.mkdtemp(prefix="plyline-cache-", dir=self.tmp))
 
-    def run_plyline(self, *args, url=None):
-        """Runs plyline against the local server and this test's cache, with stdout and stderr apart"""
+    def run_plyline(self, *args, url=None, version=None):
+        """Runs plyline against the local server and this test's cache, with stdout and stderr apart. With a version,
+        runs a copy of the source that has that one"""
         command, environ = plyline_command(*args)
+        if version:
+            source = self.tmp / f"plyline-{version}"
+            if not source.exists():
+                shutil.copytree(SRC, source, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
+                (source / "plyline" / "__init__.py").write_text(f'VERSION = "{version}"\n', encoding="utf-8")
+            command, environ = [PYTHON, "-m", "plyline", *args], {**environ, "PYTHONPATH": str(source)}
         env = {**environ, "PLYLINE_UPDATE_URL": url or self.url, "XDG_CACHE_HOME": str(self.cache),
                "LOCALAPPDATA": str(self.cache)}
         return subprocess.run(command, cwd=self.main, capture_output=True, text=True, env=env, timeout=300)
@@ -73,8 +83,8 @@ class UpdateNoticeTest(PlylineTest):
         self.assertEqual(result.returncode, 0, result)
         self.assertEqual(result.stdout, "nothing in progress\n")
         self.assertIn(self.notice(), result.stderr)
-        self.assertIn("uv tool upgrade plyline", result.stderr)
-        self.assertIn("pipx upgrade plyline", result.stderr)
+        self.assertIn("uv tool install --upgrade plyline" if self.candidate else "uv tool upgrade plyline", result.stderr)
+        self.assertIn("pipx install --force plyline" if self.candidate else "pipx upgrade plyline", result.stderr)
         self.assertIn("tell the person once", result.stderr)
         self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
 
@@ -84,15 +94,40 @@ class UpdateNoticeTest(PlylineTest):
         self.assertIn("Worktree: ", result.stdout)
         self.assertNotIn("available", result.stdout)
         self.assertIn(self.notice(), result.stderr)
-        self.assertIn("uv tool upgrade plyline", result.stderr)
+
+    def test_a_release_candidate_hears_of_its_release_and_how_to_leave_the_pin(self):
+        for newest in ("1.4.0", "1.4", "1.4.1", "2.0.0"):
+            with self.subTest(newest):
+                self.empty_cache()
+                self.server.body = releases("1.3.9", "1.4.0rc2", "1.4.0rc3", newest)
+                result = self.run_plyline("list", version="1.4.0rc2")
+                self.assertEqual((result.returncode, result.stdout), (0, "nothing in progress\n"), result)
+                self.assertIn(f"Plyline: 1.4.0rc2 -> {newest} available", result.stderr)
+                # uv tool upgrade keeps to the exact version a candidate was installed with
+                self.assertIn("uv tool install --upgrade plyline", result.stderr)
+                self.assertIn("pipx install --force plyline", result.stderr)
+                self.assertIn('"plyline[dashboard]"', result.stderr)
+                self.assertNotIn("uv tool upgrade", result.stderr)
+                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+
+    def test_a_release_candidate_hears_nothing_of_older_releases_or_other_candidates(self):
+        self.server.body = releases("1.3.9", "1.4.0rc2", "1.4.0rc3", "1.5.0rc1")
+        self.assertNoNotice(self.run_plyline("list", version="1.4.0rc2"))
+        self.assertEqual(self.server.requests, 1)
+
+    def test_a_release_hears_how_to_upgrade_in_place(self):
+        self.server.body = releases("1.4.0", "1.4.1")
+        result = self.run_plyline("list", version="1.4.0")
+        self.assertIn("Plyline: 1.4.0 -> 1.4.1 available. To upgrade: uv tool upgrade plyline, or pipx upgrade plyline",
+                      result.stderr)
 
     def test_the_newest_release_counts_by_number_not_by_text(self):
-        bigger = f"{self.version}.10"
-        self.server.body = releases(f"{self.version}.9", bigger, f"{self.version}.2")
+        bigger = f"{self.final}.10"
+        self.server.body = releases(f"{self.final}.9", bigger, f"{self.final}.2")
         self.assertIn(self.notice(bigger), self.run_plyline("list").stderr)
 
     def test_the_same_or_an_older_release_prints_nothing(self):
-        for body in (releases(self.version), releases("0.0.1"), releases("0.0.1", f"{self.version}.0")):
+        for body in (releases(self.version), releases("0.0.1"), releases("0.0.1", f"{self.version}{'' if self.candidate else '.0'}")):
             with self.subTest(body=body):
                 self.empty_cache()
                 self.server.body = body
