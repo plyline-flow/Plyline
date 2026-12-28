@@ -2,8 +2,8 @@
 import unittest
 
 import scene  # noqa: F401 - puts plyline on the path
-from plyline.dashboard.drawing import (ALARM, BACKGROUND, BLUE, DIM, FRAME, GREEN, PINK, RED, SELECTED, TEXT, YELLOW,
-                                       cell, cut, encodable, ends, fill, frame, length, wrap)
+from plyline.dashboard.drawing import (ALARM, BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED,
+                                       SELECTED, TEXT, YELLOW, cell, cut, encodable, ends, fill, frame, length, wrap)
 from rich.cells import cell_len
 from rich.color import Color
 
@@ -56,13 +56,16 @@ class DrawingTest(unittest.TestCase):
         self.assertEqual(encodable("╭─ 文章 ─╮", "utf-8"), "╭─ 文章 ─╮")
         self.assertEqual(encodable("╭─ 文章 ─╮", "ascii"), "+- ???? -+")
         self.assertEqual(encodable("│ 文章 é │", "big5"), "| 文章 ? |")
+        self.assertEqual(encodable("★ ✓", "utf-8"), "★ ✓")
+        self.assertEqual(encodable("★ ✓", "ascii"), "* +")
 
     def test_every_text_color_can_be_read_on_every_background(self):
-        for background in (BACKGROUND, SELECTED, ALARM):
-            for color in (TEXT, DIM, YELLOW, GREEN, RED, BLUE, PINK):
-                with self.subTest(color=color, background=background):
-                    contrast = (luminance(color) + 0.05) / (luminance(background) + 0.05)
-                    self.assertGreaterEqual(contrast, 4.5)
+        pairs = [(color, background) for background in (BACKGROUND, SELECTED, ALARM)
+                 for color in (TEXT, DIM, YELLOW, GREEN, RED, GRAY, BLUE, PURPLE, ORANGE)]
+        for pair in (*pairs, (GOLD, BACKGROUND), (ORANGE, BACKGROUND)):  # the last two as the light on a new merge
+            with self.subTest(pair):
+                light, dark = map(luminance, pair)
+                self.assertGreaterEqual((light + 0.05) / (dark + 0.05), 4.5)
 
 
 if __name__ == "__main__":

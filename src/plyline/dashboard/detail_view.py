@@ -4,14 +4,15 @@ from typing import List, Optional, Sequence, Union
 from ..wait_status import duration
 from .board import Board, DoneRow, Event, Step, Steps, TaskRow
 from .claude_source import Agent
-from .drawing import BLUE, DIM, FRAME, GREEN, TEXT, YELLOW, Line, bold, cell, cut, ends, fill, length, wrap
-from .words import (AGENTS, STAGES, STEPS, agent_key, agent_name, agent_note, agent_time, clock, event_line, name)
+from .drawing import BLUE, DIM, FRAME, TEXT, YELLOW, Line, bold, cell, cut, ends, fill, length, wrap
+from .words import (AGENTS, MERGED, STAGES, STEPS, agent_key, agent_name, agent_note, agent_time, clock, event_line,
+                    name, step_style)
 
-WIDEST = 120
 LABEL_WIDTH = 10
 ARROW = " -> "
 
 Item = Union[TaskRow, DoneRow, Agent]
+Part = List[Line]  # what belongs together: at any width a page has the same parts, though not as many lines
 
 
 def find(board: Board, key) -> Optional[Item]:
@@ -21,70 +22,73 @@ def find(board: Board, key) -> Optional[Item]:
     return next((agent for agent in board.unmatched if agent_key(agent) == key), None)
 
 
-def draw(board: Board, key, seen, width, now) -> List[Line]:
-    """All the lines, however many: the screen scrolls them"""
-    width = min(WIDEST, width) - 2
+def draw(board: Board, key, seen, width, now, lights) -> List[Part]:
+    """All of it, however long: the screen scrolls it"""
+    width -= 2
     item = find(board, key)
     if isinstance(item, TaskRow):
-        lines = task(item, board, seen, width, now)
+        parts = task(item, board, seen, width, now, lights)
     elif isinstance(item, DoneRow):
-        lines = done(item, board, seen, width, now)
+        parts = done(item, board, seen, width, now, lights)
     elif item is not None:
-        lines = agent(item, board, seen, width, now)
+        parts = agent(item, board, seen, width, now, lights)
     else:
-        lines = [[("This isn't listed any more", bold(TEXT))], [],
-                 [("The task was dropped or delivered, or the agent ended a while ago.", DIM)]]
-    return [[(" ", TEXT), *line] for line in lines]
+        parts = [[[("This isn't listed any more", bold(TEXT))], [],
+                  [("The task was dropped or delivered, or the agent ended a while ago.", DIM)]]]
+    return [[[(" ", TEXT), *line] for line in part] for part in parts]
 
 
-def task(row: TaskRow, board: Board, seen, width, now) -> List[Line]:
+def task(row: TaskRow, board: Board, seen, width, now, lights) -> List[Part]:
     color = STAGES[row.stage]
-    lines = [ends([(name(row), bold(TEXT))], [(row.stage.value, bold(color))], width)]
-    lines += [[(text, DIM)] for text in wrap(row.note, width)]
-    lines += [[], *flow(row.steps, base_name(row.base), width), []]
+    parts = [[ends([(name(row), bold(TEXT))], [(row.stage.value, bold(color))], width)],
+             [[(text, DIM)] for text in wrap(row.note, width)],
+             [[], *flow(row.steps, base_name(row.base), width), []]]
     if row.reason:
-        lines += fact("Reason", row.reason, width, color)
+        parts.append(fact("Reason", row.reason, width, color))
     if row.log:
-        lines += fact("Log", row.log, width)
-    lines += fact("Branch", row.branch, width)
-    lines += fact("Base", row.base or "not known", width)
-    lines += fact("Commit", row.head or "none: the branch is gone from the remote", width)
-    lines += fact("Status", row.status or "none given", width)
-    lines += fact("Scope", row.scope or "none given", width)
+        parts.append(fact("Log", row.log, width))
+    parts.append(fact("Branch", row.branch, width))
+    parts.append(fact("Base", row.base or "not known", width))
+    parts.append(fact("Commit", row.head or "none: the branch is gone from the remote", width))
+    parts.append(fact("Status", row.status or "none given", width))
+    parts.append(fact("Scope", row.scope or "none given", width))
     if row.elapsed is not None:
-        lines += fact("Elapsed", f"{duration(row.elapsed)} since the first agent started", width)
+        parts.append(fact("Elapsed", f"{duration(row.elapsed)} since the first agent started", width))
     if row.unsure:
-        lines += fact("Agent", "can't tell whether one still runs", width)
-    return lines + agents(row.agents, board.problem, width, now) + history(own_events(board, row.key), seen, width, now)
+        parts.append(fact("Agent", "can't tell whether one still runs", width))
+    return [*parts, *agents(row.agents, board.problem, width, now),
+            *history(own_events(board, row.key), seen, width, now, lights)]
 
 
-def done(row: DoneRow, board: Board, seen, width, now) -> List[Line]:
-    lines = [ends([(name(row), bold(TEXT))], [("done", bold(GREEN))], width)]
+def done(row: DoneRow, board: Board, seen, width, now, lights) -> List[Part]:
+    parts = [[ends([(name(row), bold(TEXT))], [("done", bold(MERGED))], width)]]
     unchecked = any(step is Step.SKIPPED for _, step in row.steps)
-    lines.append([(f"Merged into {row.into}{' without a check' if unchecked else ''}", YELLOW if unchecked else DIM)])
-    lines += [[], *flow(row.steps, base_name(row.into), width), []]
-    lines += fact("Branch", row.branch, width)
-    lines += fact("Base", row.into, width)
-    lines += fact("Commit", row.commit, width)
+    parts.append([[(f"Merged into {row.into}{' without a check' if unchecked else ''}",
+                    YELLOW if unchecked else DIM)]])
+    parts.append([[], *flow(row.steps, base_name(row.into), width), []])
+    parts.append(fact("Branch", row.branch, width))
+    parts.append(fact("Base", row.into, width))
+    parts.append(fact("Commit", row.commit, width))
     # Git has the time the check began, and none of when the merge landed
-    lines += fact("Merged", f"~{duration(now - row.time)} ago,{clock(row.time, now, about=True).replace('~', ' ~')}",
-                  width)
+    at = clock(row.time, now, about=True).replace("~", " ~")
+    parts.append(fact("Merged", f"~{duration(now - row.time)} ago,{at}", width))
     if row.elapsed is not None:
-        lines += fact("Took", f"~{duration(row.elapsed)} from the first agent on", width)
-    return lines + agents(row.agents, board.problem, width, now) + history(own_events(board, row.key), seen, width, now)
+        parts.append(fact("Took", f"~{duration(row.elapsed)} from the first agent on", width))
+    return [*parts, *agents(row.agents, board.problem, width, now),
+            *history(own_events(board, row.key), seen, width, now, lights)]
 
 
-def agent(item: Agent, board: Board, seen, width, now) -> List[Line]:
+def agent(item: Agent, board: Board, seen, width, now, lights) -> List[Part]:
     state, color = AGENTS[item.state]
-    lines = [ends([(agent_name(item), bold(TEXT))], [(state, bold(color))], width),
-             [("An agent that belongs to no task in progress", DIM)], []]
-    lines += fact("Kind", item.kind or "not known", width)
-    lines += fact("Model", item.model or "not known", width)
-    lines += fact("Branch", item.branch or "not known", width)
-    lines += fact("Last", agent_note(item, now) or "nothing yet", width)
+    parts = [[ends([(agent_name(item), bold(TEXT))], [(state, bold(color))], width)],
+             [[("An agent that belongs to no task in progress", DIM)], []]]
+    parts.append(fact("Kind", item.kind or "not known", width))
+    parts.append(fact("Model", item.model or "not known", width))
+    parts.append(fact("Branch", item.branch or "not known", width))
+    parts.append(fact("Last", agent_note(item, now) or "nothing yet", width))
     if item.started is not None:
-        lines += fact("Started", f"{duration(now - item.started)} ago; worked {agent_time(item, now)}", width)
-    return lines + history(own_events(board, agent_key(item)), seen, width, now)
+        parts.append(fact("Started", f"{duration(now - item.started)} ago; worked {agent_time(item, now)}", width))
+    return parts + history(own_events(board, agent_key(item)), seen, width, now, lights)
 
 
 def fact(label, text, width, style=TEXT) -> List[Line]:
@@ -110,36 +114,50 @@ def flow(steps: Steps, base, width) -> List[Line]:
     short = base if length([(base, "")]) <= most else base.rpartition("/")[2]
     labels = [*(label for label, _ in steps[:-1]), cut(short, max(most, len(states[-1].value)))]
     if most < len(states[-1].value):
-        return [[(text, TEXT)] for text in wrap(ARROW.join(f"{label}: {state.value}" for label, state in
-                                                           zip([*labels[:-1], base], states)), width)]
+        return flow_in_words(list(zip([*labels[:-1], base], states, STEPS)), width)
     lines: List[Line] = [[], [], [], []]
-    for at, (label, state) in enumerate(zip(labels, states)):
+    for at, (label, state, own) in enumerate(zip(labels, states, STEPS)):
         room = max(length([(label, "")]), len(state.value))
-        color = STEPS[state]
-        edge = color if state in (Step.ACTIVE, Step.FAILED, Step.DONE) else FRAME
+        style = step_style(state, own)
+        edge = style if state in (Step.ACTIVE, Step.FAILED, Step.DONE) else FRAME
         gap = " " * len(ARROW) if at else ""
         lines[0] += [(gap, TEXT), (f"╭{'─' * (room + 2)}╮", edge)]
         lines[1] += [(ARROW if at else "", DIM), ("│ ", edge),
-                     (cell(label, room), bold(TEXT) if state is Step.ACTIVE else TEXT), (" │", edge)]
-        lines[2] += [(gap, TEXT), ("│ ", edge), (cell(state.value, room), color), (" │", edge)]
+                     (cell(label, room), style), (" │", edge)]
+        lines[2] += [(gap, TEXT), ("│ ", edge), (cell(state.value, room), style), (" │", edge)]
         lines[3] += [(gap, TEXT), (f"╰{'─' * (room + 2)}╯", edge)]
     return lines
 
 
-def agents(items: Sequence[Agent], problem, width, now) -> List[Line]:
-    lines = [[], heading(f"Agents {len(items)}", width, "worked" if items else "")]
+def flow_in_words(steps, width) -> List[Line]:
+    """The steps where there isn't room for boxes"""
+    lines: List[Line] = [[]]
+    for label, state, own in steps:
+        first, *others = wrap(f"{label}: {state.value}", width - len(ARROW))
+        if lines[-1] and length([*lines[-1], (first, "")]) + 2 * len(ARROW) > width:
+            lines[-1].append((ARROW, DIM))
+            lines.append([])
+        elif lines[-1]:
+            lines[-1].append((ARROW, DIM))
+        lines[-1].append((first, step_style(state, own)))
+        lines += [[(text, step_style(state, own))] for text in others]
+    return lines
+
+
+def agents(items: Sequence[Agent], problem, width, now) -> List[Part]:
+    parts = [[[], heading(f"Agents {len(items)}", width, "worked" if items else "")]]
     if not items:
-        return [*lines, [(f"Can't read them: {problem}" if problem else "None seen on this machine",
-                          YELLOW if problem else DIM)]]
+        return [*parts, [[(f"Can't read them: {problem}" if problem else "None seen on this machine",
+                           YELLOW if problem else DIM)]]]
     kind_width = min(18, max(length([(item.kind or "agent", "")]) for item in items))
     for item in sorted(items, key=lambda item: -(item.started or 0)):
         state, color = AGENTS[item.state]
         end: Line = [(f"  {cut(item.model, 24)}" if item.model else "", DIM), (f"  {cell(state, 8)}", color),
                      (cell(agent_time(item, now), 7, right=True), DIM)]
         start: Line = [(f"{cell(item.kind or 'agent', kind_width)}  ", BLUE), (agent_name(item), TEXT)]
-        lines.append(ends(start, end, width))
-        lines.append(fill([(" " * (kind_width + 2), DIM), (agent_note(item, now), DIM)], width))
-    return lines
+        parts.append([ends(start, end, width),
+                      fill([(" " * (kind_width + 2), DIM), (agent_note(item, now), DIM)], width)])
+    return parts
 
 
 def own_events(board: Board, key) -> List[Event]:
@@ -147,8 +165,9 @@ def own_events(board: Board, key) -> List[Event]:
     return [event for event in board.events if key in (event.owner, f"agent:{event.agent}")]
 
 
-def history(items, seen, width, now) -> List[Line]:
-    lines = [[], heading("Events", width)]
+def history(items, seen, width, now, lights) -> List[Part]:
+    parts = [[[], heading("Events", width)]]
     if not items:
-        return [*lines, [("None yet", DIM)]]
-    return lines + [fill(event_line(event, now, event.key not in seen), width) for event in reversed(items)]
+        return [*parts, [[("None yet", DIM)]]]
+    return parts + [[event_line(event, now, event.key not in seen, width, lights.get(event.key))]
+                    for event in reversed(items)]

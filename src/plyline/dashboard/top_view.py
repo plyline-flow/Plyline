@@ -76,7 +76,7 @@ def message(title, paragraphs, width, height) -> List[Line]:
     """A page with nothing but text on it"""
     lines: List[Line] = [[], [(title, bold(TEXT))]]
     for text in paragraphs:
-        lines += [[], *([(line, DIM)] for line in wrap(text, max(1, min(width, 100) - 4)))]
+        lines += [[], *([(line, DIM)] for line in wrap(text, max(1, width - 4)))]
     page = [fill([("  ", TEXT), *line], width) for line in lines[:height]]
     return page + [fill([], width)] * (height - len(page))
 
