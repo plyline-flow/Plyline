@@ -1,9 +1,11 @@
 """wait --for-approval: stays until a person approves, without keeping any other task from merging"""
 import json
+import os
 import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from support import BASE, PYTHON, SRC, LockHolder, git, plyline_command, write
 from test_list_waits import ListCase
@@ -21,6 +23,11 @@ ASKS = r"needs approval for \d+[sm]: " + REASON
 FEWER_STILL = {"web/sum.test.js": None}
 # Longer than a few looks at the remote, which are half a second apart at least
 SOME_LOOKS = 2
+
+
+def looks_in(trace):
+    """How many times the wait that writes this git trace has looked at the remote"""
+    return trace.read_bytes().count(b"built-in: git ls-remote ")
 
 
 class ForApprovalCase(ListCase):
@@ -278,9 +285,9 @@ class ForApprovalTest(ForApprovalCase):
                                     stderr=subprocess.STDOUT)
             self.addCleanup(lambda: (wait.kill(), wait.wait()))
             self.until_phase("fewer", wait_state.APPROVAL)
-            began, looks = time.monotonic(), trace.read_bytes().count(b"built-in: git ls-remote ")
+            began, looks = time.monotonic(), looks_in(trace)
             time.sleep(SOME_LOOKS)
-            looks = trace.read_bytes().count(b"built-in: git ls-remote ") - looks
+            looks = looks_in(trace) - looks
             most = (time.monotonic() - began) / 0.5 + 1
             # A killed wait could leave a git behind that still writes the trace while the folder is removed
             self.assertExit(self.plyline(worktree, "drop"), 0)
@@ -398,8 +405,13 @@ class InterruptedTest(ForApprovalCase):
         worktree, first, digest = self.staying()
         pid = self.states()["fewer"].pid
         git(self.main, "config", "plyline.every", "3")
-        second = self.background(worktree, "--for-approval")
+        trace = self.tmp / "trace"
+        with mock.patch.dict(os.environ, {"GIT_TRACE": str(trace)}):
+            second = self.background(worktree, "--for-approval")
         self.assertIn("removes more tests", second.stdout.readline())
+        # It says what it waits for before it first reports its state, so only a later look comes after that
+        looks = looks_in(trace)
+        self.until(lambda: looks_in(trace) > looks, "the second wait never looked again")
         first.kill()
         first.wait()
         state = self.until_phase("fewer", wait_state.APPROVAL, other_than=pid)
