@@ -140,8 +140,10 @@ class ListWaitsTest(ListCase):
         self.assertAddsNothing("broken")
 
     def test_waiting_again_replaces_the_old_failure(self):
+        # A list that reads a lock while it is renewed can't name who holds it
+        git(self.main, "config", "plyline.turn", str(LONG))
         worktree = self.failed()
-        with LockHolder(self.store):
+        with LockHolder(self.store, renew=False):
             wait = self.background(worktree)
             self.until_phase("broken", wait_state.WAITING)
             self.assertAdds("broken", f"waited {AGE} for the lock, behind someone-else")
