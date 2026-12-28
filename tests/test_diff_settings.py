@@ -506,7 +506,8 @@ class SameReviewTest(PlylineTest):
                    "GIT_CONFIG_VALUE_0": elsewhere.as_posix(), "GIT_CONFIG_KEY_1": "core.splitIndex",
                    "GIT_CONFIG_VALUE_1": "true"}
         listed = set(git(self.main, "rev-parse", "--local-env-vars").split())
-        self.assertLessEqual(listed, set(variables) | set(counted))
+        # An older git lists one that it only sets for a git it starts itself, and that most commands refuse
+        self.assertLessEqual(listed - {"GIT_INTERNAL_SUPER_PREFIX"}, set(variables) | set(counted))
         cases = {name: {name: str(value)} for name, value in variables.items()}
         cases["GIT_CONFIG_COUNT"] = counted
         cases["GIT_ATTR_SOURCE"] = {"GIT_ATTR_SOURCE": old}
