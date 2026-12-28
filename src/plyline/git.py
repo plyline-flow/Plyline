@@ -11,6 +11,8 @@ from .errors import Stop
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 # rev-parse --path-format needs it; an older git prints the option back instead of failing, which garbles the path
 OLDEST = (2, 31)
+# Seconds a git that is told to stop gets for removing its lock files, before it is killed
+END_LIMIT = 5
 
 
 class GitError(Exception):
@@ -23,14 +25,34 @@ class Push(enum.Enum):
     FAILED = "failed"  # the remote couldn't be reached; whether anything changed is unknown
 
 
+def _end(process):
+    process.terminate()
+    try:
+        process.wait(END_LIMIT)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        process.kill()
+
+
 class Git:
-    def __init__(self, cwd, remote="origin"):
+    def __init__(self, cwd, remote="origin", options=(), inherited=()):
         self.cwd = str(cwd)
         self.remote = remote
+        self.options = options  # what each git gets before its command, such as -c and a setting
+        self.inherited = inherited  # file descriptors that each git, and whatever it starts, keeps open
 
     def run(self, *args, check=True, env=None):
-        result = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True,
-                                env={**os.environ, **env} if env else None)
+        with subprocess.Popen(["git", *self.options, *args], cwd=self.cwd, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, env={**os.environ, **env} if env else None,
+                              pass_fds=self.inherited) as process:
+            try:
+                out, err = process.communicate()
+            except BaseException:
+                # subprocess.run would kill git here, and a killed git leaves its lock files behind
+                _end(process)
+                raise
+        result = subprocess.CompletedProcess(process.args, process.returncode, out, err)
         if check and result.returncode:
             raise GitError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
         return result
