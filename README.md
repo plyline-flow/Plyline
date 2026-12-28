@@ -70,7 +70,7 @@ The integration branch only ever receives merges that passed the checks on top o
 
 ## Install
 
-Python 3.9 or later and git 2.31 or later. Plyline needs no other Python packages. CI tests it on Linux and Windows, but not on macOS yet. With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
+Python 3.9 or later and git 2.31 or later. Plyline needs no other Python packages, except for `plyline dashboard`. CI tests it on Linux and Windows, but not on macOS yet. With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
 
 ```bash
 uv tool install plyline    # or: pipx install plyline

@@ -81,6 +81,11 @@ def build_parser():
     send.add_argument("--into", help="the branch it goes to, instead of the remote's default branch")
     send.add_argument("--since", help="list from this commit instead of where the base forked from --into")
     send.add_argument("--until", help="list up to and including this commit instead of up to the tip")
+
+    board = commands.add_parser("dashboard", help="watch the tasks on a full-screen board; needs plyline[dashboard]")
+    board.add_argument("--base", action="append", default=[],
+                       help="the integration branch, instead of plyline.base; repeat for more")
+    board.add_argument("--into", help="the branch it goes to, instead of the remote's default branch")
     return parser
 
 
@@ -158,6 +163,26 @@ def check_base(git: Git, base):
     print(f"\nWarning: {base} doesn't exist on {git.remote}, and plyline start needs it; {create}")
 
 
+def dashboard(git: Git, bases):
+    try:
+        from .dashboard.screen import Dashboard
+    except ModuleNotFoundError as error:
+        # Anything else missing is a broken install, which the extra wouldn't fix
+        if error.name != "textual":
+            raise
+        raise Stop(FAILED, "plyline dashboard needs Textual, which comes with the dashboard extra. Install it with"
+                           " whichever installed plyline:\n"
+                           '  uv tool install "plyline[dashboard]"\n'
+                           '  pipx install --force "plyline[dashboard]"')
+    if not sys.stdout.isatty():
+        raise Stop(FAILED, "plyline dashboard needs a terminal to draw on, and stdout isn't one; for the tasks as"
+                           " text, run plyline list")
+    app = Dashboard(bases, (git.main_checkout() or Path(git.common_dir())).name)
+    app.run()
+    # Textual prints what went wrong itself when the app crashes, and returns as if it had been closed
+    return FAILED if app.return_code else 0
+
+
 def main(argv=None):
     # Agents often read plyline wait from one pipe or log in the background: a block-buffered stdout would hold back
     # each step until the end, after the stderr it led to, and leave a long wait looking silent
@@ -198,6 +223,8 @@ def main(argv=None):
             hook.check(git, settings)
         elif args.command == "deliver":
             deliver.deliver(git, settings, args.base or settings.base, args.since, args.into, args.until)
+        elif args.command == "dashboard":
+            return dashboard(git, args.base or [settings.base])
         return 0
     except Stop as stop:
         print(stop.message, file=sys.stderr if stop.code else sys.stdout)

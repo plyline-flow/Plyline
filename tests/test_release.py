@@ -108,6 +108,24 @@ class InstalledProblemsTest(unittest.TestCase):
         self.assertIn("rules.md", problems[0])
 
 
+class DashboardProblemsTest(unittest.TestCase):
+    HINT = 'plyline dashboard needs Textual. Install it with: uv tool install "plyline[dashboard]"\n'
+
+    def test_ending_with_8_and_how_to_install_it_passes(self):
+        self.assertEqual(checks.dashboard_problems(8, self.HINT), [])
+
+    def test_another_exit_code_is_a_problem(self):
+        problems = checks.dashboard_problems(1, self.HINT)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("exited with 1", problems[0])
+
+    def test_8_for_another_reason_is_a_problem(self):
+        # A wheel that depended on Textual would end with 8 too, for want of a terminal
+        problems = checks.dashboard_problems(8, "plyline dashboard needs a terminal\n")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("needs a terminal", problems[0])
+
+
 class FailuresTest(unittest.TestCase):
     def test_failed_and_errored_tests_are_listed_from_unittest_output(self):
         output = ("..F.E\n======\nFAIL: test_a (test_wait.WaitTest.test_a)\n------\nTraceback\n"

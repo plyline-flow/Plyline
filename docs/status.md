@@ -2,13 +2,14 @@
 
 Part of the [Plyline](../README.md) docs.
 
-Early. The `plyline` command is tested with real git: each test sets up a bare repo as the remote, or a repo with `plyline.remote` set to `.`, and runs the commands in clones and worktrees of it, nothing on the network. CI runs the tests on Ubuntu with Python 3.9 and git 2.31, the oldest versions supported, and on Windows with a recent git, split by `tests/shard.py` into shares that run in parallel, then installs the package and runs `plyline rules`. The flow has also run against a test repo on GitHub and on GitLab CE 18.5.
+Early. The `plyline` command is tested with real git: each test sets up a bare repo as the remote, or a repo with `plyline.remote` set to `.`, and runs the commands in clones and worktrees of it, nothing on the network. CI runs the tests on Ubuntu with Python 3.9 and git 2.31, the oldest versions supported, and on Windows with a recent git, split by `tests/shard.py` into shares that run in parallel, then installs the package and runs `plyline rules`. These run without Textual; the tests in `tests_dashboard/` run last, on both systems, once the `dashboard` extra is installed. The flow has also run against a test repo on GitHub and on GitLab CE 18.5.
 
 To try the flow with a few agents, use [`playground/`](../playground/).
 
 ```bash
 python3 -m unittest discover -s tests        # tests of the plyline command; need git, don't touch the network
 python3 -m unittest discover -s playground   # playground tests
+python3 -m unittest discover -s tests_dashboard   # tests of plyline dashboard; need a Python with textual installed
 ```
 
 In this repo `plyline wait` hands each merge to CI, as [CI as a check](ci.md) describes. It needs the [GitHub CLI](https://cli.github.com/) (`gh`), logged in:
