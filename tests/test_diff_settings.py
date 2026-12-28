@@ -128,10 +128,10 @@ class DiffSettingsTest(PlylineTest):
 
     def test_a_lost_test_needs_a_person_in_a_file_that_gains_a_nul(self):
         tests = "".join(f'it("{name}", () => {{\n  expect(f()).toBe("{name}")\n}})\n\n' for name in ("a", "b", "c"))
-        self.seed({"nul.test.js": tests})
+        self.seed({"zero.test.js": tests})
         one, two, _ = tests.split("\n\n", 2)
-        self.assertPersonNeeded(self.change({"nul.test.js": f"// \0\n{one}\n\n{two}\n"}), "nul.test.js: c",
-                                {"nul.test.js": f"// \0\n{one}\n"})
+        self.assertPersonNeeded(self.change({"zero.test.js": f"// \0\n{one}\n\n{two}\n"}), "zero.test.js: c",
+                                {"zero.test.js": f"// \0\n{one}\n"})
 
     def test_a_risky_path_needs_a_reason_from_a_subfolder_too(self):
         git(self.main, "config", "plyline.riskPath", "lib.py")
