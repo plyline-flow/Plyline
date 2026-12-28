@@ -4,7 +4,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from support import BASE, PlylineTest, git, identify, write
+from support import BASE, LockHolder, PlylineTest, git, identify, write
 
 
 class TasksTest(PlylineTest):
@@ -264,6 +264,15 @@ class TasksTest(PlylineTest):
 
     def test_list_says_when_nothing_is_in_progress(self):
         self.assertExit(self.plyline(self.main, "list"), 0, "nothing in progress")
+
+    def test_list_shows_who_is_merging_into_which_base_after_the_tasks(self):
+        self.start("feat/search")
+        with LockHolder(self.store, renew=False):
+            listed = self.plyline(self.main, "list")
+        self.assertExit(listed, 0)
+        self.assertEqual(listed.out.splitlines(), [
+            f"[in progress] feat/search -> {BASE} | Task feat/search | scope of feat/search | started | idle 0m",
+            f"[merging] someone-else into {BASE}"])
 
     def test_list_with_a_branch_shows_each_update_of_its_record_oldest_first(self):
         worktree = self.start("feat/search")
