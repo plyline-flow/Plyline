@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import BASE, PYTHON, SRC, Result, git, plyline_command, write
+from support import BASE, PYTHON, SEED, SRC, Result, git, identify, plyline_command, write
 from test_wait_state import A, B, LONG, StateCase
 
 from plyline import gate as gates  # noqa: E402
@@ -30,7 +30,7 @@ class GateLocksTest(StateCase):
         self.in_checkout = self.tmp / "in_checkout"
         self.go = self.tmp / "go"
         self.addCleanup(self.let_go)
-        # There from when a wait starts git in the gate until git has done all it was started for
+        # There from when a wait begins to use the gate until its checks passed or the merge turned out to conflict
         self.mark = self.common / "plyline" / f"git-{self.gate.name}.lock"
         self.left = self.common / "worktrees" / self.gate.name
 
@@ -46,23 +46,24 @@ class GateLocksTest(StateCase):
     def holding_command(self):
         """For the shell git starts filters and hooks in: runs until let_go() is called"""
         script = self.tmp / "hold.py"
-        script.write_text("import os, sys, time\n"
-                          f"open({str(self.in_checkout)!r}, 'w').close()\n"
-                          f"end = time.monotonic() + {2 * LONG}\n"
-                          f"while not os.path.exists({str(self.go)!r}) and time.monotonic() < end:\n"
-                          "    time.sleep(0.05)\n"
+        script.write_text(f"import sys\nopen({str(self.in_checkout)!r}, 'w').close()\n{self.staying_until(self.go)}"
                           "sys.stdout.buffer.write(sys.stdin.buffer.read())\n")
         return f'"{Path(PYTHON).as_posix()}" "{script.as_posix()}"'
+
+    def staying_until(self, file):
+        """Python code that waits for the file, but never outlasts the folder of this test"""
+        return ("import os, time\n"
+                f"end = time.monotonic() + {4 * LONG}\n"
+                f"while (os.path.exists({str(self.tmp)!r}) and not os.path.exists({str(file)!r})\n"
+                "       and time.monotonic() < end):\n"
+                "    time.sleep(0.05)\n")
 
     def leave_a_daemon(self):
         """Makes the next checkout in any worktree start a process that stays, and then last until let_go()"""
         leave = self.tmp / "leave"
         self.addCleanup(leave.write_text, "")
         daemon = self.tmp / "daemon.py"
-        daemon.write_text("import os, time\n"
-                          f"end = time.monotonic() + {4 * LONG}\n"
-                          f"while not os.path.exists({str(leave)!r}) and time.monotonic() < end:\n"
-                          "    time.sleep(0.05)\n")
+        daemon.write_text(self.staying_until(leave))
         hook = self.common / "hooks" / "post-checkout"
         hook.write_text(f"#!/bin/sh\nmkdir '{self.tmp / 'hooked'}' 2>/dev/null || exit 0\n"
                         f"'{PYTHON}' '{daemon}' </dev/null >/dev/null 2>&1 &\n"
@@ -131,6 +132,19 @@ class GateLocksTest(StateCase):
         self.let_go()
         out, _ = following.communicate(timeout=LONG)
         self.assertEqual(following.returncode, 0, out)
+
+    @unittest.skipIf(sys.platform == "win32", KILLS)
+    def test_a_gate_still_being_made_after_the_limit_ends_the_wait_and_names_the_file_to_delete(self):
+        worktree = self.start("held", B)
+        self.hold_checkouts()
+        wait = self.wait_until_in_checkout(worktree)
+        wait.terminate()
+        self.assertEqual(wait.wait(timeout=LONG), 143)
+        self.assertExit(self.wait_with_a_short_limit(worktree), 8, str(self.mark))
+        self.assertTrue(self.mark.exists())
+        self.assertFalse(self.gate.exists())
+        self.let_go()
+        self.assertMerges(worktree)
 
     def assertWaitsForTheGitOfAKilledWait(self, worktree):
         wait = self.wait_until_in_checkout(worktree)
@@ -234,6 +248,125 @@ class GateLocksTest(StateCase):
         worktree = self.task_in_a_used_gate()
         (self.left / "index").write_bytes(b"\0" * 4096)
         self.assertFailsOnceThenMerges(worktree, "index file corrupt")
+
+    def test_the_mark_goes_once_the_checks_passed(self):
+        self.hold_checks()
+        worktree = self.start("checked", B)
+        wait = self.background(worktree)
+        log = self.common / "plyline" / "logs" / "checked-check2.log"
+        self.until(log.exists, "the held check never started")
+        self.assertTrue(self.mark.exists())
+        self.let_go()
+        out, _ = wait.communicate(timeout=LONG)
+        self.assertEqual(wait.returncode, 0, out)
+        self.assertFalse(self.mark.exists())
+
+    def test_a_merge_without_checks_leaves_no_mark(self):
+        git(self.main, "config", "--replace-all", "plyline.check", "none")
+        self.assertExit(self.plyline(self.start("unchecked", B), "wait"), 0)
+        self.assertFalse(self.mark.exists())
+
+    def use_check(self, name, code):
+        script = self.tmp / name
+        script.write_text(code)
+        git(self.main, "config", "--replace-all", "plyline.check", f'"{PYTHON}" "{script}"')
+
+    def test_a_lock_of_the_checks_own_git_is_removed_after_the_wait_was_stopped(self):
+        worktree = self.task_in_a_used_gate()
+        self.use_check("adds.py", "import os, subprocess\n"
+                                  f"if not os.path.exists({str(self.in_checkout)!r}):\n"
+                                  "    open('.gitattributes', 'w').write('z.txt filter=held\\n')\n"
+                                  "    open('z.txt', 'w').close()\n"
+                                  f"    clean = 'filter.held.clean=' + {self.holding_command()!r}\n"
+                                  "    subprocess.run(['git', '-c', clean, 'add', 'z.txt'], check=True)\n")
+        self.wait_until_in_checkout(worktree).terminate()
+        self.assertStoppedThenMerges(worktree)
+
+    def assertStoppedThenMerges(self, worktree):
+        """Once the wait that was just told to stop, and with it its check, has ended"""
+        self.until(lambda: not self.states()["held"].running, "the stopped wait still runs")
+        # Where that is a kill, the guard ends the check a moment later
+        time.sleep(1)
+        self.assertEqual([path.name for path in self.locks()], ["index.lock"])
+        self.let_go()
+        self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
+        self.assertEqual(self.locks(), [])
+
+    def task_whose_submodule_update_was_cut_short(self):
+        """The wait was told to stop when git had written part of the files of the submodule's new commit"""
+        config = self.tmp / "gitconfig"
+        for key, value in {"protocol.file.allow": "always", "filter.held.smudge": self.holding_command()}.items():
+            git(self.tmp, "config", "--file", str(config), key, value)
+        environ = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)})
+        environ.start()
+        self.addCleanup(environ.stop)
+        library, other = self.tmp / "library", self.clone("other")
+        git(self.tmp, "init", "-q", str(library))
+        identify(library)
+        write(library, {"a.txt": "1\n", "z.txt": "1\n"}, "first")
+        git(other, "switch", "-q", BASE)
+        git(other, "submodule", "--quiet", "add", str(library), "lib")
+        git(other, "commit", "-q", "-m", "pin the first")
+        git(other, "push", "-q", "origin", BASE)
+        git(self.main, "config", "--replace-all", "plyline.check", "git submodule update --init")
+        self.let_go()
+        worktree = self.task_in_a_used_gate()
+        # git writes a.txt and b.txt, then stays at z.txt
+        write(library, {**{f"{name}.txt": "2\n" for name in "abz"}, ".gitattributes": "z.txt filter=held\n"}, "second")
+        git(other, "pull", "-q", "origin", BASE)
+        git(other / "lib", "pull", "-q")
+        git(other, "commit", "-q", "-a", "-m", "pin the second")
+        git(other, "push", "-q", "origin", BASE)
+        self.in_checkout.unlink()  # from the clone's own pull
+        self.go.unlink()
+        self.wait_until_in_git(worktree).terminate()
+        return worktree
+
+    def test_a_submodule_update_cut_short_in_the_check_goes_through_in_the_next_one(self):
+        worktree = self.task_whose_submodule_update_was_cut_short()
+        self.assertStoppedThenMerges(worktree)
+        self.assertEqual([(self.gate / "lib" / f"{name}.txt").read_text() for name in "abz"], ["2\n"] * 3)
+
+    def test_cleaning_up_a_submodule_can_be_cut_short_too(self):
+        worktree = self.task_whose_submodule_update_was_cut_short()
+        self.until(lambda: not self.states()["held"].running, "the stopped wait still runs")
+        time.sleep(1)  # where that was a kill, the guard ends the check a moment later
+        run, base = plyline_git.Git.run, git(self.main, "rev-parse", f"origin/{BASE}")
+
+        def stopped_in_the_submodule(self, *args, **options):
+            if "modules" in Path(self.cwd).parts:
+                raise SystemExit(143)
+            return run(self, *args, **options)
+        with mock.patch.object(plyline_git.Git, "run", stopped_in_the_submodule), self.assertRaises(SystemExit), \
+                gates.Gate(plyline_git.Git(self.main), BASE) as gate:
+            gate.merge(base, base, "never made")
+        self.let_go()
+        self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
+        self.assertEqual(self.locks(), [])
+
+    def test_a_lock_that_a_failed_check_left_is_removed_by_the_next_wait(self):
+        worktree = self.task_in_a_used_gate()
+        lock = self.left / "index.lock"
+        self.use_check("fails_once.py", "import os\n"
+                                        f"if not os.path.exists({str(self.in_checkout)!r}):\n"
+                                        f"    open({str(self.in_checkout)!r}, 'w').close()\n"
+                                        f"    open({str(lock)!r}, 'w').close()\n"
+                                        "    raise SystemExit(1)\n")
+        self.assertExit(self.plyline(worktree, "wait"), 2)
+        self.assertTrue(lock.exists())
+        self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
+        self.assertEqual(self.locks(), [])
+
+    def test_cleaning_up_writes_no_file_again_that_was_fine(self):
+        worktree = self.task_in_a_used_gate()
+        files = [self.gate / name for name in SEED]
+        for path in files:
+            os.utime(path, (1, 1))
+        git(self.gate, "status")  # git takes these times into its index
+        self.mark.write_text("")
+        (self.left / "index.lock").write_text("")
+        self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
+        self.assertEqual({path.name: path.stat().st_mtime for path in files}, {path.name: 1 for path in files})
 
     def test_a_conflict_leaves_nothing_for_the_next_wait_to_clean_up(self):
         first, second = (self.start(name, {"lib.py": f"{name} = 1\n"}) for name in ("first", "second"))
