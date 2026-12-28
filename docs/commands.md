@@ -14,6 +14,7 @@ plyline status "writing tests"                     # in the worktree: update the
 plyline status --risk "1a2b3c4d why"               # in the worktree: the reason wait asked for
 plyline wait                                       # in the worktree: merge once the checks pass
 plyline wait --head 4f2c9ab                        # the same, but merge only this commit
+plyline wait --for-approval                        # the same, but stay until a person approves lost tests
 plyline drop                                       # in the worktree: give the task up
 plyline approve feat/search                        # a person, at a terminal: approve lost tests
 plyline approve feat/search --digest 3f2a9c1d      # an agent: record the approval its person gave in the conversation
@@ -37,7 +38,7 @@ A task's line gets one more field at the end when its last `plyline wait` left s
 | `last wait failed 6m ago: check failed: make test; log: <path>` | Its last `wait` ended without merging. The log is there only when a check failed |
 | `plyline wait was killed during the check, which began 6m ago` | Its last `wait` was killed before it could say why it ended. The time is when its check began |
 | `plyline wait was killed while waiting for the lock, since 2s ago` | The same for a `wait` killed in the queue. The time is when it began to wait for the lock |
-| `needs approval for 8m: removes more tests than it adds (removed 1, added 0)` | Its last `wait` ended for want of an approval, or its agent reported `waiting: approval` after another failure. An approval or another `wait` clears it |
+| `needs approval for 8m: removes more tests than it adds (removed 1, added 0)` | Its last `wait` ended for want of an approval, its `wait --for-approval` stays for one or was stopped while it did, or its agent reported `waiting: approval` after another failure. An approval or another `wait` clears it |
 
 A new commit or another `wait` clears a failure. When the `wait` ended before it read the remote, for example because `--head` named another commit than the worktree is at, a new commit doesn't clear it and only another `wait` does.
 
@@ -59,7 +60,7 @@ The first `plyline init` also installs a `pre-commit` hook in the clone's `.git/
 
 1. Ends with 8 if tracked files in the worktree have changes that aren't committed, since only commits are merged. Untracked files are listed and left out of the merge.
 2. Pushes what the worktree committed and didn't push yet.
-3. Looks at what the task itself changes and asks for a reason or an approval when it needs one; see [Reasons and approvals](#reasons-and-approvals).
+3. Looks at what the task itself changes and asks for a reason or an approval when it needs one; see [Reasons and approvals](#reasons-and-approvals). With `--for-approval` it stays here until a person approves; see [Staying until a person approves](#staying-until-a-person-approves).
 4. Waits for the integration branch's lock, looking every `plyline.every` seconds.
 5. With the lock, merges the task with the latest integration branch without running the repo's git hooks, runs the checks on the merge, and pushes that merge commit to the integration branch. The same push deletes the lock, the task's branch, its record and its approval, and goes through only if none of them changed since they were read. If something did change, the task queues again.
 
@@ -78,6 +79,21 @@ Once the commit has merged, the same command ends with 0 and says so, as long as
 
 When `wait --head` ends without merging, what the agent does next depends on whether that takes a new commit. After a flaky test, a reason or an approval, it runs the same command again; after a timeout it tells the person first. After a fix, a resolved conflict or any other new commit, it tests and pushes, tells the person who gave it the task the new commit, and stops until they release that one. When `wait` stopped because it found another commit, the agent tells the person both commits and stops.
 
+### Staying until a person approves
+
+Without `--for-approval`, `wait` ends with 10 when a person has to approve the task, and somebody has to run it again after they did. `plyline wait --for-approval` stays instead and merges the task once the approval is there, whether you gave it at a terminal or the agent recorded it with `--digest`. The 10 message tells the agent to show you the list first and then to run this in the background. A tool that wakes its agent when a background command ends, such as Claude Code, then brings the agent back once the task has merged. The option goes together with `--head`.
+
+While it stays:
+
+- It holds no lock, so other tasks merge as usual, and the time doesn't count towards `plyline.timeout`. Once you approve, it queues for the lock like any other `wait`.
+- `plyline list` and `plyline dashboard` keep showing that the task needs an approval, also when the command was stopped or killed. After the approval, a stopped one has to be run again.
+- It looks at the remote every `plyline.every` seconds, at least half a second apart, and keeps trying for as long as the remote is out of reach.
+- It goes by what the task's branch holds now. When a new commit changes the tests again, an approval of the earlier changes doesn't count, and the command ends with 11 until the new changes have a reason. A commit that leaves nothing to approve merges without one, so an agent whose changes you turned down ends the command before it reworks them.
+- It keeps the settings it started with, `plyline.check` among them; a change applies once the command is run again.
+- It ends with 8 and says why when the task was dropped, even if another task has its name by then, or when its branch, record or worktree is gone. When another `wait` merged the task meanwhile, it ends with 0.
+
+A missing reason ends it with 11 at once, as without the option.
+
 ### Exit codes
 
 | Code | Meaning | What the agent does |
@@ -87,7 +103,7 @@ When `wait --head` ends without merging, what the agent does next depends on whe
 | 4 | Timed out after `plyline.timeout` | Tells the person |
 | 5 | The branch conflicts with the integration branch. Plyline printed the files that conflict and [the newer merges that touch them](#newer-merges) | Merges the integration branch into its own, resolves, tests, pushes and waits again |
 | 8 | Plyline couldn't go on; the message says why, such as a branch that isn't a registered task, uncommitted changes, commits on the remote branch the worktree lacks, another commit than `--head` names, a push of the task's commits the remote refused (its reason follows), a merge that failed without a conflict (git's output follows), a shallow clone, a git older than 2.31, no check set, a check that can't run as written, or an integration branch the remote protects from pushes | Fixes what the message names, or tries once more and then tells the person. For a check that can't run as written, asks the person to correct it with `plyline init --check` and leaves the setting and its own code alone. When `--head` names another commit, tells the person both commits and stops |
-| 10 | The task loses tests, adds markers that skip tests, or leaves hollow tests (empty test bodies or tautological boolean assertions), and no person approved that. While `plyline.selfApprove` is true, the reason asked for with 11 stands for lost tests and skip markers, but hollow tests still stop here for a person | Undoes it, or asks the person to approve |
+| 10 | The task loses tests, adds markers that skip tests, or leaves hollow tests (empty test bodies or tautological boolean assertions), and no person approved that. While `plyline.selfApprove` is true, the reason asked for with 11 stands for lost tests and skip markers, but hollow tests still stop here for a person. With `--for-approval`, `wait` stays until a person approves instead | Undoes it, or asks the person to approve and runs `plyline wait --for-approval` in the background |
 | 11 | The task changes risky files and its record has no reason for that | Undoes it, or writes the reason |
 
 The other commands end with 0 when they did what they were asked, 1 when the request can't be done, such as a branch name already taken, a `--check` that `init` can't accept, no task registered for the branch or, for `start`, an integration branch that doesn't exist, and 8 when Plyline itself failed or can't reach the remote. `plyline wait` ends with what the agent does next for its exit code, with the branch, worktree and commands filled in, so `plyline rules` doesn't list the codes.
@@ -113,7 +129,7 @@ Also merged into plyline/beta since your branch last had it:
 Before it waits for the lock, `plyline wait` looks at what the task itself changes. An agent can turn its own task green by changing the tests or the files the checks run, so these changes go on record, and the plainest of them wait for a person.
 
 - Changes to the risky paths, to repo files a check command names (such as `scripts/gate.sh` in `bash scripts/gate.sh`), and test files that lose lines need a reason. The agent writes it with `plyline status --risk "<digest> <reason>"`, where the digest covers exactly those changes; `wait` ends with 11 until it does. When the task also needs a person's approval (next point), the 11 message lists the tests and prints the approve commands, so the agent can write the reason and ask you in the same turn. A `-diff` or `binary` in `.gitattributes` doesn't exempt a test file: a text snapshot marked so needs a reason too when it loses lines, while files that are binary by their content, such as images, don't. Folders a command names, such as `tests` in `-s tests`, don't count. Files a script reads without the command naming them aren't found either: add them to `plyline.riskPath`.
-- A task that removes more tests than it adds, adds a marker that skips tests or runs only some, or leaves hollow tests (empty test bodies such as `pass` / `...` / `{}`, or tautological boolean assertions such as `assert True` / `expect(true).toBe(true)`) needs a person's approval as well; `wait` ends with 10 until then. `wait` lists the tests lost, markers added and hollow tests, and the agent passes them on to you. Next to the tests lost it lists the tests added in the same files, and says when a file adds as many as it removes, since those may be renames; the 11 message shows the same lists whenever the task loses tests. Approve in either of two ways:
+- A task that removes more tests than it adds, adds a marker that skips tests or runs only some, or leaves hollow tests (empty test bodies such as `pass` / `...` / `{}`, or tautological boolean assertions such as `assert True` / `expect(true).toBe(true)`) needs a person's approval as well; `wait` ends with 10 until then, or with [`--for-approval`](#staying-until-a-person-approves) stays until you approve. `wait` lists the tests lost, markers added and hollow tests, and the agent passes them on to you. Next to the tests lost it lists the tests added in the same files, and says when a file adds as many as it removes, since those may be renames; the 11 message shows the same lists whenever the task loses tests. Approve in either of two ways:
   - Tell the agent in the conversation. It runs `plyline approve <branch> --digest <digest>` with the digest `wait` printed, which records your yes for exactly the changes you were shown: if the task changes them again, the digest no longer matches and nothing is recorded. The merge commit and `plyline deliver` mark such an approval `relayed by an agent`.
   - Run `plyline approve <branch>` at a terminal yourself: it lists the same changes and asks for a yes. Without `--digest` it refuses to run without a terminal and ends with 1.
 
@@ -207,9 +223,9 @@ Settings live in git config, so they stay out of the repo's files. Set a value f
 | `plyline.updateCheck` | `true` | `false` stops `list` and `start` from looking on PyPI for a newer Plyline, for when you pin a version |
 | `plyline.remote` | `origin` | Where the refs live; `.` keeps everything in this repo, for agents in worktrees of one clone |
 | `plyline.turn` | `60` | Seconds a lock may go unrenewed before its holder counts as gone |
-| `plyline.every` | `10` | Seconds between looks at a lock someone else holds, and between those of `plyline dashboard` at the remote |
+| `plyline.every` | `10` | Seconds between looks at a lock someone else holds, for an approval, and between those of `plyline dashboard` at the remote |
 | `plyline.stale` | `2h` | Idle time after which `list` and `dashboard` mark a task stalled |
-| `plyline.timeout` | `90m` | How long `wait` waits at most |
+| `plyline.timeout` | `90m` | How long `wait` waits at most, without the time `--for-approval` stays for an approval |
 
 Durations take `s`, `m` or `h`; a bare number is seconds.
 

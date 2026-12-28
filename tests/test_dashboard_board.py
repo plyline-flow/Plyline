@@ -43,8 +43,8 @@ def held(holder="feat/login", acquired=ago(3 * MINUTE), renewed=ago(10), name=BA
 
 
 def wait(phase=ENDED, code=None, branch="feat/login", head="aaa", since=ago(5 * MINUTE), reason=None, running=False,
-         log=None):
-    return State(branch, BASE, head, phase, since, 42, code, reason, log, running)
+         log=None, refused=None):
+    return State(branch, BASE, head, phase, since, 42, code, reason, log, running, refused)
 
 
 def agent(name="a1", branch="feat/login", state=AgentState.RUNNING, started=ago(30 * MINUTE), active=ago(5),

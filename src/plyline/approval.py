@@ -147,7 +147,7 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
                          f"{listing(tests)}\n"
                          f"{undo} Otherwise, once the person who gave you the task approves it in the conversation,"
                          f" record their approval with:\n"
-                         f"{approve_commands(branch, review.approval_digest)}\nThen run plyline wait again",
+                         f"{approve_commands(branch, review.approval_digest)}",
                          review.approval_digest, approved_sha)
     who = git.out("log", "-1", "--format=%an", approved_sha)
     relayed = f" {RELAYED}" if RELAYED in git.message(approved_sha).splitlines() else ""

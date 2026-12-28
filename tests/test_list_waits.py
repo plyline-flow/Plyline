@@ -555,7 +555,9 @@ class SameAsDashboardTest(ListCase):
                      (None, made.Approval("p1", None), made.Approval("p1", ago(300)), made.Approval("p1", ago(30))))]
         states = [None, *(made.wait(made.ENDED, code, since=ago(300) + 0.5) for code in (1, 2, 5, 10, 130)),
                   *(made.wait(phase, running=running, since=ago(300) + 0.5)
-                    for phase in (made.WAITING, made.CHECKING) for running in (True, False))]
+                    for phase in (made.WAITING, made.CHECKING) for running in (True, False)),
+                  *(made.wait(wait_state.APPROVAL, running=running, since=ago(300) + 0.5, refused=refused)
+                    for running in (True, False) for refused in (None, "p1"))]
         locks = [(), *((made.held(holder, acquired=acquired),) for holder, acquired in
                        ((None, None), ("feat/login", ago(500)), ("feat/login", ago(300)), ("feat/login", ago(10)),
                         ("feat/search", ago(500))))]
@@ -565,7 +567,9 @@ class SameAsDashboardTest(ListCase):
             row = made.build([task], waits, locks=held, read_at=read_at).tasks[0]
             stages.add(row.stage)
             known = made.Overview([task], [], list(held), [])
-            lock = wait_status.current_locks(known, {state.branch: state for state in waits}, read_at).get(task.base)
+            current = wait_status.current_states([task], waits)
+            state = current.get(task.branch)
+            lock = wait_status.current_locks(known, current, read_at).get(task.base)
             self.assertSame(row, wait_status.told(task, state, lock, read_at, made.NOW), state)
         self.assertEqual(stages, {Stage.APPROVAL, Stage.FAILED, Stage.QUEUED, Stage.CHECKING, Stage.IDLE})
 

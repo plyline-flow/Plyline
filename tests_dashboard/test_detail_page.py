@@ -19,7 +19,7 @@ class DetailTest(unittest.IsolatedAsyncioTestCase):
         lines = await self.opened(tasks=[task(title="登入", status="trying the new form")], agents=[
             agent(), agent("r", description="Review 登入", kind="senior", model="model-b", started=ago(2 * MINUTE))])
         text = "\n".join(lines)
-        self.assertRegex(lines[2], r"登入 +review ")
+        self.assertRegex(lines[2], r"\[登入\] +review ")
         self.assertRegex(text, r"│ code   │ -> │ review │ -> │ lock +│ -> │ check +│ -> │ plyline/beta │")
         self.assertRegex(text, r"│ active │    │ active │    │ pending │")
         for says in ("Branch    feat/login", f"Base      {BASE}", "Status    trying the new form", "Commit    aaa",

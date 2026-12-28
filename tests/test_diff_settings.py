@@ -553,15 +553,12 @@ class SameReviewTest(PlylineTest):
             with self.subTest(kind):
                 self.assertEqual(counts[0], counts[1])
 
-    def test_a_file_reads_the_same_beside_another_with_the_same_content(self):
-        shown, other = "tests/a.dat", "tests/b.bin"
-        before, after = b"\0a\nb\n", b"\0a\n"
-        old, new = self.changed({".gitattributes": "*.dat diff\n", shown: before, other: before},
-                                {shown: after, other: after})
-        there = Git(self.main)
-        alone = {path: change for name in (shown, other) for path, change in risk.own_changes(there, old, new, [name])}
-        self.assertEqual(alone[shown], "-b")
-        self.assertEqual(dict(risk.own_changes(there, old, new, [shown, other])), alone)
+    def test_a_file_git_compares_is_not_too_large_for_another_with_the_same_content(self):
+        before, after = TESTS + "# more\n" * 200, DROP_THREE + "# more\n" * 200
+        old, new = self.changed({".gitattributes": "test_a.py diff\n", "test_a.py": before, "test_b.py": before},
+                                {"test_a.py": after, "test_b.py": after})
+        with mock.patch.object(changes, "TOO_LARGE", 1000):
+            self.assertEqual([path for path, _ in self.review(old, new).tests.markers], ["test_b.py"])
 
     def test_a_digest_covers_a_file_that_becomes_a_folder_or_a_link(self):
         # Paths under which the files in such a folder don't count for themselves

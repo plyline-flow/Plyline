@@ -97,13 +97,14 @@ class WalkTest(unittest.IsolatedAsyncioTestCase, PlylineTest):
         worktree = self.start("feat/cart", {"cart.py": "a = 1\n"}, title="購物車")
         app = self.open()
         async with app.run_test(size=(100, 30)) as pilot:
-            await self.sees(pilot, r"idle +購物車", "0 agents running")
+            await self.sees(pilot, r"idle +\[購物車\]", "0 agents running")
             self.agent("a1", worktree, "Build the cart")
             # On Windows nobody can tell whether it runs, which the question mark says
-            await self.sees(pilot, r"coding +購物車 +implementer\??  +Edit: cart\.py", "1 agent running")
+            await self.sees(pilot, r"coding +\[購物車\] +implementer\??  +1m ║\n║ +Edit: cart\.py", "1 agent running")
             self.agent("a1", worktree, "Build the cart", finished=True)
-            await self.sees(pilot, r"idle +購物車 +implementer ", "0 agents running",
-                            "agent finished: Build the cart")
+            await self.sees(pilot, r"idle +\[購物車\] +implementer ", "0 agents running")
+            await pilot.press("e")
+            await self.sees(pilot, "agent finished: Build the cart")
         self.assertLess(LOCAL_EVERY + LOOK_EVERY, 5)
 
     async def test_an_agent_that_is_stopped_and_woken_up(self):
@@ -113,11 +114,11 @@ class WalkTest(unittest.IsolatedAsyncioTestCase, PlylineTest):
         app = self.open()
         async with app.run_test(size=(100, 30)) as pilot:
             self.agent("a1", worktree, "Build the cart")
-            await self.sees(pilot, r"coding +Cart +implementer", "1 agent running")
+            await self.sees(pilot, r"coding +\[Cart\] +implementer", "1 agent running")
             self.agent("a1", worktree, "Build the cart", then=[stopped])
-            await self.sees(pilot, r"idle +Cart +implementer ", "0 agents running", "agent stopped: Build the cart")
+            await self.sees(pilot, r"idle +\[Cart\] +implementer ", "0 agents running", "agent stopped: Build the cart")
             self.agent("a1", worktree, "Build the cart", then=[stopped, "Go on"])
-            await self.sees(pilot, r"coding +Cart +implementer", "1 agent running")
+            await self.sees(pilot, r"coding +\[Cart\] +implementer", "1 agent running")
 
     async def test_two_waits_from_the_lock_to_the_delivery(self):
         """AC2, AC4 and AC8"""
@@ -130,25 +131,27 @@ class WalkTest(unittest.IsolatedAsyncioTestCase, PlylineTest):
         app = self.open()
         async with app.run_test(size=(100, 30)) as pilot:
             waits = [self.wait_for(tree) for tree in trees.values()]
-            text = await self.sees(pilot, rf"{BASE}  (First|Second)  checking for .* 1 waiting: (First|Second)",
-                                   r"checking +(First|Second)", r"queued +(First|Second)")
-            holder = next(line for line in text.splitlines() if "checking for" in line).split()[2]
+            text = await self.sees(pilot, rf"{BASE}  \[(First|Second)\]  checking for .*, then \[(First|Second)\]",
+                                   r"checking +\[(First|Second)\]", r"queued +\[(First|Second)\]")
+            holder = next(line for line in text.splitlines() if BASE in line and "checking for" in line).split()[2]
             listed = self.plyline(self.main, "list").out
             entry = next(line for line in listed.splitlines() if "[merging]" in line)
-            self.assertIn(f"feat/{holder.lower()}", entry)
+            self.assertIn(f"feat/{holder.strip('[]').lower()}", entry)
 
             (self.tmp / "go").write_text("")
             for wait in waits:
                 self.assertEqual(await self.ends(wait), 0)
-            await self.sees(pilot, "Done 2 .* not in main yet", "★ STAGE CLEAR  2 tasks merged ★", "No tasks in progress",
-                            f"{BASE}  free", "merged into")
+            await self.sees(pilot, "Done 2 .* not in main yet", "\\? QUEST COMPLETE  2 tasks merged",
+                            "No tasks in progress",
+                            f"{BASE}  free", r"You receive loot: \[First\]", r"You receive loot: \[Second\]")
 
         reopened = self.open()
         async with reopened.run_test(size=(100, 30)) as pilot:
-            await self.sees(pilot, "Done 2 ", r"[> ] First +feat/first", r"[> ] Second +feat/second")
+            await self.sees(pilot, "Done 2 ", r"[> ] \[First\] +feat/first", r"[> ] \[Second\] +feat/second")
             git(self.main, "fetch", "-q", "origin")
             git(self.main, "push", "-q", "origin", f"origin/{BASE}:main")
-            await self.sees(pilot, "Done 0  nothing to deliver to main", "Nothing needs you")
+            await self.sees(pilot, "Done 0  nothing to deliver to main")
+            self.assertNotIn("needs you", "\n".join(screen_lines(reopened)))
 
     def everything(self):
         """All the dashboard has to leave alone"""
@@ -184,15 +187,15 @@ class WalkTest(unittest.IsolatedAsyncioTestCase, PlylineTest):
         other = self.clone("other")
         app = self.open()
         async with app.run_test(size=(100, 30)) as pilot:
-            await self.sees(pilot, "failed +Cart")
+            await self.sees(pilot, r"failed +\[Cart\]")
             # A commit this repo lacks, so that it has to fetch
             git(other, "switch", "-q", "feat/cart")
             write(other, {"b.txt": "b\n"}, "more")
             before = self.everything()
             git(other, "push", "-q", "origin", "HEAD")
             before["remote refs"] = git(self.remote, "for-each-ref")
-            await self.sees(pilot, "(coding|idle) +Cart")
-            for key in ("enter", "escape", "d", "j", "k", "q"):
+            await self.sees(pilot, r"(coding|idle) +\[Cart\]")
+            for key in ("enter", "escape", "d", "e", "j", "k", "q"):
                 await pilot.press(key)
             await pilot.pause()
         self.maxDiff = None
