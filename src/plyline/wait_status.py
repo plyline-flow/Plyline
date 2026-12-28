@@ -66,6 +66,27 @@ def with_history(git: Git, tasks: List[Task], states: List[wait_state.State], kn
              if state not in doubtful or state.since >= known[records[state.branch].record].began])
 
 
+def current_states(tasks: List[Task], states: List[wait_state.State]) -> Dict[str, wait_state.State]:
+    """The states by branch. A wait that stays for an approval sees one only with its next look, and queues then: once
+    there is one it hasn't turned down, its state is already that of a wait for the lock, since the approval"""
+    found = {state.branch: state for state in states}
+    for task in tasks:
+        state = found.get(task.branch)
+        if state and state.running and state.phase == wait_state.APPROVAL and _answered(task, state):
+            found[task.branch] = state._replace(phase=wait_state.WAITING, since=task.approval.time or state.since)
+    return found
+
+
+def _answered(task: Task, state: wait_state.State):
+    return task.approval is not None and task.approval.sha != state.refused
+
+
+def lacks_approval(state: Optional[wait_state.State]):
+    """Whether the last thing the wait found is that a person has to approve the task"""
+    return state is not None and (state.phase == wait_state.APPROVAL
+                                  or (state.code == NEEDS_APPROVAL and not state.running))
+
+
 def _asks(task: Task):
     return task.status.strip().lower().startswith(APPROVAL_STATUS)
 
@@ -84,7 +105,7 @@ def current_locks(overview: Overview, states, read_at) -> Dict[str, Held]:
 
 
 def is_queued(task: Task, state: Optional[wait_state.State], held: Optional[Held]):
-    if state is None or not state.running:
+    if state is None or not state.running or state.phase == wait_state.APPROVAL:
         return False
     if held is None or held.holder != task.branch:
         # Also when the file says it checks but git says another task has the lock: it lost that
@@ -110,8 +131,8 @@ def is_over(state: wait_state.State, held: Optional[Held], read_at):
 def asked_since(task: Task, state: Optional[wait_state.State], held: Optional[Held], read_at):
     """(since when the task waits for a person's approval, or None, and whether it got one). A new commit doesn't
     end that: only an approval, another wait or a check does"""
-    approved = task.approval.time if task.approval else None
-    ended = state is not None and state.code == NEEDS_APPROVAL and not state.running
+    approved = task.approval.time if task.approval and (state is None or _answered(task, state)) else None
+    ended = lacks_approval(state)
     asked = task.recorded if task.said is None else task.said
     # Agents also ask after a wait that ended for another reason. The record's time is in whole seconds
     said = _asks(task) and (state is None or (not state.running and asked >= int(state.since)))
@@ -121,8 +142,10 @@ def asked_since(task: Task, state: Optional[wait_state.State], held: Optional[He
         got = approved is not None and (approved >= asked if ended else approved > asked)
         since = state.since if ended else asked
     elif ended and not is_over(state, held, read_at):
-        # The approval's time is in whole seconds too
-        got = approved is not None and approved >= int(state.since)
+        # The approval's time is in whole seconds too. A wait that stayed knows which approval it saw, whatever the
+        # clocks of two machines say
+        got = (_answered(task, state) if state.phase == wait_state.APPROVAL
+               else approved is not None and approved >= int(state.since))
         since = state.since
     else:
         return None, False
@@ -138,7 +161,8 @@ def failure_of(state: wait_state.State):
     """(what kind, why, the step it failed at if that can be told) of a wait that ended without merging"""
     if state.phase != wait_state.ENDED:
         checking = state.phase == wait_state.CHECKING
-        doing = "during the check" if checking else "while waiting for the lock"
+        doing = ("during the check" if checking else "while waiting for an approval"
+                 if state.phase == wait_state.APPROVAL else "while waiting for the lock")
         return Failure.INTERRUPTED, f"plyline wait was killed {doing}", "check" if checking else "lock"
     stopped = state.code is not None and state.code > 128
     kind, step = FAILURES.get(state.code, (Failure.INTERRUPTED if stopped else Failure.OTHER, None))
@@ -148,7 +172,7 @@ def failure_of(state: wait_state.State):
 def has_failed(task: Task, state: Optional[wait_state.State], held: Optional[Held], read_at):
     """Whether the last wait failed and nothing happened since. A new commit makes that old news, unless the wait
     ended after the remote was read and knows the newer commit itself"""
-    return (state is not None and not state.running and state.code != NEEDS_APPROVAL
+    return (state is not None and not state.running and not lacks_approval(state)
             and not is_over(state, held, read_at)
             and (state.head in (None, task.head) or state.since > read_at))
 
@@ -167,7 +191,7 @@ def told(task: Task, state: Optional[wait_state.State], held: Optional[Held], re
     asked, _ = asked_since(task, state, held, read_at)
     if asked is not None:
         # When only the task's status asks, the line has the reason already
-        reason = one_line(state.reason) if state.code == NEEDS_APPROVAL else ""
+        reason = one_line(state.reason) if lacks_approval(state) else ""
         return f"needs approval for {duration(now - asked)}" + (f": {short_reason(task, reason)}" if reason else "")
     age = duration(now - state.since)
     if has_failed(task, state, held, read_at):

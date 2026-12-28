@@ -25,7 +25,8 @@ from . import gate as gates
 from .errors import Stop
 from .git import Git, GitError
 
-WAITING, CHECKING, ENDED = PHASES = ("waiting", "checking", "ended")
+# In APPROVAL the wait stays until a person approves the task, and takes no part in the queue for the lock
+WAITING, CHECKING, APPROVAL, ENDED = PHASES = ("waiting", "checking", "approval", "ended")
 # What can go wrong with a file or with asking git where it goes; none of it may reach the wait
 IGNORED = (OSError, ValueError, GitError)
 # Windows refuses to replace a file in the moment a reader has it open
@@ -43,13 +44,15 @@ class State(NamedTuple):
     since: float  # when the phase began, in seconds since the epoch
     pid: int
     code: Optional[int] = None  # the exit code, once ended
-    reason: Optional[str] = None  # one line, once ended
+    reason: Optional[str] = None  # one line, once ended or why it needs an approval
     log: Optional[str] = None  # the output of the check that failed
     running: bool = False  # whether the wait still runs; only read() sets it
+    refused: Optional[str] = None  # the approval, as a commit, that the wait found to be of other changes
 
 
 TYPES = {"branch": str, "base": (str, type(None)), "head": (str, type(None)), "phase": str, "since": (int, float),
-         "pid": int, "code": (int, type(None)), "reason": (str, type(None)), "log": (str, type(None))}
+         "pid": int, "code": (int, type(None)), "reason": (str, type(None)), "log": (str, type(None)),
+         "refused": (str, type(None))}
 
 
 class _Files:
@@ -145,7 +148,8 @@ class Reporter:
         with contextlib.suppress(*IGNORED):
             if error is None or self.task_gone:
                 self._clear()
-            else:
+            # Whoever stops the wait answers nothing, so the file stays as a kill leaves it: the task still asks
+            elif self._phase != APPROVAL or not isinstance(error, (KeyboardInterrupt, SystemExit)):
                 code, reason = _outcome(error)
                 self._write(State(self.branch, self.base, self.head, ENDED, time.time(), os.getpid(), code, reason,
                                   str(self.failed_log) if self.failed_log else None))
@@ -154,7 +158,7 @@ class Reporter:
                 _give_back(self._held, self._files.lock)
                 self._held = None
 
-    def enter(self, phase):
+    def enter(self, phase, reason=None, refused=None):
         """Writes only when something changed since the last time, so it costs nothing in a loop"""
         if phase != self._phase:
             self._phase, self._since = phase, time.time()
@@ -162,7 +166,8 @@ class Reporter:
             if self.task_gone:
                 self._clear()
             else:
-                self._write(State(self.branch, self.base, self.head, phase, self._since, os.getpid()))
+                self._write(State(self.branch, self.base, self.head, phase, self._since, os.getpid(),
+                                  reason=reason and _one_line(reason), refused=refused))
 
     def _owns(self):
         if self._files is None:
@@ -205,7 +210,8 @@ def _load(path):
     """The state in the file, or None when it is gone or holds something else"""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        state = State(**{name: data[name] for name in TYPES})
+        # An older plyline leaves out what it didn't know yet
+        state = State(**{name: data[name] for name in TYPES if name in data})
         # JSON as Python reads it can hold NaN, infinity and numbers no time can be told from
         if not math.isfinite(state.since):
             return None

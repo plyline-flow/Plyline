@@ -125,7 +125,7 @@ plyline status "writing tests"                     # update the status, at least
 plyline wait                                       # done: merge once the checks pass on the merge
 ```
 
-`plyline wait` ends with an exit code that tells the agent what to do next, such as fixing a check that failed on the merge or resolving a conflict. Changes to risky files, such as CI files, need a written reason from the agent, and a task that loses tests waits for your approval. See [Reasons and approvals](docs/commands.md#reasons-and-approvals), also for agents that run while you are away.
+`plyline wait` ends with an exit code that tells the agent what to do next, such as fixing a check that failed on the merge or resolving a conflict. Changes to risky files, such as CI files, need a written reason from the agent, and a task that loses tests waits for your approval while the others go on merging. See [Reasons and approvals](docs/commands.md#reasons-and-approvals), also for agents that run while you are away.
 
 ### Watch the tasks
 

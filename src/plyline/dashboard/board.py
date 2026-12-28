@@ -10,8 +10,8 @@ from typing import Dict, List, Optional, Tuple
 
 from .. import wait_state
 from ..overview import Base, Delivery, Held, Merge, Overview, Task
-from ..wait_status import (APPROVAL_STATUS, NEEDS_APPROVAL, Failure, asked_since, current_locks, duration, failure_of,
-                           has_failed, is_over, is_queued, one_line, short_reason)
+from ..wait_status import (APPROVAL_STATUS, Failure, asked_since, current_locks, current_states, duration, failure_of,
+                           has_failed, is_over, is_queued, lacks_approval, one_line, short_reason)
 from .claude_source import Agent, Snapshot
 from .claude_source import State as AgentState
 
@@ -181,7 +181,7 @@ def branches(overview: Overview) -> List[str]:
 def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: Snapshot, now, stale, turn) -> Board:
     """read_at is the time just before the overview was read, so that anything later may be missing from it; stale and
     turn are the settings of these names"""
-    states = {state.branch: state for state in waits}
+    states = current_states(overview.tasks, waits)
     merges = _merges(overview)
     owners = {agent.id: _owner(agent, overview, merges) for agent in snapshot.agents}
     owned: Dict[Optional[str], List[Agent]] = {}
@@ -315,7 +315,7 @@ def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queu
     asked, approved = asked_since(task, state, held, read_at)
     if asked is not None:
         stage, since = Stage.APPROVAL, asked
-        said = state.reason if state and state.code == NEEDS_APPROVAL else task.status
+        said = state.reason if lacks_approval(state) else task.status
         reason = one_line(said)
         if reason.lower() in ("", APPROVAL_STATUS):
             reason = "needs your approval"
@@ -501,8 +501,7 @@ def _unread_approvals(overview: Overview, states, locks, read_at):
     """Tasks whose record couldn't be read have no row, but one that waits for the person has to show all the same"""
     for branch in overview.unread:
         state = states.get(branch)
-        if (state and not state.running and state.code == NEEDS_APPROVAL
-                and not is_over(state, locks.get(state.base), read_at)):
+        if lacks_approval(state) and not is_over(state, locks.get(state.base), read_at):
             yield _approval(_task_key(branch), one_line(branch), _clean(state.base), one_line(branch),
                             one_line(state.reason) or "needs your approval")
 

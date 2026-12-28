@@ -207,7 +207,7 @@ def list_tasks(git: Git, settings: Settings):
     found = [task for task in (overview.read_task(refs, known, notes, branch) for branch in branches) if task]
     if states:
         found, left = wait_status.with_history(git, found, list(states.values()), {})
-        states = {state.branch: state for state in left}
+        states = wait_status.current_states(found, left)
     held = wait_status.current_locks(
         overview.Overview(found, [], [overview.read_lock(git, refs, known, notes, base) for base in locked], []),
         states, read_at) if states else {}

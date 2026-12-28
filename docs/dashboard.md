@@ -67,7 +67,7 @@ The colors follow the rarity colors of items in games, and get rarer the closer 
 
 | Stage | Meaning |
 |---|---|
-| `approval` | Waits for you to approve lost tests, skip markers or hollow tests; see [Reasons and approvals](commands.md#reasons-and-approvals) |
+| `approval` | Waits for you to approve lost tests, skip markers or hollow tests; see [Reasons and approvals](commands.md#reasons-and-approvals). It stays here while a `plyline wait --for-approval` runs, which doesn't wait for the merge lock until you approved |
 | `failed` | Its last `plyline wait` ended without merging, for example because a check failed, the branch conflicts or the task needs a reason. The note says which. A new commit or another `plyline wait` clears it, with [two exceptions](commands.md#commands) |
 | `stalled` | No commit, status or agent action for longer than `plyline.stale`, 2 hours by default |
 | `checking` | Has the merge lock, and its checks run |

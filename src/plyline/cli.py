@@ -75,6 +75,9 @@ def build_parser():
     waiting.add_argument("--head", type=commit_id, metavar="<commit>",
                          help="merge only this commit, such as one a person reviewed, given as 7 or more hex digits of"
                               " its id: stop with 8 when the worktree or the task's branch is at another one")
+    waiting.add_argument("--for-approval", action="store_true",
+                         help="when a person has to approve the task first, stay until they do instead of stopping with"
+                              " 10; other tasks merge meanwhile, and plyline.timeout doesn't count that time")
 
     send = commands.add_parser("deliver", help="list what the integration branch brings, to send it on")
     send.add_argument("--base", help="the integration branch, instead of plyline.base")
@@ -233,7 +236,7 @@ def main(argv=None):
                 tasks.list_tasks(git, settings)
             update.notice(settings)
         elif args.command == "wait":
-            return wait.run(git, settings, args.head)
+            return wait.run(git, settings, args.head, args.for_approval)
         elif args.command == "hook":
             hook.check(git, settings)
         elif args.command == "deliver":
