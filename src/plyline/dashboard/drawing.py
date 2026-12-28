@@ -129,6 +129,15 @@ def frame(title: Line, lines: Sequence[Line], width, style=FRAME, right="", belo
             [("╰", style), ("─" * (width - 3 - cell_len(foot)), style), (foot, DIM), ("─╯", style)]]
 
 
+def light_frame(lines: Sequence[Line], color) -> List[Line]:
+    """What frame made, with the frame itself lit in this color"""
+    lit = f"bold {BACKGROUND} on {color}"
+    head, *rows, foot = lines
+    return [[(text, lit) for text, _ in head],
+            *([(row[0][0], lit), *row[1:-1], (row[-1][0], lit)] for row in rows),
+            [(text, lit) for text, _ in foot]]
+
+
 def rule(width, style=FRAME) -> Line:
     """A line across a box, to stand between the lines given to frame"""
     return [("─" * (width - 4), style)]

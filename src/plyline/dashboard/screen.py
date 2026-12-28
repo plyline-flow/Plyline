@@ -18,12 +18,13 @@ from .board import TASK, EventKind
 from .board_view import Choice
 from .drawing import BACKGROUND, encodable, fill
 from .feed import Feed, Look
+from .news import Fresh, News
 from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer
 from .words import agent_key, unseen
 
 # How often to look for news, and how often to draw the passing time
 LOOK_EVERY, DRAW_EVERY = 0.25, 1
-# How long a light takes to pass over a task that just merged, and how often to draw while it does
+# How long the light stays on what just came up, and how often to draw while it does
 LIGHT, LIGHT_EVERY = 2, 1 / 12
 SCROLL_KEYS = [("Up/Down", "scroll"), ("Esc", "back"), ("q", "quit")]
 
@@ -80,9 +81,8 @@ class Dashboard(App):
         # that all is as before once the window is as large again
         self.chosen_at = None
         self.drawn = None  # the choice, the size and the first line of the detail page, as last shown
-        self.begun = set()  # branches seen in progress
-        self.known = set()  # keys of the merges seen; the events drop old ones that still wait for their delivery
-        self.merged = {}  # {key: when it showed} of the tasks the light still passes over
+        self.news = News()
+        self.lit = {}  # {key: when it showed} of what the light is still on
         self.lighting = None  # the timer that draws it
         self.encoding = encoding
         self.canvas = None
@@ -116,10 +116,7 @@ class Dashboard(App):
                 self.choice.seen = self.event_keys()
             else:
                 self.follow(before.board, look.board)
-                self.light_up(before, look.board)
-            self.known.update(row.key for row in look.board.done)
-            self.begun.update(row.branch for row in look.board.tasks)
-            self.begun.update(look.board.unread)
+            self.announce(self.news.read(look.board, before.read_at))
         self.draw()
 
     def event_keys(self):
@@ -154,27 +151,26 @@ class Dashboard(App):
         if self.detail and self.detail not in listed:
             self.detail = keys.get(self.detail, self.detail)
 
-    def light_up(self, before, board):
-        """Begins the light on what merged since the last look. A merge can also be old and only now read, when its
-        base or its commits couldn't be before"""
+    def announce(self, fresh: Fresh):
+        """Rings once, however much needs the person now, and begins the light on what came up"""
+        if fresh.needs:
+            self.bell()
         if self.no_color:
             return
-        new = [row.key for row in board.done if row.key not in self.known
-               and (row.branch in self.begun or row.time > before.read_at)]
-        self.merged.update(dict.fromkeys(new, self.clock()))
-        if new and self.lighting is None:
+        self.lit.update(dict.fromkeys([*fresh.merged, *fresh.needs], self.clock()))
+        if self.lit and self.lighting is None:
             self.lighting = self.set_interval(LIGHT_EVERY, self.pass_light)
 
     def pass_light(self):
-        self.merged = {key: since for key, since in self.merged.items() if 0 <= self.clock() - since < LIGHT}
-        if not self.merged:
+        self.lit = {key: since for key, since in self.lit.items() if 0 <= self.clock() - since < LIGHT}
+        if not self.lit:
             self.lighting.stop()
             self.lighting = None
         self.draw()
 
     def lights(self, now):
         """{key: how far the light got, from 0 to 1}"""
-        return {key: (now - since) / LIGHT for key, since in self.merged.items() if 0 <= now - since < LIGHT}
+        return {key: (now - since) / LIGHT for key, since in self.lit.items() if 0 <= now - since < LIGHT}
 
     def settle(self):
         """Makes what shows at this size the person's choice, as they act on what they see"""
@@ -199,7 +195,8 @@ class Dashboard(App):
             choice, self.chosen_at = self.choice, size
         else:
             choice = replace(self.choice)
-        self.page = board_view.draw(self.shown, self.setting, choice, width, height, now, self.lights(now))
+        self.page = board_view.draw(self.shown, self.setting, choice, width, height, now, self.lights(now),
+                                    self.news.combo)
         self.drawn = choice, size, self.detail_top
         return self.page.lines
 

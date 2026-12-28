@@ -166,7 +166,8 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
             await watch.show(pilot, look(bases=[base(newer, *self.after["bases"][0].merges)]))
             watch.now += 1
             watch.app.draw()
-            self.assertEqual(sum(bool(self.lit(watch, y)) for y in range(30)), 2)
+            # The third is what tells that all tasks merged
+            self.assertEqual(sum(bool(self.lit(watch, y)) for y in range(30)), 3)
             self.assertTrue(all(self.lit(watch, y) for y in self.rows(watch, "Other")))
 
     async def test_a_merge_lights_up_once_however_much_happens_after_it(self):

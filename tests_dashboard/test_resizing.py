@@ -123,6 +123,17 @@ class ScrollTest(unittest.IsolatedAsyncioTestCase):
             await resize(pilot, (100, 30))
             self.assertIn("Task 3", watch.selected[0])
 
+    async def test_a_key_in_a_window_that_is_too_small_does_not_choose_what_an_earlier_size_showed(self):
+        watch = Watch(look([task(f"feat/t{n}", f"Task {n}") for n in range(5)], bases=[base(merge())]))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, *["j"] * 5)
+            await resize(pilot, (60, 14))
+            self.assertNotIn("Search", watch.selected[0])
+            await resize(pilot, (50, 10))
+            await press(pilot, "x")
+            await resize(pilot, (100, 30))
+            self.assertIn("Search", watch.selected[0])
+
     async def test_a_page_about_one_task_keeps_its_first_visible_item(self):
         agents = [agent(f"a{n}", description=f"Job {n:02}", started=ago(n * MINUTE)) for n in range(1, 60)]
         watch = Watch(look([task(status=LONG)], agents=agents))
