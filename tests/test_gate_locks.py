@@ -1,7 +1,9 @@
 """A wait that ends while git still works in the gate: neither a lock git left there nor a git that is still running keeps
 the next wait from merging"""
 import os
+import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -11,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import BASE, PYTHON, SEED, SRC, Result, git, identify, plyline_command, write
+from support import BASE, PYTHON, SEED, SRC, Result, _remove_read_only, git, identify, plyline_command, write
 from test_wait_state import A, B, LONG, StateCase
 
 from plyline import gate as gates  # noqa: E402
@@ -201,21 +203,56 @@ class GateLocksTest(StateCase):
         (self.gate / ".git").unlink()
         self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
 
-    def test_locks_left_in_the_gate_are_removed_and_those_of_other_worktrees_are_not(self):
-        worktree = self.task_in_a_used_gate()
+    def cache(self):
+        """A file git ignores in the gate, there until the gate is made anew"""
+        path = self.gate / ".venv" / "cache.txt"
+        path.parent.mkdir()
+        path.write_text("")
+        (self.left / "from-the-old-gate").write_text("")
+        path.chmod(stat.S_IREAD)  # Windows refuses to delete such a file, and git's objects are among them
+        return path
+
+    def assertMadeAnew(self, cache):
+        self.assertFalse(cache.exists())
+        self.assertFalse((self.left / "from-the-old-gate").exists())
+        self.assertEqual(self.locks(), [])
+        self.assertFalse(self.mark.exists())
+        self.assertEqual([path.name for path in self.left.parent.glob(f"{self.gate.name}*")], [self.gate.name])
+
+    def test_a_gate_with_locks_left_is_made_anew_and_other_worktrees_keep_theirs(self):
+        worktree, cache = self.task_in_a_used_gate(), self.cache()
         self.mark.write_text("")
         for name in ("index.lock", "HEAD.lock", "MERGE_RR.lock"):
             (self.left / name).write_text("")
-        folder = self.left / "modules" / "named.lock"
-        folder.mkdir(parents=True)
         self.start("other-task")
         kept = [self.common / "index.lock", self.common / "worktrees" / "other-task" / "index.lock"]
         for lock in kept:
             lock.write_text("")
         self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
-        self.assertEqual(self.locks(), [folder])
+        self.assertMadeAnew(cache)
         self.assertTrue(all(lock.exists() for lock in kept), kept)
-        self.assertFalse(self.mark.exists())
+
+    @unittest.skipIf(sys.platform == "win32", "Windows lets not everyone make symbolic links")
+    def test_making_the_gate_anew_deletes_nothing_its_symbolic_links_lead_to(self):
+        worktree, cache = self.task_in_a_used_gate(), self.cache()
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "kept.txt").write_text("kept")
+        for name, target in {"folder": outside, "file": outside / "kept.txt"}.items():
+            (cache.parent / name).symlink_to(target)
+        self.mark.write_text("")
+        (self.left / "index.lock").write_text("")
+        self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
+        self.assertMadeAnew(cache)
+        self.assertEqual((outside / "kept.txt").read_text(), "kept")
+
+    def test_a_gate_someone_deleted_is_made_anew(self):
+        # What the docs advise when the gate has a problem that wait doesn't see
+        worktree, cache = self.task_in_a_used_gate(), self.cache()
+        (self.left / "index").write_bytes(b"")
+        shutil.rmtree(self.gate, onerror=_remove_read_only)
+        self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
+        self.assertMadeAnew(cache)
 
     @unittest.skipIf(sys.platform == "win32", "needs ps to find the git of the wait")
     def test_the_lock_of_a_git_that_was_killed_under_its_wait_is_removed_by_the_next_wait(self):
@@ -327,21 +364,32 @@ class GateLocksTest(StateCase):
         self.assertStoppedThenMerges(worktree)
         self.assertEqual([(self.gate / "lib" / f"{name}.txt").read_text() for name in "abz"], ["2\n"] * 3)
 
-    def test_cleaning_up_a_submodule_can_be_cut_short_too(self):
+    def test_making_the_gate_anew_can_be_cut_short_at_any_step(self):
         worktree = self.task_whose_submodule_update_was_cut_short()
         self.until(lambda: not self.states()["held"].running, "the stopped wait still runs")
         time.sleep(1)  # where that was a kill, the guard ends the check a moment later
+        self.let_go()
         run, base = plyline_git.Git.run, git(self.main, "rev-parse", f"origin/{BASE}")
 
-        def stopped_in_the_submodule(self, *args, **options):
-            if "modules" in Path(self.cwd).parts:
+        def cut_short_at(*step):
+            def stopping(self, *args, **options):
+                if args[:len(step)] == step:
+                    raise SystemExit(143)
+                return run(self, *args, **options)
+            return mock.patch.object(plyline_git.Git, "run", stopping)
+
+        def deleting_only(name):
+            def stopping(path, **_):
+                (Path(path) / name).unlink()
                 raise SystemExit(143)
-            return run(self, *args, **options)
-        with mock.patch.object(plyline_git.Git, "run", stopped_in_the_submodule), self.assertRaises(SystemExit), \
-                gates.Gate(plyline_git.Git(self.main), BASE) as gate:
-            gate.merge(base, base, "never made")
-        self.let_go()
+            return mock.patch.object(gates.shutil, "rmtree", stopping)
+        for step in (deleting_only("lib.py"), deleting_only(".git"), cut_short_at("worktree", "prune"),
+                     cut_short_at("worktree", "add"), cut_short_at("checkout")):
+            with step, self.assertRaises(SystemExit), gates.Gate(plyline_git.Git(self.main), BASE) as gate:
+                gate.merge(base, base, "never made")
+            self.assertTrue(self.mark.exists())
         self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
+        self.assertEqual((self.gate / "lib" / "z.txt").read_text(), "2\n")
         self.assertEqual(self.locks(), [])
 
     def test_a_lock_that_a_failed_check_left_is_removed_by_the_next_wait(self):
@@ -357,14 +405,15 @@ class GateLocksTest(StateCase):
         self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
         self.assertEqual(self.locks(), [])
 
-    def test_cleaning_up_writes_no_file_again_that_was_fine(self):
-        worktree = self.task_in_a_used_gate()
-        files = [self.gate / name for name in SEED]
+    def test_a_gate_without_a_sign_of_a_killed_git_keeps_its_files(self):
+        worktree, cache = self.task_in_a_used_gate(), self.cache()
+        files = [cache, *(self.gate / name for name in SEED)]
         for path in files:
+            path.chmod(stat.S_IREAD | stat.S_IWRITE)
             os.utime(path, (1, 1))
         git(self.gate, "status")  # git takes these times into its index
         self.mark.write_text("")
-        (self.left / "index.lock").write_text("")
+        (self.left / "modules" / "named.lock").mkdir(parents=True)  # a submodule may have such a name
         self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
         self.assertEqual({path.name: path.stat().st_mtime for path in files}, {path.name: 1 for path in files})
 
@@ -383,30 +432,17 @@ class GateLocksTest(StateCase):
         self.assertExit(self.plyline(worktree, "wait"), 0, f"merged into {BASE}")
         self.assertTrue(lock.exists())
 
-    def test_an_index_a_crash_emptied_or_garbled_is_made_again(self):
-        worktree = self.start("cached", A)
-        write(worktree, {".gitignore": ".venv/\ndist/\n"}, "ignore dist")
-        (worktree / "dist").mkdir()
-        (worktree / "dist" / "forced.txt").write_text("")
-        git(worktree, "add", "--force", "dist/forced.txt")
-        git(worktree, "commit", "-q", "-m", "a file git tracks although it ignores the folder")
-        self.assertExit(self.plyline(worktree, "wait"), 0)
-        cache = self.gate / "dist" / "cache.txt"
-        cache.write_text("kept")
-        tasks = {content: self.start(f"task-{n}", {f"feature_{n}.py": "def main(): pass\n"})
-                 for n, content in enumerate((b"", b"\0" * 4096))}
-        other = self.clone("other")
-        git(other, "switch", "-q", BASE)
-        write(other, {"feature_a.py": None, "dist/forced.txt": None}, "remove two files")
-        git(other, "push", "-q", "origin", BASE)
-        for content, task in tasks.items():
-            with self.subTest(size=len(content)):
-                (self.left / "index").write_bytes(content)
+    def test_a_gate_whose_index_or_head_a_crash_emptied_or_garbled_is_made_anew(self):
+        self.assertExit(self.plyline(self.start("earlier", A), "wait"), 0)
+        broken = [(name, content) for name in ("index", "HEAD") for content in (b"", b"\0" * 4096)]
+        tasks = [self.start(f"task-{n}", {f"feature_{n}.py": "def main(): pass\n"}) for n in range(len(broken))]
+        for (name, content), task in zip(broken, tasks):
+            with self.subTest(name=name, size=len(content)):
+                cache = self.cache()
+                (self.left / name).write_bytes(content)
                 self.mark.write_text("")
                 self.assertExit(self.plyline(task, "wait"), 0, f"merged into {BASE}")
-                self.assertFalse((self.gate / "feature_a.py").exists())
-                self.assertFalse((self.gate / "dist" / "forced.txt").exists())
-                self.assertEqual(cache.read_text(), "kept")
+                self.assertMadeAnew(cache)
 
     def assertADaemonDelaysOneWaitAtMost(self, stop):
         worktree, later = self.task_in_a_used_gate(), self.start("later", {"feature_c.py": "def main(): pass\n"})

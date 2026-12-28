@@ -5,6 +5,7 @@ It stays between merges so that files git ignores, such as installed dependencie
 import contextlib
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -18,9 +19,6 @@ TAIL_LINES = 20
 POLL = 0.2
 # Seconds the git of a wait that was stopped gets to finish in the gate
 LEAVE_LIMIT = 60
-# What the index.lock of a submodule is renamed to until the submodule is reset: a wait that is stopped in between would
-# otherwise leave no sign that the submodule needs it
-TO_RESET = "plyline-to-reset.lock"
 GUARD = Path(__file__).with_name("guard.py")
 
 
@@ -52,18 +50,28 @@ def _unlock_file(handle):
 
 
 def _within_limit(act):
-    """Whether act worked in time; it raises OSError while a git of an earlier wait is in the way"""
+    """Tries act until it works, since it raises OSError while a git of an earlier wait is in the way"""
     deadline = time.monotonic() + LEAVE_LIMIT
     while True:
         try:
-            act()
-            return True
-        except FileNotFoundError:
-            return True  # the git that had the file is done with it
+            return act()
         except OSError:
             if time.monotonic() > deadline:
-                return False
+                raise
             time.sleep(POLL)
+
+
+def _delete_read_only(delete, path, _):
+    os.chmod(path, stat.S_IWRITE)
+    delete(path)
+
+
+def _delete_folder(path):
+    if sys.platform == "win32":
+        # Windows refuses to delete read-only files, such as git's objects, and those a process still uses
+        _within_limit(lambda: shutil.rmtree(path, onerror=_delete_read_only))
+    else:
+        shutil.rmtree(path)
 
 
 def _locks_in(folder):
@@ -123,7 +131,7 @@ class Gate:
         unclean = self._mark.exists()
         with self._take_git_lock() if unclean else self._new_git_lock() as handle:
             if unclean:
-                self._recover(handle)
+                self._delete_if_broken(handle)
             try:
                 yield handle
             except Exception:
@@ -134,7 +142,7 @@ class Gate:
     def _mark_clean(self):
         """Without the mark, the next wait removes no lock it finds in the gate, since a git elsewhere in the clone,
         such as git gc, may hold it. So the mark stays unless the merge conflicted or passed its checks: whatever else
-        ended the wait may have killed a git, its own or the checks', and left a lock or a garbled index"""
+        ended the wait may have killed a git, its own or the checks'"""
         with contextlib.suppress(OSError):
             self._mark.unlink()
 
@@ -146,7 +154,8 @@ class Gate:
     def _take_git_lock(self):
         """The lock an earlier wait left, or a new one when only a daemon still holds that"""
         handle = open(self._mark, "a+")
-        if _within_limit(lambda: lock_file(handle)):
+        with contextlib.suppress(OSError):
+            _within_limit(lambda: lock_file(handle))
             return handle
         handle.close()
         folder = self._git_dir()
@@ -159,10 +168,10 @@ class Gate:
         self._mark.unlink()
         return self._new_git_lock()
 
-    def _gate_git(self, cwd, handle, *options):
+    def _gate_git(self, cwd, handle):
         # The file system monitor is a daemon that would inherit the lock and outlive the wait. Empty, since git before
         # 2.36 takes "false" for the name of a program
-        return Git(cwd, self.git.remote, options=("-c", "core.fsmonitor=", *options),
+        return Git(cwd, self.git.remote, options=("-c", "core.fsmonitor="),
                    inherited=() if sys.platform == "win32" else (handle.fileno(),))
 
     def _git_dir(self):
@@ -171,43 +180,11 @@ class Gate:
             return None
         return Path(Git(self.path, self.git.remote).out("rev-parse", "--absolute-git-dir"))
 
-    def _recover(self, handle):
-        """Clears what a git that was killed, or a crash of the machine, left in the gate's git directory"""
+    def _delete_if_broken(self, handle):
+        """Deletes the gate if git was killed in it or its index or HEAD can't be read; it is then made anew"""
         folder = self._git_dir()
-        if folder is None:
-            return
-        submodules = set()
-        for lock in _locks_in(folder):
-            if lock.parent != folder and lock.name in ("index.lock", TO_RESET):
-                self._clear(lock, lambda: lock.replace(lock.with_name(TO_RESET)))
-                submodules.add(lock.parent)
-            else:
-                self._remove(lock)
-        self._reset(self._gate_git(self.path, handle), folder)
-        for submodule in sorted(submodules):
-            # The git that held this lock may have written part of a commit's files, over which git submodule update
-            # refuses to check out, and nothing that is done to the gate itself reaches into submodules
-            git = self._gate_git(submodule, handle, "--git-dir", ".")
-            self._reset(git, submodule)
-            git.run("clean", "-fdq", check=False)
-            self._remove(submodule / TO_RESET)
-
-    def _reset(self, git: Git, folder):
-        """Leaves an index that git can read. Files that match the index aren't written again"""
-        # Without a HEAD to compare with, a reset would remove every file, so then only see if the index can be read
-        if not git.ok(*(("reset", "-q", "--hard") if git.has("HEAD") else ("ls-files", "--unmerged"))):
-            # A crash can leave the index empty or garbled, and git then refuses every command that reads it. It has to
-            # name what was there again, or checkout wouldn't remove tracked files that clean leaves as ignored
-            self._remove(folder / "index")
-            git.run("reset", "-q", "--hard", check=False)
-
-    def _remove(self, path):
-        self._clear(path, path.unlink)
-
-    def _clear(self, path, act):
-        # Windows neither removes nor renames a file that a running git has open
-        if not _within_limit(act):
-            raise self._in_use([path])
+        if folder and (_locks_in(folder) or not self._gate_git(self.path, handle).ok("reset", "-q", "--hard")):
+            self._delete()
 
     def _in_use(self, files):
         listed = "".join(f"\n  {path}" for path in files)
@@ -224,13 +201,13 @@ class Gate:
                                                     check=False)
         return found.returncode == 0 and os.path.samefile(found.stdout.strip(), self.git.common_dir())
 
-    def _remove_left_over(self):
+    def _delete(self):
         if not self.path.is_dir():
             return
         try:
-            shutil.rmtree(self.path)
+            _delete_folder(self.path)
         except OSError as error:
-            raise GitError(f"{self.path} is left over from another repo and can't be removed: {error}\n"
+            raise GitError(f"{self.path} is broken or left over from another repo and can't be removed: {error}\n"
                            "The gate holds nothing but files of past checks; delete it by hand") from error
 
     def merge(self, base_sha, head_sha, message):
@@ -244,7 +221,7 @@ class Gate:
     def _merge(self, base_sha, head_sha, message, handle):
         gate = self._gate_git(self.path, handle)
         if not self._belongs_to_repo():
-            self._remove_left_over()
+            self._delete()
             self.git.run("worktree", "prune")
             # Forced twice, since git keeps a worktree it was stopped from making marked as locked
             self._gate_git(self.git.cwd, handle).run("worktree", "add", "-q", "-f", "-f", "--detach", str(self.path),
