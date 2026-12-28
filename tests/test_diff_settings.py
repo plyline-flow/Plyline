@@ -209,8 +209,9 @@ class SameReviewTest(PlylineTest):
                                       capture_output=True, check=True).stdout.strip() for text in set(files.values())}
         entries = b"".join(b"100644 " + blobs[text] + b"\t" + name.encode() + b"\0" for name, text in files.items())
         index = {"GIT_INDEX_FILE": str(self.tmp / f"index-{len(list(self.tmp.iterdir()))}")}
-        subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=self.main, input=entries, check=True,
-                       env={**os.environ, **index})
+        # Git on Windows leaves out names that a file there can't have, which a repo from another system can hold
+        subprocess.run(["git", "-c", "core.protectNTFS=false", "update-index", "-z", "--index-info"], cwd=self.main,
+                       input=entries, check=True, env={**os.environ, **index})
         return git(self.main, "commit-tree", git(self.main, "write-tree", env=index), "-m", "files", "-p", parent)
 
     def test_no_environment_variable_changes_a_review_or_its_digests(self):
@@ -438,8 +439,9 @@ class SameReviewTest(PlylineTest):
         self.assertEqual(list(self.review(old, new).record), ["tests/d.txt"])
 
     def test_tests_are_found_whatever_characters_and_however_many_files_hold_them(self):
-        names = ["tests/a b.py", "tests/\u7e3d\u548c.py", "tests/quote\".py", "tests/back\\slash.py", "tests/tab\t.py",
-                 "tests/cr\r.py", "tests/lf\n.py", "tests/[a].py", "tests/*.py", "tests/x.py/y.py"]
+        names = ["tests/a b.py", "tests/\u7e3d\u548c.py", "tests/quote\".py", "tests/back\\slash.py",
+                 "tests/b[*\\?.py", "tests/tab\t.py", "tests/cr\r.py", "tests/lf\n.py", "tests/[a].py",
+                 "tests/*.py", "tests/x.py/y.py"]
         # These sort between z.py and z.py/y.py and take more than one command, so the two aren't looked at together
         names += [f"tests/z.py-{'long' * 30}{number}.py" for number in range(300)]
         test = "def test_one():\n    assert f()\n"
@@ -447,4 +449,5 @@ class SameReviewTest(PlylineTest):
         new = self.commit_tree({"tests/x.py": test, "tests/z.py/y.py": test}, old)
         found = self.review(old, new).tests
         self.assertEqual(sorted(found.removed), sorted((name, "test_one") for name in [*names, "tests/z.py"]))
+        self.assertEqual(risk.hits(Git(self.main), old, new, []), dict.fromkeys([*names, "tests/z.py"], 2))
         self.assertEqual(found.added, [("tests/x.py", "test_one"), ("tests/z.py/y.py", "test_one")])

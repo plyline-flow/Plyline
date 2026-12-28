@@ -169,14 +169,10 @@ def has_nul(git: Git, commit, path):
 
 
 def is_utf_8(git: Git, commit, path):
-    decoder = codecs.getincrementaldecoder("utf-8")()
     try:
-        for part in git.parts(f"{commit}:{path}"):
-            decoder.decode(part)
-        decoder.decode(b"", final=True)
+        return all(True for _ in codecs.iterdecode(git.parts(f"{commit}:{path}"), "utf-8"))
     except UnicodeDecodeError:
         return False
-    return True
 
 
 def too_large(git: Git, commit, path):
@@ -208,7 +204,10 @@ def batches(paths):
 
 
 def literal(path):
-    return f":(literal){path}"
+    if "\\" not in path:
+        return f":(literal){path}"
+    # On Windows git takes \ in a pathspec for /, and finds no such file
+    return ":(glob)" + re.sub(r"[*?[\\]", lambda found: "?" if found[0] == "\\" else f"[{found[0]}]", path)
 
 
 @functools.lru_cache(maxsize=1)
@@ -676,8 +675,9 @@ def test_diff(git: Git, old, new):
     large = [path for path, removed in changed_files(git, old, new, TEST_FILES).items()
              if removed is None and any(too_large(git, commit, path) for commit in (old, new))]
     # git can't compare those as text, and only says that they differ
-    return (show_diff(git, old, new, TEST_FILES + [f":(exclude,literal){path}" for path in large], "--text")
-            + "".join(show_diff(git, old, new, map(literal, batch)) for batch in batches(large)))
+    others = TEST_FILES + [literal(path).replace(":(", ":(exclude,", 1) for path in large]
+    return show_diff(git, old, new, others, "--text") + "".join(
+        show_diff(git, old, new, map(literal, batch)) for batch in batches(large))
 
 
 def hunks(diff):
