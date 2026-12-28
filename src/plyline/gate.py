@@ -16,7 +16,7 @@ from .git import Git, GitError
 
 TAIL_LINES = 20
 POLL = 0.2
-# Seconds the git of an earlier wait gets to finish in the gate before this wait gives up on it
+# Seconds the git of a wait that was stopped gets to finish in the gate
 LEAVE_LIMIT = 60
 GUARD = Path(__file__).with_name("guard.py")
 
@@ -46,6 +46,23 @@ def _unlock_file(handle):
     if sys.platform != "win32":
         import fcntl
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _within_limit(act):
+    """Whether act worked in time; it raises OSError while a git of an earlier wait is in the way"""
+    deadline = time.monotonic() + LEAVE_LIMIT
+    while True:
+        try:
+            act()
+            return True
+        except OSError:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(POLL)
+
+
+def _locks_in(folder):
+    return sorted(path for path in folder.rglob("*.lock") if path.is_file())
 
 
 def _start(command, cwd, env, log):
@@ -94,36 +111,78 @@ class Gate:
 
     @contextlib.contextmanager
     def _git_to_itself(self):
-        """Yields the file descriptors to start git with, once no git of an earlier wait is left in the gate. A git
-        can outlive a wait that was killed, and what git started can outlive a git that was stopped. Each of them
-        keeps the file, and with it the OS lock on it, open, which tells how long they run"""
-        with open(self._git_lock_path, "a+") as handle:
-            self._once_git_left(lambda: lock_file(handle))
+        """Yields the lock that each git in the gate has to inherit, once none of an earlier wait is at work there.
+
+        A git can outlive a wait that was killed, and what git started can outlive a git that was stopped; both then
+        still hold the lock. Its file stays only when a wait was stopped while it ran git. Without the file nothing is
+        cleaned up, since a lock found in the gate may then belong to a git elsewhere in the clone, such as git gc"""
+        stopped_before = self._git_lock_path.exists()
+        with self._take_git_lock() if stopped_before else self._new_git_lock() as handle:
+            if stopped_before:
+                self._recover(self._gate_git(self.path, handle))
             try:
-                yield () if sys.platform == "win32" else (handle.fileno(),)
+                yield handle
             except Exception:
-                _unlock_file(handle)
+                self._give_back(handle)
                 raise
-            # Otherwise a daemon that git or a hook started would keep the lock. Not done when a signal ends the wait,
-            # since git may still be at work then
-            _unlock_file(handle)
+            self._give_back(handle)
 
-    def _once_git_left(self, act):
-        deadline = time.monotonic() + LEAVE_LIMIT
-        while True:
-            try:
-                return act()
-            except OSError as error:
-                if time.monotonic() > deadline:
-                    raise GitError(f"git, or something it started, still runs in {self.path} for an earlier wait:"
-                                   f" {error}\nWait again once it is done; if it hangs, stop it") from error
-                time.sleep(POLL)
+    def _new_git_lock(self):
+        handle = open(self._git_lock_path, "a+")
+        lock_file(handle)
+        return handle
 
-    def _remove_left_locks(self, gate: Git):
-        """git never removes the lock of a git that was killed, and fails at it every time"""
-        for lock in Path(gate.out("rev-parse", "--absolute-git-dir")).rglob("*.lock"):
+    def _take_git_lock(self):
+        """The lock of a wait that was stopped, or a new one when only a daemon still holds that"""
+        handle = open(self._git_lock_path, "a+")
+        if _within_limit(lambda: lock_file(handle)):
+            return handle
+        handle.close()
+        folder = self._git_dir()
+        locks = _locks_in(folder) if folder else []
+        if locks:
+            raise self._in_use(locks)
+        # git at work has nearly always locked something, so what is still there is taken for a daemon that git or a
+        # hook started
+        self._git_lock_path.unlink()
+        return self._new_git_lock()
+
+    def _give_back(self, handle):
+        _unlock_file(handle)
+        handle.close()  # Windows doesn't remove an open file
+        # A file that stays only makes the next wait clean up for nothing
+        with contextlib.suppress(OSError):
+            self._git_lock_path.unlink()
+
+    def _gate_git(self, cwd, handle):
+        # The file system monitor is a daemon that would inherit the lock and outlive the wait
+        return Git(cwd, self.git.remote, options=("-c", "core.fsmonitor=false"),
+                   inherited=() if sys.platform == "win32" else (handle.fileno(),))
+
+    def _git_dir(self):
+        """The gate's own git directory, or None when there is no gate or it is of no use"""
+        if not self._belongs_to_repo():
+            return None
+        return Path(Git(self.path, self.git.remote).out("rev-parse", "--absolute-git-dir"))
+
+    def _recover(self, gate: Git):
+        """Clears what a git that was killed, or a crash of the machine, left in the gate's git directory"""
+        folder = self._git_dir()
+        if folder is None:
+            return
+        # A crash can leave the index empty or garbled, and git then refuses every command that reads it
+        for path in [*_locks_in(folder), folder / "index"]:
             # Windows doesn't remove a file that a running git has open
-            self._once_git_left(lambda: lock.unlink(missing_ok=True))
+            if not _within_limit(lambda: path.unlink(missing_ok=True)):
+                raise self._in_use([path])
+        # With an index of what the gate held, checkout also removes the tracked files that clean would leave as ignored
+        gate.run("read-tree", "HEAD", check=False)
+
+    def _in_use(self, files):
+        listed = "".join(f"\n  {path}" for path in files)
+        return GitError(f"a git that an earlier wait started may still run in {self.path}, since these files are still"
+                        f" there:{listed}\nOnce you made sure that no git runs in that folder, delete them and wait"
+                        " again")
 
     def _belongs_to_repo(self):
         """Whether the folder holds a worktree of this repo: a repo that was deleted or moved leaves its gate behind,
@@ -145,19 +204,17 @@ class Gate:
 
     def merge(self, base_sha, head_sha, message):
         """The merge commit of head into base_sha, or None when they conflict, with the files that conflict"""
-        with self._git_to_itself() as inherited:
-            return self._merge(base_sha, head_sha, message, inherited)
+        with self._git_to_itself() as handle:
+            return self._merge(base_sha, head_sha, message, handle)
 
-    def _merge(self, base_sha, head_sha, message, inherited):
-        gate = Git(self.path, self.git.remote, inherited)
-        if self._belongs_to_repo():
-            self._remove_left_locks(gate)
-        else:
+    def _merge(self, base_sha, head_sha, message, handle):
+        gate = self._gate_git(self.path, handle)
+        if not self._belongs_to_repo():
             self._remove_left_over()
             self.git.run("worktree", "prune")
             # Forced twice, since git keeps a worktree it was stopped from making marked as locked
-            Git(self.git.cwd, self.git.remote, inherited).run("worktree", "add", "-q", "-f", "-f", "--detach",
-                                                              str(self.path), base_sha)
+            self._gate_git(self.git.cwd, handle).run("worktree", "add", "-q", "-f", "-f", "--detach", str(self.path),
+                                                     base_sha)
         gate.run("merge", "--abort", check=False)
         gate.run("checkout", "-q", "--detach", "--force", base_sha)
         # -x is left out on purpose: ignored files are the dependencies and caches worth keeping

@@ -36,14 +36,16 @@ def _end(process):
 
 
 class Git:
-    def __init__(self, cwd, remote="origin", inherited=()):
+    def __init__(self, cwd, remote="origin", options=(), inherited=()):
         self.cwd = str(cwd)
         self.remote = remote
+        self.options = options  # what each git gets before its command, such as -c and a setting
         self.inherited = inherited  # file descriptors that each git, and whatever it starts, keeps open
 
     def run(self, *args, check=True, env=None):
-        with subprocess.Popen(["git", *args], cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                              env={**os.environ, **env} if env else None, pass_fds=self.inherited) as process:
+        with subprocess.Popen(["git", *self.options, *args], cwd=self.cwd, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, env={**os.environ, **env} if env else None,
+                              pass_fds=self.inherited) as process:
             try:
                 out, err = process.communicate()
             except BaseException:
