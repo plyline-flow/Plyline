@@ -48,7 +48,7 @@ class Agent:
 class Snapshot:
     agents: Tuple[Agent, ...]
     problem: Optional[str]  # why no agent could be read; None when there simply are none
-    skipped: int  # transcripts that couldn't be read or understood
+    skipped: int  # transcripts, and folders of them, that couldn't be read or understood
 
 
 class ClaudeSource:
@@ -70,7 +70,7 @@ class ClaudeSource:
         Claude Code's files"""
         now = time.time() if now is None else now
         try:
-            files = self._files()
+            files, failed = self._files()
         except OSError as error:
             return Snapshot((), f"can't read {one_line(str(self.config / 'projects'))}: {error.strerror}", 0)
         self.transcripts = {path: seen for path, seen in self.transcripts.items() if path in files}
@@ -80,7 +80,6 @@ class ClaudeSource:
         for path, (agent, session, _) in files.items():
             groups.setdefault(agent, []).append((path, session))
 
-        failed = set()
         shown = {}
         for agent, copies in groups.items():
             # A file is written no earlier than its last record, so an old file can't hold a recent action
@@ -99,26 +98,31 @@ class ClaudeSource:
         return Snapshot(tuple(agents), problem, len(failed))
 
     def _files(self):
-        """{path: (agent, session, its stat)} of every transcript. Raises OSError when there is no folder to read"""
+        """{path: (agent, session, its stat)} of every transcript, and the set of paths that couldn't be read. Raises
+        OSError when there is no folder of projects to read"""
         files = {}
+        failed = set()
         with os.scandir(self.config / "projects") as projects:
-            sessions = [Path(session) for project in projects for session in _listing(project)]
+            sessions = [Path(session) for project in projects for session in _listing(project, failed)]
         for session in sessions:
             # Remote Control keeps copies of its own
-            copies = [Path(copy) / "subagents" for copy in _listing(session / "remote-control")]
+            copies = [Path(copy) / "subagents" for copy in _listing(session / "remote-control", failed)]
             for folder in [session / "subagents", *copies]:
-                for entry in _listing(folder):
+                for entry in _listing(folder, failed):
                     match = _TRANSCRIPT.fullmatch(entry.name)
                     if not match:
                         continue
                     try:
                         # Not entry.stat(): on Windows its times can be out of date and its st_ino is always 0
                         status = os.stat(entry.path)
+                    except FileNotFoundError:
+                        continue
                     except OSError:
+                        failed.add(entry.path)
                         continue
                     if stat.S_ISREG(status.st_mode):
                         files[entry.path] = match[1], session.name, status
-        return files
+        return files, failed
 
     def _newest(self, copies, files, sessions, failed):
         """(transcript, meta) of the copy with the newest record, or None. The same agent shows up under several
@@ -182,40 +186,45 @@ class ClaudeSource:
     def _branches(self, shown, groups, files, sessions, branches):
         """{agent: (its branch or None, whether it works in another repo)}
 
-        One that never went to a branch's worktree itself, such as a reviewer, gets the branch of the agents whose
-        descriptions have the same task number in the same session, if there is exactly one such branch. That includes
-        one that spends most of its time in another repo to compare the two."""
+        One that never went to a branch's worktree, such as a reviewer, gets the branch of the agents that started
+        before it in the same session with the same task number in their descriptions, if there is exactly one such
+        branch. That includes one that spends most of its time in another repo to compare the two."""
         at = {}
         known = {}
         for agent, (transcript, meta) in shown.items():
             verdict = self._judge(transcript, branches)
             at[agent] = verdict.branch, verdict.elsewhere
-            if verdict.sure or (verdict.elsewhere and not verdict.here):
+            if verdict.branch or (verdict.elsewhere and not verdict.here):
                 continue
             found = []
             for number in meta.numbers:
                 key = transcript.session, number
                 if key not in known:
-                    known[key] = self._branch_of(*key, groups, files, sessions, branches)
-                found.append(known[key])
+                    known[key] = self._with_number(*key, groups, files, sessions, branches)
+                found.append(self._one_branch(known[key], transcript.started))
             if found and found[0] and len(set(found)) == 1:
                 at[agent] = found[0], False
         return at
 
-    def _branch_of(self, session, number, groups, files, sessions, branches):
-        """The one branch of a session's agents with this task number, including agents too old to be listed, or None"""
-        verdicts = []
+    def _with_number(self, session, number, groups, files, sessions, branches):
+        """[(start, verdict)] of a session's agents with this task number, including those too old to be listed"""
+        found = []
         for copies in groups.values():
             if any(owner == session and number in self._meta(path).numbers for path, owner in copies):
                 newest = self._newest(copies, files, sessions, set())
-                if newest:
-                    verdicts.append(self._judge(newest[0], branches))
+                if newest and newest[0].started is not None:
+                    found.append((newest[0].started, self._judge(newest[0], branches)))
+        return found
+
+    @staticmethod
+    def _one_branch(found, before):
+        # A later agent can belong to the next plan, which counts its tasks from 1 again
+        verdicts = [verdict for started, verdict in found if before is None or started < before]
         # The session has a task with this number in another repo too, and nothing tells which one is meant
         if any(verdict.elsewhere and not verdict.here for verdict in verdicts):
             return None
-        found = ({verdict.branch for verdict in verdicts if verdict.sure}
-                 or {verdict.branch for verdict in verdicts if verdict.branch})
-        return found.pop() if len(found) == 1 else None
+        names = {verdict.branch for verdict in verdicts if verdict.branch}
+        return names.pop() if len(names) == 1 else None
 
     @staticmethod
     def _state(transcript, meta, sessions, now):
@@ -230,10 +239,13 @@ class ClaudeSource:
                      self._state(transcript, meta, sessions, now), branch, elsewhere)
 
 
-def _listing(folder):
-    """A folder's entries, or nothing when it isn't a folder or can't be read"""
+def _listing(folder, failed):
+    """A folder's entries, or nothing when there is no such folder. One that can't be read is added to failed"""
     try:
         with os.scandir(folder) as entries:
             return list(entries)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
     except OSError:
+        failed.add(os.fspath(folder))
         return []

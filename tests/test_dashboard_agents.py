@@ -1,10 +1,12 @@
 """Claude Code's subagent transcripts, read from made-up records laid out the way Claude Code writes them"""
+import errno
 import json
 import os
 import shutil
 import sys
 import tempfile
 import time
+import types
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +16,7 @@ from support import ROOT
 
 sys.path.insert(0, str(ROOT / "src"))
 
+from plyline.dashboard import places, sessions  # noqa: E402
 from plyline.dashboard.claude_source import ClaudeSource, State  # noqa: E402
 
 NOW = float(int(time.time()))  # the files these tests write are as new as the times in them
@@ -36,6 +39,21 @@ def tool(at, name, cwd=None, **given):
     if cwd is not None:
         record["cwd"] = str(cwd)
     return record
+
+
+def goto(at, folder, started_in):
+    """A command that names the folder it works in, from an agent that was started in another"""
+    return tool(at, "Bash", started_in, command=f"cd {folder.as_posix()} && ls")
+
+
+def state_of(linux, windows=State.UNKNOWN, other=None):
+    """The state to expect on the platform the tests run on. Windows never tells whether a process is alive"""
+    return {"linux": linux, "win32": windows}.get(sessions.sys.platform, other or linux)
+
+
+def platform(name):
+    """Makes only the check of a session's process believe it runs on this platform"""
+    return mock.patch.object(sessions, "sys", types.SimpleNamespace(platform=name))
 
 
 def lines(records):
@@ -102,11 +120,11 @@ class Case(unittest.TestCase):
 
 class ReadingAnAgent(Case):
     def test_reports_what_the_meta_file_and_the_records_say(self):
-        self.agent("a1", [user(NOW - 100), tool(NOW - 50, "Bash", self.login, command="ls", description="List files")])
+        self.agent("a1", [user(NOW - 100), tool(NOW - 50, "Read", file_path=str(self.login / "cart.py"))])
         agent = self.only()
         self.assertEqual((agent.id, agent.session, agent.kind, agent.description, agent.model),
                          ("a1", SESSION, "implementer", "Build it", "claude-x"))
-        self.assertEqual((agent.started, agent.last_active, agent.action), (NOW - 100, NOW - 50, "Bash: List files"))
+        self.assertEqual((agent.started, agent.last_active, agent.action), (NOW - 100, NOW - 50, "Read: cart.py"))
         self.assertIs(agent.state, State.FINISHED)
         self.assertEqual((agent.branch, agent.elsewhere), ("feat/login", False))
 
@@ -158,13 +176,13 @@ class ReadingOnlyWhatIsNew(Case):
     def test_picks_up_added_records_and_a_change_of_state(self):
         self.session()
         path = self.agent("a1", [user(NOW - 100)], finished=False)
-        self.assertIs(self.only().state, State.RUNNING)
-        self.append(path, lines([tool(NOW - 1, "Bash", self.login, command="make")]))
+        self.assertIs(self.only().state, state_of(State.RUNNING))
+        self.append(path, lines([tool(NOW - 1, "Bash", command=f"cd {self.login.as_posix()}", description="make")]))
         self.meta(path)
         agent = self.only()
         self.assertEqual((agent.action, agent.branch, agent.state), ("Bash: make", "feat/login", State.FINISHED))
         self.meta(path, finished=False)  # woken up by a message
-        self.assertIs(self.only().state, State.RUNNING)
+        self.assertIs(self.only().state, state_of(State.RUNNING))
 
     def test_reads_no_byte_twice(self):
         path = self.agent("a1", [user(NOW - 100), tool(NOW - 50, "Bash", command="one")])
@@ -190,9 +208,9 @@ class ReadingOnlyWhatIsNew(Case):
         self.assertEqual(self.read().skipped, 0)
 
     def test_starts_over_when_the_file_was_cut_short_or_replaced(self):
-        old = [user(NOW - 100), tool(NOW - 90, "Bash", self.search, command="a longer command than the next")]
-        shorter = [user(NOW - 80), tool(NOW - 70, "Bash", self.login, command="short")]
-        longer = shorter + [tool(NOW - 60 + step, "Bash", self.login, command="short") for step in range(9)]
+        old = [user(NOW - 100), tool(NOW - 90, "Read", file_path=str(self.search / "a-longer-name-than-the-next.py"))]
+        shorter = [user(NOW - 80), tool(NOW - 70, "Read", file_path=str(self.login / "a.py"))]
+        longer = shorter + [tool(NOW - 60 + step, "Read", file_path=str(self.login / "a.py")) for step in range(9)]
         for name, new in (("cut", shorter), ("rewritten", longer)):
             with self.subTest(name):
                 source = self.new_source()
@@ -200,7 +218,7 @@ class ReadingOnlyWhatIsNew(Case):
                 self.assertEqual(self.only(source=source).branch, "feat/search")
                 self.agent("a1", new)
                 agent = self.only(source=source)
-                self.assertEqual((agent.started, agent.branch, agent.action), (NOW - 80, "feat/login", "Bash: short"))
+                self.assertEqual((agent.started, agent.branch, agent.action), (NOW - 80, "feat/login", "Read: a.py"))
 
     def test_drops_an_agent_whose_file_is_gone(self):
         path = self.agent("a1", [user(NOW - 100)])
@@ -228,7 +246,7 @@ class WhetherAnAgentStillRuns(Case):
 
     def test_runs_while_its_session_does(self):
         self.session()
-        self.assertIs(self.state(), State.RUNNING)
+        self.assertIs(self.state(), state_of(State.RUNNING))
 
     def test_is_gone_when_no_session_file_is_left(self):
         self.assertIs(self.state(), State.SESSION_GONE)
@@ -236,27 +254,26 @@ class WhetherAnAgentStillRuns(Case):
     def test_does_not_call_an_agent_gone_that_was_just_active(self):
         self.assertIs(self.state(last=NOW - 5), State.UNKNOWN)
 
-    @unittest.skipIf(sys.platform == "win32", "Windows can't tell whether a process is alive this way")
     def test_is_gone_when_the_file_was_left_by_a_process_that_ended(self):
         self.session(pid=2 ** 22 + 1)
-        self.assertIs(self.state(), State.SESSION_GONE)
+        self.assertIs(self.state(), state_of(State.SESSION_GONE))
 
-    @unittest.skipUnless(sys.platform == "linux", "only Linux tells when a process started")
     def test_is_gone_when_the_pid_now_belongs_to_another_process(self):
         self.session(procStart="1")
-        self.assertIs(self.state(), State.SESSION_GONE)
-        started = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]
-        self.session(procStart=started)
-        self.assertIs(self.state(), State.RUNNING)
+        # Only Linux tells when a process started, so elsewhere the other process is taken for the session's
+        self.assertIs(self.state(), state_of(State.SESSION_GONE, other=State.RUNNING))
+        own = Path("/proc/self/stat")
+        self.session(procStart=own.read_text().rsplit(")", 1)[1].split()[19] if own.exists() else "2")
+        self.assertIs(self.state(), state_of(State.RUNNING))
 
     def test_a_live_process_wins_over_a_file_left_by_the_session_before_it_was_resumed(self):
         self.session()
         self.session(pid=2 ** 22 + 1)
-        self.assertIs(self.state(), State.RUNNING)
+        self.assertIs(self.state(), state_of(State.RUNNING))
 
     def test_is_gone_when_the_session_was_resumed_after_the_agent_last_acted(self):
         self.session(startedAt=int((NOW - 1000) * 1000))
-        self.assertIs(self.state(), State.SESSION_GONE)
+        self.assertIs(self.state(), state_of(State.SESSION_GONE))
 
     def test_is_unknown_for_a_session_in_another_container_or_on_another_machine(self):
         self.session(pid=2 ** 22 + 1, pidDomain="linux:0123456789abcdef:pid:[1]")
@@ -268,11 +285,16 @@ class WhetherAnAgentStillRuns(Case):
         shutil.rmtree(self.sessions)
         self.assertIs(self.state(), State.UNKNOWN)
 
-    def test_never_signals_a_process_on_windows(self):
-        self.session()
-        with mock.patch("plyline.dashboard.sessions.sys.platform", "win32"), mock.patch("os.kill") as kill:
-            self.assertIs(self.state(), State.UNKNOWN)
-        kill.assert_not_called()
+    def test_is_unknown_on_windows_as_long_as_a_session_file_is_there(self):
+        with platform("win32"), mock.patch("os.kill") as kill:
+            for more in ({}, {"pid": 2 ** 22 + 1}, {"procStart": "1"}, {"startedAt": int((NOW - 1000) * 1000)}):
+                with self.subTest(more):
+                    self.session(**more)
+                    self.assertIs(self.state(), State.UNKNOWN)
+            for path in self.sessions.iterdir():
+                path.unlink()
+            self.assertIs(self.state(), State.SESSION_GONE)
+        kill.assert_not_called()  # it would end the process
 
     def test_is_unknown_without_a_meta_file(self):
         self.session()
@@ -342,11 +364,49 @@ class WhichBranchAnAgentWorksOn(Case):
             with self.subTest(command):
                 self.assertEqual(self.place(self.shell(command)), ("feat/login", False))
 
-    def test_copes_with_commands_that_repeat_themselves(self):
-        with mock.patch("plyline.dashboard.places._join", side_effect=lambda folder, path, windows: path) as join:
-            self.place(self.shell("x=ab\n" + "x=$x$x\n" * 14 + "cd $x"))
-        self.assertLessEqual(len(join.call_args[0][1]), 1000)
-        self.assertEqual(self.place(self.shell("env " * 4000 + "ls", self.login)), ("feat/login", False))
+    def test_the_folder_it_was_started_in_says_nothing_about_its_branch(self):
+        self.assertEqual(self.place(self.shell("ls", self.login), self.shell("make", self.login)), (None, False))
+
+    def test_copes_with_commands_and_paths_without_end(self):
+        deep = self.login.as_posix() + "/d" * 50_000
+        here = self.shell(f"cd {self.login.as_posix()}")
+        for name, record in {
+                "a long folder again and again": self.shell("x=" + "a" * 1000 + "\n" + "cd $x;" * 3000),
+                "one folder deeper each time": self.shell("cd a;" * 2000),
+                "500 folders deeper each time": self.shell("x=" + "y/" * 500 + "\n" + "cd $x;" * 25),
+                "a variable twice as long each time": self.shell("x=ab\n" + "x=$x$x\n" * 60 + "cd $x"),
+                "one word of many long variables": self.shell("x=" + "a" * 1000 + "\ncd " + "$x" * 9000),
+                "a long folder named outright": self.shell(f"cd {deep[:15_000]}"),
+                "a deep file": tool(NOW - 50, "Read", self.root, file_path=deep),
+                "a deep notebook": tool(NOW - 50, "NotebookEdit", self.root, notebook_path=deep),
+                "a deep folder it runs in": self.shell("cd a; ls", deep)}.items():
+            with self.subTest(name):
+                source = self.new_source()
+                self.assertEqual(self.place(record, here, source=source), ("feat/login", False))
+                self.assertLessEqual(len(source.places.seen), 25)
+                self.assertLessEqual(max(map(len, source.places.seen)), 1000)
+        self.assertEqual(self.place(self.shell("env " * 4000 + f"git -C {self.login.as_posix()} log")),
+                         ("feat/login", False))
+
+    def test_a_word_of_many_long_variables_stays_short(self):
+        words = []
+
+        def unquote(*args, real=places._unquote):
+            words.append(real(*args))
+            return words[-1]
+        for word in ("$x" * 9000, '"' + "$x" * 9000 + '"'):
+            for value in ("a" * 1000, "'" + "\\$" * 500 + "'"):
+                with self.subTest(word=word[:3], value=value[:3]), mock.patch.object(places, "_unquote", unquote):
+                    self.assertEqual(self.place(self.shell(f"x={value}\ncd {word}")), (None, False))
+        self.assertLessEqual(max(map(len, words)), 10_000)
+
+    def test_a_folder_relative_to_an_unknown_one_says_nothing(self):
+        with mock.patch("os.getcwd", return_value=str(self.login)):
+            self.assertEqual(self.place(tool(NOW - 50, "Bash", command="cd src")), (None, False))
+
+    def test_copes_with_a_heredoc_whose_end_mark_has_no_end(self):
+        login = self.login.as_posix()
+        self.assertEqual(self.place(self.shell("cat <<" + "a" * 9000 + f"\n; cd {login}\n")), ("feat/login", False))
 
     def test_ignores_a_path_that_is_only_mentioned(self):
         login = self.login.as_posix()
@@ -406,15 +466,16 @@ class WhichBranchAnAgentWorksOn(Case):
                        tool(NOW - 50, "Bash", "C:\\Work", command="cd /c/Work/Shop-worktrees/feat-login"),
                        tool(NOW - 50, "Bash", "C:\\Work", command="git -C Shop-worktrees/feat-login log")):
             with self.subTest(record):
-                self.assertEqual(self.place(record, source=source), ("feat/login", False))
+                started = tool(NOW - 60, "Bash", "C:\\Work", command="ls")
+                self.assertEqual(self.place(started, record, source=source), ("feat/login", False))
 
 
 class MatchingAReviewByItsNumber(Case):
-    def work(self, name, path, description, **more):
-        self.agent(name, [user(NOW - 100), tool(NOW - 90, "Bash", path, command="ls")], description=description, **more)
+    def work(self, name, path, description, at=NOW - 100, **more):
+        self.agent(name, [user(at), goto(at + 1, path, self.root)], description=description, **more)
 
-    def review(self, description="Review T6", **options):
-        self.work("review", self.root, description)
+    def review(self, description="Review T6", at=NOW - 50, **options):
+        self.work("review", self.repo, description, at=at)
         return self.agents(**options)["review"].branch
 
     def test_uses_the_branch_of_the_one_agent_with_the_same_number(self):
@@ -437,11 +498,18 @@ class MatchingAReviewByItsNumber(Case):
         self.work("a2", self.search, "T6 again, for the other plan")
         self.assertIsNone(self.review())
 
-    def test_goes_before_the_folder_the_reviewer_happened_to_be_started_in(self):
-        self.agent("a1", [user(NOW - 100), tool(NOW - 90, "Bash", self.root, command=f"cd {self.login.as_posix()}")],
-                   description="T6 login page")
-        self.work("review", self.search, "Review T6")
-        self.assertEqual(self.agents()["review"].branch, "feat/login")
+    def test_the_folder_an_agent_was_started_in_reaches_no_other_agent(self):
+        started = [user(NOW - 100), tool(NOW - 90, "Bash", self.login, command="ls")]
+        self.agent("a1", started, description="T6 login page")
+        self.assertIsNone(self.review())
+        self.assertIsNone(self.agents()["a1"].branch)
+
+    def test_takes_only_agents_that_started_before_it(self):
+        self.work("old", self.worktrees / "feat-gone", "T6 of the plan before", at=NOW - 900)
+        self.work("review-old", self.repo, "Review T6", at=NOW - 800)
+        self.work("new", self.login, "T6 login page", at=NOW - 100)
+        self.assertEqual(self.review(), "feat/login")
+        self.assertIsNone(self.agents()["review-old"].branch)
 
     def test_goes_before_another_repo_the_reviewer_compares_with(self):
         self.work("a1", self.login, "T6 login page")
@@ -450,14 +518,14 @@ class MatchingAReviewByItsNumber(Case):
         here = tool(NOW - 80, "Bash", self.root, command=f"git -C {self.repo.as_posix()} diff")
         for used, expected in (([*there, here], ("feat/login", False)), (there, (None, True))):
             with self.subTest(expected):
-                self.agent("review", [user(NOW - 100), *used], description="Review T6")
+                self.agent("review", [user(NOW - 90), *used], description="Review T6")
                 review = self.agents(source=self.new_source())["review"]
                 self.assertEqual((review.branch, review.elsewhere), expected)
         stayed = [tool(NOW - 80, "Bash", self.repo, command="git show")] * 9
-        self.agent("review", [user(NOW - 100), *stayed, *there], description="Review T6")
+        self.agent("review", [user(NOW - 90), *stayed, *there], description="Review T6")
         self.assertEqual(self.agents()["review"].branch, "feat/login")
         self.agent("other", [user(NOW - 100), *there], description="T6 in the blog")
-        self.agent("review", [user(NOW - 100), *there, here], description="Review T6")
+        self.agent("review", [user(NOW - 90), *there, here], description="Review T6")
         self.assertIsNone(self.agents()["review"].branch)
 
     def test_does_not_look_in_another_session(self):
@@ -493,7 +561,7 @@ class WhenTheRecordsCantBeRead(Case):
         self.session()
         self.agent("a1", [], finished=False)
         agent = self.only()
-        self.assertEqual((agent.state, agent.started, agent.action), (State.RUNNING, None, ""))
+        self.assertEqual((agent.state, agent.started, agent.action), (state_of(State.RUNNING), None, ""))
 
     def test_skips_records_and_fields_of_another_shape(self):
         odd = [None, 3, "x", [], {}, {"type": 5, "timestamp": 6}, {"type": "user", "timestamp": "yesterday"},
@@ -508,7 +576,7 @@ class WhenTheRecordsCantBeRead(Case):
         self.append(path, "\n\n[[[" + "[" * 100000 + "\n" + '{"a": "\x00"}\n')
         with open(path, "ab") as file:
             file.write(b"\xff\xfe\n")
-        self.append(path, lines([tool(NOW - 60, "Bash", self.login, command="ls")]))
+        self.append(path, lines([goto(NOW - 60, self.login, self.root)]))
         agent = self.only()
         self.assertEqual((agent.started, agent.last_active, agent.branch), (NOW - 95, NOW - 60, "feat/login"))
         self.assertEqual((agent.kind, agent.description, agent.model), ("", "", ""))
@@ -526,19 +594,54 @@ class WhenTheRecordsCantBeRead(Case):
                 (self.sessions / "5.json").write_text(json.dumps({"pid": pid, "sessionId": SESSION, "startedAt": "x"}))
                 self.assertIs(self.only(source=self.new_source()).state, State.UNKNOWN)
 
-    @unittest.skipIf(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0, "needs file permissions")
-    def test_reports_files_it_may_not_read(self):
+    def refuse(self, refused):
+        """Makes the system refuse to open this file or list this folder"""
+        def unless_refused(real):
+            def call(path, *args, **more):
+                if os.fspath(path) == str(refused):
+                    raise PermissionError(errno.EACCES, "Permission denied", str(refused))
+                return real(path, *args, **more)
+            return call
+        return (mock.patch("builtins.open", unless_refused(open)), mock.patch("os.scandir", unless_refused(os.scandir)))
+
+    def test_reports_files_and_folders_it_may_not_read(self):
         path = self.agent("a1", [user(NOW - 100)])
-        path.chmod(0)
-        snapshot = self.read()
-        self.assertEqual((snapshot.agents, snapshot.skipped), ((), 1))
-        self.assertIsNotNone(snapshot.problem)
-        path.chmod(0o600)
-        self.assertIsNone(self.read().problem)
-        projects = self.config / "projects"
-        projects.chmod(0)
-        self.addCleanup(projects.chmod, 0o700)
-        self.assertIsNotNone(self.read().problem)
+        session = path.parent.parent
+        for refused in (path, path.parent, session / "remote-control", session.parent):
+            with self.subTest(refused.name):
+                (session / "remote-control").mkdir(exist_ok=True)
+                source = self.new_source()
+                files, folders = self.refuse(refused)
+                with files, folders:
+                    snapshot = self.read(source)
+                self.assertEqual(snapshot.skipped, 1)
+                if refused.name != "remote-control":
+                    self.assertEqual(snapshot.agents, ())
+                    self.assertIsNotNone(snapshot.problem)
+                snapshot = self.read(source)
+                self.assertEqual((len(snapshot.agents), snapshot.problem, snapshot.skipped), (1, None, 0))
+        files, folders = self.refuse(self.config / "projects")
+        with files, folders:
+            self.assertIn("Permission denied", self.read().problem)
+
+    def test_takes_the_permissions_of_the_real_files_as_they_are(self):
+        path = self.agent("a1", [user(NOW - 100)])
+        for closed, attempt in ((path, path.read_bytes), (path.parent, lambda: os.listdir(path.parent)),
+                                (path.parent.parent.parent, lambda: os.listdir(path.parent.parent.parent))):
+            with self.subTest(closed.name):
+                mode = closed.stat().st_mode
+                closed.chmod(0)
+                try:
+                    try:
+                        attempt()
+                        allowed = True  # root reads anything, and Windows only takes away writing
+                    except PermissionError:
+                        allowed = False
+                    snapshot = self.read(self.new_source())
+                finally:
+                    closed.chmod(mode)
+                self.assertEqual((len(snapshot.agents), snapshot.skipped, snapshot.problem is None),
+                                 (1, 0, True) if allowed else (0, 1, False))
 
 
 if __name__ == "__main__":

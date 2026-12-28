@@ -9,8 +9,8 @@ from typing import NamedTuple, Optional
 _FILE_TOOLS = {"Read": "file_path", "Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
 _WORD = r"""(?:[^\s;&|()<>"'\\]|"(?:[^"\\]|\\.)*"|'[^']*'|\\.)+"""
 _TOKEN = re.compile(rf"(?P<comment>(?<!\S)\#[^\n]*)|(?P<word>{_WORD})|(?P<end>[;&|()\n])", re.DOTALL)
-_HEREDOC = re.compile(r"""(?<!<)<<-?[ \t]*(?P<quote>['"]?)(?P<word>[\w.-]+)(?P=quote)(?P<rest>[^\n]*)\n"""
-                      r"""(?:(?:.*?\n)??[ \t]*(?P=word)[ \t]*(?=\n|\)|$)|.*)""", re.DOTALL)
+_HEREDOC = re.compile(r"""(?<!<)<<-?[ \t]*(?P<quote>['"]?)(?P<word>[\w.-]{1,100})(?![\w.-])(?P=quote)"""
+                      r"""(?P<rest>[^\n]*)\n(?:(?:.*?\n)??[ \t]*(?P=word)[ \t]*(?=\n|\)|$)|.*)""", re.DOTALL)
 _QUOTED = re.compile(r""""((?:[^"\\]|\\.)*)"|'([^']*)'|\\(.)|([^"'\\]+)""", re.DOTALL)
 # What can come before a command without changing which folder it goes to
 _BEFORE = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time", "command", "exec", "export"}
@@ -19,17 +19,19 @@ _VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 _GIT_DRIVE = re.compile(r"/([A-Za-z])(?=/|$)")
 # A longer one is a file being written, and scanning it would slow the screen down
 _COMMAND_LENGTH = 20_000
-# Longer than any path. x=$x$x would otherwise double the text each time a command repeats it
-_VALUE_LENGTH = 1_000
+# A longer path is left out. Without a limit x=$x$x or cd $x, repeated in one command, can use up all memory
+_PATH_LENGTH = 1_000
+# Enough for any real command. Each folder costs a look at every folder above it
+_FOLDERS = 20
 
 
 def folders_used(name, given, cwd, windows=False):
     """The folders a tool call works in: those it names, or else the one it was started in"""
-    cwd = cwd if isinstance(cwd, str) else ""
+    cwd = cwd if isinstance(cwd, str) and len(cwd) <= _PATH_LENGTH else ""
     key = _FILE_TOOLS.get(name)
     if key:
         path = given.get(key)
-        return [_parent(path)] if isinstance(path, str) and path else []
+        return [_parent(path)] if isinstance(path, str) and 0 < len(path) <= _PATH_LENGTH else []
     command = given.get("command")
     named = _named_in(command[:_COMMAND_LENGTH], cwd, windows) if isinstance(command, str) else []
     return named or ([cwd] if cwd else [])
@@ -40,15 +42,30 @@ def _parent(path):
 
 
 def _join(folder, path, windows):
+    """The path as seen from the folder, or None when it is too long or the folder isn't known"""
+    if len(path) > _PATH_LENGTH:
+        return None
+    flavour = ntpath if windows else posixpath
     if windows:
-        path = _GIT_DRIVE.sub(r"\1:", path, count=1) if _GIT_DRIVE.match(path) else path
-        return ntpath.normpath(ntpath.join(folder, path))
-    return posixpath.normpath(posixpath.join(folder, path))
+        path = _GIT_DRIVE.sub(r"\1:", path, count=1)
+    joined = flavour.normpath(flavour.join(folder, path))
+    return joined if len(joined) <= _PATH_LENGTH and flavour.isabs(joined) else None
 
 
 def _unquote(word, variables):
+    expanded = 0
+
+    def value(found):
+        nonlocal expanded
+        # The word is far too long for a path by now, even once its backslashes are gone
+        if expanded > 4 * _PATH_LENGTH:
+            return ""
+        text = variables.get(found[1] or found[2], found[0])
+        expanded += len(text)
+        return text
+
     def expand(text):
-        return _VARIABLE.sub(lambda found: variables.get(found[1] or found[2], found[0]), text)
+        return _VARIABLE.sub(value, text)
 
     def piece(found):
         double, single, escaped, plain = found.groups()
@@ -61,7 +78,8 @@ def _unquote(word, variables):
 def _named_in(command, cwd, windows):
     """The folders a shell command changes to with cd, env --chdir or git -C. A path anywhere else, such as in a
     heredoc or a message, is only text"""
-    command = _HEREDOC.sub(lambda found: found["rest"] + "\n", command)
+    # Without a last newline, every << on the last line would be searched for one to the end
+    command = _HEREDOC.sub(lambda found: found["rest"] + "\n", command + "\n")
     folders = []
     variables = {"HOME": os.path.expanduser("~")}
     words = []
@@ -81,7 +99,11 @@ def _named_in(command, cwd, windows):
         if found.startswith(("$", "~", "`")) or found == "-":
             continue
         folder = _join(cwd, found, windows)
+        if folder is None:
+            continue
         folders.append(folder)
+        if len(folders) == _FOLDERS:
+            break
         if stays:
             cwd = folder
     return folders
@@ -94,7 +116,8 @@ def _target(words, variables):
     while words:
         assigned = _ASSIGNMENT.fullmatch(words[0])
         if assigned:
-            variables[assigned[1]] = assigned[2][:_VALUE_LENGTH]
+            # One character more than a path may have, so that a cut value isn't taken for a path
+            variables[assigned[1]] = assigned[2][:_PATH_LENGTH + 1]
         elif words[0] == "env":
             in_env = True
         elif in_env and words[0].startswith("--chdir="):
@@ -121,7 +144,6 @@ def _target(words, variables):
 
 class Verdict(NamedTuple):
     branch: Optional[str]
-    sure: bool  # whether the agent went to the branch's worktree itself, rather than being started there
     elsewhere: bool  # whether it mostly works in another repo
     here: bool  # whether it works in this repo at all
 
@@ -208,7 +230,8 @@ class Places:
 
     def judge(self, used, inherited, branches):
         """What the places an agent worked in say about it. inherited counts the calls that ran in the folder it was
-        started in without naming any: the session that started it was often left there by an earlier task"""
+        started in without naming any. They don't count for the branch: the session that started the agent was often
+        left there by an earlier task"""
         names = {}
         for branch in branches:
             name = branch.replace("/", "-")
@@ -218,12 +241,10 @@ class Places:
             if place is not None:
                 repos[place[1] if place[0] == "other" else None] += count
         elsewhere = bool(repos) and max(repos.values()) > repos[None]
-        for sure, places in ((True, used), (False, inherited)):
-            here = Counter()
-            for place, count in places.items():
-                # Two branches can share a folder name, and then it says nothing
-                if place is not None and place[0] == "worktree" and len(names.get(place[1], ())) == 1:
-                    here[names[place[1]][0]] += count
-            if here and not elsewhere:
-                return Verdict(here.most_common(1)[0][0], sure, False, True)
-        return Verdict(None, False, elsewhere, repos[None] > 0)
+        here = Counter()
+        for place, count in used.items():
+            # Two branches can share a folder name, and then it says nothing
+            if place is not None and place[0] == "worktree" and len(names.get(place[1], ())) == 1:
+                here[names[place[1]][0]] += count
+        branch = here.most_common(1)[0][0] if here and not elsewhere else None
+        return Verdict(branch, elsewhere, repos[None] > 0)
