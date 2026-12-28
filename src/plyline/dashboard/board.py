@@ -258,8 +258,10 @@ def duration(seconds) -> str:
     seconds = max(0, int(seconds))
     if seconds < 60:
         return f"{seconds}s"
-    minutes = seconds // 60
-    return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60:02d}m"
+    minutes, hours = seconds // 60, seconds // 3600
+    if hours >= 48:
+        return f"{hours // 24}d"
+    return f"{minutes}m" if minutes < 60 else f"{hours}h{minutes % 60:02d}m"
 
 
 def _task_key(branch):
@@ -372,7 +374,8 @@ def _asked(task: Task, state: Optional[wait_state.State], held: Optional[Held], 
         got = approved is not None and approved > task.recorded
         since = state.since if ended else task.recorded
     elif ended and not _is_over(state, held, read_at):
-        got = approved is not None and approved >= state.since
+        # The approval's time is in whole seconds too
+        got = approved is not None and approved >= int(state.since)
         since = state.since
     else:
         return None, False
