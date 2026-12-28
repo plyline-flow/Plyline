@@ -81,6 +81,11 @@ def wait_merge(subject, found, parents):
     return MERGE_SUBJECT.match(subject) if len(parents) == 2 and found.get("check") else None
 
 
+def merge_title(body, branch):
+    """The title the task's record gave the merge"""
+    return next((line for line in body.splitlines() if line.strip()), branch)
+
+
 def merged_through_wait(git: Git, sha):
     """Whether the first-parent line up to sha holds a merge plyline wait made"""
     candidates = git.out("log", "--first-parent", "--merges", "--grep=^check: ", "--format=%H", sha).split()
@@ -120,7 +125,7 @@ def entry(git: Git, settings: Settings, commit):
     changed = f"    {size(git, f'{commit}^1..{commit}')}"
     lines = []
     if merged:
-        title = next((line for line in body.splitlines() if line.strip()), merged[1])
+        title = merge_title(body, merged[1])
         checks = found.get("check", [])
         unchecked = checks == [NO_CHECK]
         shown = []
