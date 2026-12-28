@@ -1,15 +1,16 @@
 """Whether what a plyline wait on this machine left is still true of its task, and what it says, for plyline list and
 plyline dashboard
 
-Only functions of what they are given: nothing here reads git, a file or the clock. Times are seconds since the epoch,
-durations are seconds. read_at is the time just before the remote was read, so that anything later may be missing from
-what was read."""
+Only functions of what they are given: nothing here reads a file or the clock, and only of_these_tasks reads git, for
+the caller to do first. Times are seconds since the epoch, durations are seconds. read_at is the time just before the
+remote was read, so that anything later may be missing from what was read."""
 import enum
 import re
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from . import wait_state
-from .overview import Held, Overview, Task
+from .git import Git
+from .overview import Held, Overview, Task, read_starts
 
 # What plyline wait has the agent report after it ended with NEEDS_APPROVAL; agents add to it and vary the case
 APPROVAL_STATUS = "waiting: approval"
@@ -45,6 +46,22 @@ def duration(seconds) -> str:
     if hours >= 48:
         return f"{hours // 24}d"
     return f"{minutes}m" if minutes < 60 else f"{hours}h{minutes % 60:02d}m"
+
+
+def of_these_tasks(git: Git, tasks: List[Task], states: List[wait_state.State]) -> List[wait_state.State]:
+    """The states without those of an earlier task with the same name, which stay when another clone drops that one.
+    Asks git, for all at once, only about tasks whose record changed after the wait ended. A wait that runs counts: it
+    goes on with whichever task has the name"""
+    records = {task.branch: task.record for task in tasks if task.record}
+    recorded = {task.branch: task.recorded for task in tasks}
+    # git keeps whole seconds, rounded down, so a wait right after plyline start never looks older than its task
+    doubtful = [state for state in states
+                if not state.running and state.branch in records and state.since < recorded[state.branch]]
+    if not doubtful:
+        return states
+    starts = read_starts(git, {records[state.branch] for state in doubtful})
+    return [state for state in states
+            if state not in doubtful or state.since >= starts[records[state.branch]]]
 
 
 def current_locks(overview: Overview, states, read_at) -> Dict[str, Held]:
@@ -159,5 +176,5 @@ def told(task: Task, state: Optional[wait_state.State], held: Optional[Held], re
         return waited
     if held.holder == task.branch:
         # A lock the wait itself just gave back may be gone by now
-        return waited + (" its own last wait left" if state.since <= read_at else "")
+        return waited + (", still taken by its own last wait" if state.since <= read_at else "")
     return f"{waited if state.phase == wait_state.WAITING else 'lost the lock'}, behind {one_line(held.holder)}"

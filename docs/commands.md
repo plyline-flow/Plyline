@@ -31,12 +31,16 @@ A task's line gets one more field at the end when its last `plyline wait` left s
 
 | Field | When it shows |
 |---|---|
-| `waited 3m for the lock, behind feat/checkout` | Its `wait` runs and waits for the merge lock |
-| `last wait failed 6m ago: check failed: make test; log: <path>` | Its last `wait` ended without merging. The log is there only when a check failed. A new commit or another `wait` clears it |
-| `plyline wait was killed during the check, which began 6m ago` | Its last `wait` was killed before it could say why it ended. Cleared the same way |
+| `waited 3m for the lock, behind feat/checkout` | Its `wait` runs and waits for the merge lock, which `feat/checkout` has. The end is left out when it isn't known who has the lock |
+| `waited 3m for the lock, still taken by its own last wait` | An earlier `wait` of the same task was killed while it had the lock. The new one takes the lock over after `plyline.turn` |
+| `lost the lock, behind feat/checkout` | Its `wait` had the lock and stopped renewing it for longer than `plyline.turn`, so another task took it. The `wait` goes back to waiting |
+| `last wait failed 6m ago: check failed: make test; log: <path>` | Its last `wait` ended without merging. The log is there only when a check failed |
+| `plyline wait was killed during the check, which began 6m ago` | Its last `wait` was killed before it could say why it ended |
 | `needs approval for 8m: removes more tests than it adds (removed 1, added 0)` | Its last `wait` ended for want of an approval, or its agent reported `waiting: approval` after another failure. An approval or another `wait` clears it |
 
-`wait` keeps this in the clone's `.git`, so you see it only in the clone where that `wait` ran and in its worktrees. For a task from another clone or machine the line stays as it is.
+A new commit or another `wait` clears a failure. When the `wait` ended before it read the remote, for example because `--head` named another commit than the worktree is at, a new commit doesn't clear it and only another `wait` does.
+
+`wait` keeps this in the clone's `.git`, so you see it only in the clone where that `wait` ran and in its worktrees. For a task from another clone or machine the line stays as it is. When another clone waits for the same task and fails too, this clone still shows the reason of its own `wait`.
 
 `plyline list <branch>` shows the history of one task instead: its title, then one line per update of its record, oldest first, with the time and the fields that update changed. The first of them holds the scope, integration branch and status `start` wrote. Since `status` keeps each version of the record, you can follow from any machine what the task's agent reported and when. The history lasts as long as the task: once `wait` merges it or `drop` gives it up, its record is gone. A branch with no task registered ends with 1.
 

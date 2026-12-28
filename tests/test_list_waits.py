@@ -1,21 +1,27 @@
 """What plyline list adds to a task's line about its wait: how long it waits for the lock, or why the last one ended"""
+import contextlib
+import io
 import itertools
 import json
+import os
 import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from support import BASE, SRC, LockHolder, git, write
+from support import BASE, EMPTY_TREE, SRC, LockHolder, git, write
 from test_wait_state import A, B, DROP_THREE, FAILS, LONG, StateCase
 
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 import test_dashboard_board as made  # noqa: E402
-from plyline import overview, settings, wait_state, wait_status  # noqa: E402
+from plyline import overview, settings, tasks, wait_state, wait_status  # noqa: E402
+from plyline.dashboard.background_git import BackgroundGit  # noqa: E402
 from plyline.dashboard.board import Stage, build  # noqa: E402
 from plyline.dashboard.claude_source import Snapshot  # noqa: E402
+from plyline.dashboard.feed import Feed  # noqa: E402
 from plyline.git import Git  # noqa: E402
 
 AGE = r"\d+[sm]"
@@ -51,15 +57,48 @@ class ListCase(StateCase):
         path = self.state_file()
         path.write_text(json.dumps({**json.loads(path.read_text()), **fields}))
 
+    def listed_when(self, act):
+        """What list prints when this happens just after it looked at the remote"""
+        here, printed = Git(self.main, "." if self.SELF else "origin"), io.StringIO()
+        look, pending = here.remote_refs, [act]
+
+        def late(*patterns):
+            refs = look(*patterns)
+            pending.pop()()
+            return refs
+        with mock.patch.object(here, "remote_refs", late), contextlib.redirect_stdout(printed):
+            tasks.list_tasks(here, settings.load(here))
+        self.assertEqual(pending, [])
+        return printed.getvalue().splitlines()
+
+    def on_dashboard(self, branch):
+        """The dashboard's row of the task"""
+        here = BackgroundGit(self.main, "." if self.SELF else "origin")
+        feed = Feed(here, settings.load(here))
+        self.addCleanup(feed.stop)
+        feed.read_remote()
+        feed.read_local()
+        self.assertEqual((feed.look.trouble, feed.look.local_trouble), (None, None))
+        row, = [row for row in feed.look.board.tasks if row.branch == branch]
+        return row
+
+    def start_early(self, branch, files):
+        """A task from an hour ago with a commit from now, so that a wait can have ended some minutes ago"""
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": f"@{int(time.time()) - 3600} +0000"}):
+            worktree = self.start(branch)
+        write(worktree, files, f"work of {branch}")
+        self.push(worktree)
+        return worktree
+
     def failed(self, branch="broken"):
         """A task whose check just failed"""
-        worktree = self.start(branch, FAILS)
+        worktree = self.start_early(branch, FAILS)
         self.assertExit(self.plyline(worktree, "wait"), 2)
         return worktree
 
     def lacks_approval(self):
         """A task whose wait just ended for want of an approval, and the digest to approve"""
-        worktree = self.start("fewer", {"test_lib.py": DROP_THREE})
+        worktree = self.start_early("fewer", {"test_lib.py": DROP_THREE})
         digest = self.plyline(worktree, "wait").out.split('--risk "')[1].split()[0]
         self.assertExit(self.plyline(worktree, "status", "--risk", f"{digest} three is covered by two"), 0)
         result = self.plyline(worktree, "wait")
@@ -125,6 +164,59 @@ class ListWaitsTest(ListCase):
             self.until(lambda: not self.states()["killed"].running, "the killed wait still counts as running")
             self.assertAdds("killed", f"plyline wait was killed while waiting for the lock, since {AGE} ago")
 
+    def test_a_wait_behind_the_lock_its_killed_run_left_says_so(self):
+        git(self.main, "config", "plyline.turn", str(LONG))
+        self.hold_checks()
+        worktree = self.start("again", B)
+        killed = self.background(worktree)
+        pid = self.until_phase("again", wait_state.CHECKING).pid
+        killed.kill()
+        killed.wait()
+        self.background(worktree)
+        self.until_phase("again", wait_state.WAITING, other_than=pid)
+        self.assertAdds("again", f"waited {AGE} for the lock, still taken by its own last wait")
+        self.let_go()
+
+    def test_a_check_whose_lock_another_task_took_says_who_has_it(self):
+        # So long that the wait doesn't find out itself while this looks
+        git(self.main, "config", "plyline.turn", str(4 * LONG))
+        self.hold_checks()
+        worktree = self.start("robbed", B)
+        self.background(worktree)
+        self.until_phase("robbed", wait_state.CHECKING)
+        with LockHolder(self.store, renew=False):
+            self.assertAdds("robbed", "lost the lock, behind someone-else")
+        self.let_go()
+
+    def test_a_wait_that_nobody_is_known_to_hold_up_only_says_how_long(self):
+        git(self.main, "config", "plyline.turn", str(LONG))
+        worktree = self.start("late", B)
+        with LockHolder(self.store, renew=False) as holder:
+            nameless = git(self.store, "commit-tree", EMPTY_TREE, "-m", "lock:", env=holder.env)
+            git(self.store, "update-ref", holder.ref, nameless)
+            self.background(worktree)
+            self.until_phase("late", wait_state.WAITING)
+            self.assertAdds("late", f"waited {AGE} for the lock")
+
+    def test_a_check_that_began_since_the_look_at_the_remote_is_not_said_to_wait(self):
+        self.hold_checks()
+        worktree = self.start("quick", B)
+
+        def begin():
+            self.background(worktree)
+            self.until_phase("quick", wait_state.CHECKING)
+        self.assertEqual(self.listed_when(begin), [self.plain("quick")])
+        self.let_go()
+
+    def test_a_failure_of_a_commit_newer_than_the_look_at_the_remote_shows(self):
+        worktree = self.start("quick", B)
+
+        def fail():
+            write(worktree, FAILS, "broke it")
+            self.assertExit(self.plyline(worktree, "wait"), 2)
+        line, = self.listed_when(fail)
+        self.assertRegex(line, rf" \| last wait failed {AGE} ago: check failed: ")
+
     def test_a_status_that_asks_after_a_failed_wait_shows_for_how_long(self):
         worktree = self.failed()
         self.assertExit(self.plyline(worktree, "status", "waiting: approval"), 0)
@@ -176,6 +268,111 @@ class ListApprovalElsewhereTest(ListCase):
         _, digest = self.lacks_approval()
         self.assertExit(self.plyline(self.clone("other"), "approve", "fewer", "--digest", digest), 0)
         self.assertAddsNothing("fewer")
+
+
+class SameNameAgainTest(ListCase):
+    """A task dropped and started again in another clone, which leaves this clone's state of the first one"""
+
+    def again(self, worktree, branch, seconds):
+        """The new task begins this long after the old one's wait ended"""
+        other = self.clone("other")
+        git(other, "switch", "-q", branch)
+        self.assertExit(self.plyline(other, "drop"), 0)
+        git(other, "switch", "-q", "main")
+        git(other, "branch", "-D", branch)
+        date = f"@{int(self.states()[branch].since) + seconds} +0000"
+        self.assertExit(self.plyline(other, "start", branch, f"Task {branch}", f"scope of {branch}",
+                                     env={"GIT_COMMITTER_DATE": date}), 0)
+        return other.parent / "other-worktrees" / branch
+
+    def test_what_the_first_one_needed_says_nothing_about_the_second(self):
+        worktree, _ = self.lacks_approval()
+        self.assertIs(self.on_dashboard("fewer").stage, Stage.APPROVAL)
+        self.rewrite(since=time.time() - 10)
+        again = self.again(worktree, "fewer", 1)
+        self.assertAddsNothing("fewer")
+        self.assertIs(self.on_dashboard("fewer").stage, Stage.IDLE)
+        # The task's age is that of its first record, however many followed
+        self.assertExit(self.plyline(again, "status", "writing"), 0)
+        self.assertAddsNothing("fewer", status="writing")
+        self.assertIs(self.on_dashboard("fewer").stage, Stage.IDLE)
+
+    def test_a_wait_that_ended_in_the_second_its_task_began_counts(self):
+        """git keeps whole seconds, so a task begun just before its wait never looks younger than that"""
+        worktree = self.failed()
+        self.rewrite(head=None)
+        self.again(worktree, "broken", 0)
+        self.assertAdds("broken", f"last wait failed {AGE} ago: check failed: .*")
+        self.assertIs(self.on_dashboard("broken").stage, Stage.FAILED)
+
+    def test_a_status_after_the_failure_does_not_make_the_task_new(self):
+        worktree = self.failed()
+        self.rewrite(since=time.time() - 0.01)
+        time.sleep(1.1)
+        self.assertExit(self.plyline(worktree, "status", "looking into it"), 0)
+        self.assertAdds("broken", f"last wait failed {AGE} ago: check failed: .*", status="looking into it")
+        self.assertIs(self.on_dashboard("broken").stage, Stage.FAILED)
+
+    def test_many_tasks_take_one_more_git_command_and_no_fetch(self):
+        for branch in ("one", "two", "three"):
+            worktree = self.start(branch)
+            self.leave_a_failure(branch)
+            if branch == "one":
+                before = self.commands()
+            time.sleep(1.1)
+            self.assertExit(self.plyline(worktree, "status", "looking into it"), 0)
+        self.assertEqual(len([line for line in self.listed() if "last wait failed" in line]), 3)
+        after = self.commands()
+        self.assertEqual(len(after), len(before) + 1, (before, after))
+        self.assertNotIn("fetch", after)
+
+    def commands(self):
+        trace = self.tmp / f"trace-{time.monotonic_ns()}"
+        self.listed(env={"GIT_TRACE": str(trace)})
+        return [line.split("built-in: git ")[1].split()[0] for line in trace.read_text().splitlines()
+                if "built-in: git " in line]
+
+
+class ReadOnlyTest(ListCase):
+    """Whoever may read the files but not write them"""
+
+    def test_waits_that_run_never_look_killed(self):
+        self.hold_checks()
+        a, b = self.start("a", A), self.start("b", B)
+        self.background(a)
+        self.until_phase("a", wait_state.CHECKING)
+        self.background(b)
+        self.until_phase("b", wait_state.WAITING)
+        for path in (self.common / "plyline" / "waits").glob("*.lock"):
+            os.chmod(path, 0o444)
+            self.addCleanup(lambda path=path: path.exists() and os.chmod(path, 0o644))
+        first, second, _ = self.listed()
+        self.assertEqual(first, self.plain("a"))
+        self.assertRegex(second, rf"\| waited {AGE} for the lock, behind a$")
+        self.assertEqual([self.on_dashboard(name).stage for name in ("a", "b")], [Stage.CHECKING, Stage.QUEUED])
+        self.let_go()
+
+    def test_a_killed_wait_still_shows_as_killed(self):
+        worktree = self.start("killed", B)
+        with LockHolder(self.store):
+            wait = self.background(worktree)
+            self.until_phase("killed", wait_state.WAITING)
+            wait.kill()
+            wait.wait()
+            self.until(lambda: not self.states()["killed"].running, "the killed wait still counts as running")
+        lock, = (self.common / "plyline" / "waits").glob("*.lock")
+        os.chmod(lock, 0o444)
+        self.addCleanup(os.chmod, lock, 0o644)
+        self.assertAdds("killed", "plyline wait was killed .*")
+
+    def test_a_wait_nobody_can_tell_about_shows_only_once_it_ended(self):
+        self.failed()
+        # Nobody can open a folder as a file, not even root
+        self.state_file().with_suffix(".lock").mkdir()
+        self.assertAdds("broken", "last wait failed .*")
+        self.rewrite(phase=wait_state.WAITING, code=None, reason=None, log=None)
+        self.assertAddsNothing("broken")
+        self.assertIs(self.on_dashboard("broken").stage, Stage.IDLE)
 
 
 class BrokenStateTest(ListCase):
