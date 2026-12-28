@@ -8,6 +8,9 @@ from datetime import datetime
 from .places import folders_used
 
 ACTION_WIDTH = 80
+# What Claude Code adds as a message of its own when an agent is stopped. Nothing else says so: the meta file stays as
+# it was
+_INTERRUPTIONS = ("[Request interrupted by user]", "[Request interrupted by user for tool use]")
 # T6 or T15b. The numbers of acceptance criteria and use cases, AC1 and UC1, don't match: they aren't tasks
 _TASK_NUMBER = re.compile(r"(?<![A-Za-z0-9-])[A-Z]\d+[a-z]?(?![A-Za-z0-9])")
 # Escape sequences go as a whole; dropping only the escape character would leave "[31m" behind
@@ -78,6 +81,12 @@ def _describe(name, given):
     return one_line(f"{name}: {target}", ACTION_WIDTH) if target else name
 
 
+def _is_interruption(kind, content):
+    # The whole message has to be this one text: output, prompts and files can quote it
+    return (kind == "user" and isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict)
+            and content[0].get("type") == "text" and content[0].get("text") in _INTERRUPTIONS)
+
+
 class Transcript:
     """An agent-<id>.jsonl, and what was read of it so far"""
 
@@ -98,6 +107,7 @@ class Transcript:
         self.action = ""
         self.action_time = None
         self.call = None  # the latest tool call, until it is described
+        self.interrupted = False
         self.home = None  # the folder it was started in
         self.used = Counter()
         self.inherited = Counter()
@@ -141,14 +151,18 @@ class Transcript:
         self.records += 1
         # The times jump back within a file, and the file's own time can be hours late
         self.last_active = at if self.last_active is None else max(self.last_active, at)
+        kind = record.get("type")
         # Earlier records can be commands that waited in the session's queue long before the agent existed
-        if self.started is None and record.get("type") == "user":
+        if self.started is None and kind == "user":
             self.started = at
         cwd = record.get("cwd")
         self.home = self.home or cwd
         message = record.get("message")
-        content = message.get("content") if record.get("type") == "assistant" and isinstance(message, dict) else None
-        for block in content if isinstance(content, list) else ():
+        content = message.get("content") if isinstance(message, dict) else None
+        if kind in ("user", "assistant"):
+            # By the order in the file: what follows once a message wakes the agent up can have an earlier time
+            self.interrupted = _is_interruption(kind, content)
+        for block in content if kind == "assistant" and isinstance(content, list) else ():
             if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("name"), str):
                 given = block.get("input") if isinstance(block.get("input"), dict) else {}
                 if self.action_time is None or at >= self.action_time:

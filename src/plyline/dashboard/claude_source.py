@@ -23,7 +23,8 @@ _TRANSCRIPT = re.compile(r"agent-(.+)\.jsonl")
 class State(enum.Enum):
     RUNNING = "running"
     FINISHED = "finished"
-    SESSION_GONE = "session gone"  # interrupted: it never finished, and the process that ran it has ended
+    SESSION_GONE = "session gone"  # it never finished, and the process that ran it has ended
+    STOPPED = "stopped"  # by the person or the agent that started it, which leaves its session running
     UNKNOWN = "unknown"  # can't tell whether it still runs; last_active is the only hint
 
 
@@ -55,8 +56,8 @@ class ClaudeSource:
     """The subagents of every Claude Code session on this machine, seen from one repo
 
     common_dir and worktrees_dir are what Git.common_dir() and Git.worktrees_dir() give for the repo. An agent is
-    listed when its last action is at most `recent` seconds old, or when it hasn't finished and its session may still
-    run."""
+    listed when its last action is at most `recent` seconds old, or when it hasn't finished, wasn't stopped and its
+    session may still run."""
 
     def __init__(self, common_dir, worktrees_dir, config=None, recent=RECENT):
         self.config = Path(config or os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"))
@@ -178,7 +179,8 @@ class ClaudeSource:
     def _listed(self, transcript, meta, sessions, now):
         if transcript.last_active is None or now - transcript.last_active <= self.recent:
             return True
-        return meta.unfinished and self._state(transcript, meta, sessions, now) is not State.SESSION_GONE
+        return meta.unfinished and self._state(transcript, meta, sessions, now) not in (State.STOPPED,
+                                                                                        State.SESSION_GONE)
 
     def _judge(self, transcript, branches):
         return self.places.judge(transcript.used, transcript.inherited, branches)
@@ -230,6 +232,8 @@ class ClaudeSource:
     def _state(transcript, meta, sessions, now):
         if meta.finished:
             return State.FINISHED
+        if transcript.interrupted:
+            return State.STOPPED
         running = sessions.runs(transcript.session, transcript.last_active, now) if meta.state_known else None
         return {True: State.RUNNING, False: State.SESSION_GONE, None: State.UNKNOWN}[running]
 

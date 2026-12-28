@@ -182,6 +182,13 @@ class TasksTest(PageTest):
         self.assertIn("cut off", row)
         self.assertIn("0 agents running", lines[0])
 
+    async def test_a_stopped_agent_is_shown_as_stopped(self):
+        """AC1"""
+        lines = await self.seen(tasks=[task()], agents=[agent("x", None, AgentState.STOPPED, active=ago(120))])
+        self.assertRegex(next(line for line in lines if "Other agents" not in line and "Build the login page" in line),
+                         r"stopped +Build the login page +implementer +stopped 2m ago +28m")
+        self.assertIn("0 agents running", lines[0])
+
     async def test_a_task_that_cannot_be_read_yet_is_named(self):
         self.assertIn("Can't read this task yet: feat/login", "\n".join(await self.seen(unread=["feat/login"])))
 

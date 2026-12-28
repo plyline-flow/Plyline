@@ -71,7 +71,7 @@ Enter opens a page about the selected task, with its steps on the way to the int
 - `skipped`: the task merged [without checks](commands.md#merging-without-checks).
 - `unknown`: the dashboard can't tell.
 
-An agent is `running`, `finished`, `cut off` when its session ended before it was done, or `unknown`.
+An agent is `running`, `finished`, `stopped` when you or its session stopped it, `cut off` when its session ended before it was done, or `unknown`. A stopped agent shows as `running` again once a message wakes it up.
 
 ## Window size
 
@@ -91,8 +91,8 @@ It looks at your machine every 2 seconds and at the remote every `plyline.every`
 
 - It shows only Claude Code's subagents. A task that a main Claude Code session or another tool such as Codex works on shows without an agent, so it reads `idle` while the agent codes. Its commits, status and merges show as usual.
 - What a `plyline wait` is doing, and how it ended, shows only when it ran in this clone or one of its worktrees, with a Plyline version that has the dashboard. For a task from another clone or machine you see who has the merge lock, but not who waits for it or why a check failed. A task whose agent reports `waiting: approval`, as `plyline wait` tells it to, shows as `approval` from anywhere.
-- On Windows, the dashboard can't tell whether an agent still runs. An agent that hasn't finished counts as at work for 2 minutes after its last action, with a `?` next to it.
-- After you close a Claude Code session, its unfinished agents can show as `unknown` for up to 2 minutes before they show as `cut off`.
+- On Windows, the dashboard can't tell whether an agent still runs. An agent that hasn't finished and wasn't stopped counts as at work for 2 minutes after its last action, with a `?` next to it.
+- After you close a Claude Code session, agents that were still at work can show as `unknown` for up to 2 minutes before they show as `cut off`.
 - Merge times are approximate and start with `~`. Git records when the check of a merge began, and the merge lands when the check ends.
 - When the integration branch was squashed into `main` and `main` also has changes the integration branch lacks, the dashboard can't tell that the tasks were delivered, and Done keeps listing them.
 - Nobody has tested it on macOS yet. CI runs its tests on Linux and Windows.

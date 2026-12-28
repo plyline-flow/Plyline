@@ -9,9 +9,10 @@ STAGES = {Stage.APPROVAL: YELLOW, Stage.FAILED: RED, Stage.STALLED: RED, Stage.C
           Stage.REVIEW: PINK, Stage.CODING: BLUE, Stage.IDLE: DIM}
 STEPS = {Step.DONE: GREEN, Step.ACTIVE: YELLOW, Step.FAILED: RED, Step.PENDING: DIM, Step.NOT_SEEN: DIM,
          Step.SKIPPED: YELLOW, Step.UNKNOWN: DIM}
-AGENTS = {State.RUNNING: ("running", BLUE), State.FINISHED: ("finished", DIM), State.SESSION_GONE: ("cut off", RED),
-          State.UNKNOWN: ("unknown", DIM)}
-EVENTS = {EventKind.MERGED: GREEN, EventKind.WAIT_ENDED: YELLOW, EventKind.STALLED: RED, EventKind.SESSION_ENDED: RED}
+AGENTS = {State.RUNNING: ("running", BLUE), State.FINISHED: ("finished", DIM), State.STOPPED: ("stopped", RED),
+          State.SESSION_GONE: ("cut off", RED), State.UNKNOWN: ("unknown", DIM)}
+EVENTS = {EventKind.MERGED: GREEN, EventKind.WAIT_ENDED: YELLOW, EventKind.STALLED: RED, EventKind.AGENT_STOPPED: RED,
+          EventKind.SESSION_ENDED: RED}
 ALARMS = (Stage.FAILED, Stage.STALLED)
 
 
@@ -61,7 +62,7 @@ def agent_note(agent: Agent, now):
     ago = f"{duration(now - agent.last_active)} ago"
     if agent.state in (State.RUNNING, State.UNKNOWN):
         return f"{agent.action}; {ago}" if agent.action else f"last seen {ago}"
-    return f"{'finished' if agent.state is State.FINISHED else 'cut off'} {ago}"
+    return f"{AGENTS[agent.state][0]} {ago}"
 
 
 def clock(moment, now, about=False):
