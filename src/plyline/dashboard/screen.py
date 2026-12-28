@@ -1,16 +1,199 @@
-"""The screen plyline dashboard opens. The only module that imports Textual, which only the dashboard extra installs"""
+"""The screen plyline dashboard opens. With the modules that draw for it, the only one that needs what the dashboard
+extra installs, and the only one that imports Textual"""
+import time
+
+# Before Rich, which comes with it: the command tells that the extra is missing by this one's name
+from textual import events
 from textual.app import App
-from textual.widgets import Footer, Header
+from textual.binding import Binding
+from textual.geometry import Region
+from textual.strip import Strip
+from textual.widget import Widget
+from rich.segment import Segment
+from rich.style import Style
+
+from . import board_view, detail_view, top_view
+from .board import TASK, EventKind
+from .board_view import Choice
+from .drawing import BACKGROUND, encodable, fill
+from .feed import Feed, Look
+from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer
+from .words import agent_key
+
+# How often to look for news, and how often to draw the passing time
+LOOK_EVERY, DRAW_EVERY = 0.25, 1
+SCROLL_KEYS = [("Up/Down", "scroll"), ("Esc", "back"), ("q", "quit")]
+
+
+class Canvas(Widget, can_focus=True):
+    """Shows the lines it is given, and sends the terminal only those that changed"""
+
+    def __init__(self, encoding):
+        super().__init__()
+        self.encoding = encoding
+        self.strips = []
+
+    def show(self, lines):
+        strips = [Strip([Segment(encodable(text, self.encoding), Style.parse(style)) for text, style in line if text],
+                        self.size.width) for line in lines]
+        changed = [Region(0, y, self.size.width, 1) for y, strip in enumerate(strips)
+                   if y >= len(self.strips) or self.strips[y] != strip]
+        self.strips = strips
+        if changed:
+            self.refresh(*changed)
+
+    def render_line(self, y):
+        # With a style, since Textual fails on a line without one where NO_COLOR is set
+        return self.strips[y] if y < len(self.strips) else Strip.blank(self.size.width, Style())
 
 
 class Dashboard(App):
-    BINDINGS = [("q", "quit", "Quit")]
+    CSS = f"Screen, Canvas {{ background: {BACKGROUND}; width: 100%; height: 100%; }}"
+    ENABLE_COMMAND_PALETTE = False
+    ALLOW_SELECT = False  # it would keep the clicks that select a row
+    BINDINGS = [
+        Binding("up,k", "move(-1)"), Binding("down,j", "move(1)"),
+        Binding("pageup", "page(-1)"), Binding("pagedown", "page(1)"),
+        Binding("enter", "open"), Binding("escape", "leave"), Binding("d", "all_done"),
+        # Before Textual's own, which only tells about another key
+        Binding("q,ctrl+c", "quit", priority=True),
+    ]
 
-    def __init__(self, bases, repo):
+    def __init__(self, feed: Feed, repo, clock=time.time, encoding="utf-8"):
         super().__init__()
-        self.title = ", ".join(bases)
-        self.sub_title = repo
+        self.feed, self.clock = feed, clock
+        self.setting = Setting(repo, feed.git.remote, feed.bases, feed.remote_every, feed.began)
+        self.shown = Look()
+        self.choice = Choice()
+        self.page = None  # the main page as last drawn; None while another one shows
+        self.detail = None  # the key the detail page is about
+        self.detail_top = self.detail_most = 0
+        self.encoding = encoding
+        self.canvas = None
 
     def compose(self):
-        yield Header()
-        yield Footer()
+        # Not earlier: before Python 3.10 a widget belongs to the event loop there is when it is made
+        self.canvas = Canvas(self.encoding)
+        yield self.canvas
+
+    def on_mount(self):
+        self.canvas.focus()
+        self.feed.start()
+        self.look()
+        self.set_interval(LOOK_EVERY, self.look)
+        self.set_interval(DRAW_EVERY, self.draw)
+
+    def on_unmount(self):
+        self.feed.stop()
+
+    def on_resize(self):
+        # The canvas gets its new size only after this
+        self.call_after_refresh(self.draw)
+
+    def look(self):
+        look = self.feed.look
+        if look is self.shown:
+            return
+        before, self.shown = self.shown, look
+        if look.board:
+            if before.board is None:
+                self.choice.seen = self.event_keys()
+            else:
+                self.follow(before.board, look.board)
+        self.draw()
+
+    def event_keys(self):
+        return {event.key for event in self.shown.board.events} if self.shown.board else set()
+
+    def follow(self, old, new):
+        """Keeps what is selected selected when its key changes: a task that merged, or an agent whose task is known
+        by now"""
+        keys = {}
+        known = {row.key for row in old.done}
+        there = {row.key for row in (*new.tasks, *new.done)}
+        for event in new.events:
+            if event.kind is EventKind.MERGED and event.key not in known and event.key in there:
+                keys[f"{TASK}{event.branch}"] = event.key
+        for row in (*new.tasks, *new.done):
+            keys.update({agent_key(agent): row.key for agent in row.agents})
+        listed = there | {agent_key(agent) for agent in new.unmatched}
+        if self.choice.key not in listed:
+            self.choice.key = keys.get(self.choice.key, self.choice.key)
+        if self.detail and self.detail not in listed:
+            self.detail = keys.get(self.detail, self.detail)
+
+    def draw(self):
+        width, height = self.canvas.size if self.canvas else (0, 0)
+        if width and height:
+            self.canvas.show(self.lines(width, height, self.clock()))
+
+    def lines(self, width, height, now):
+        self.page = None
+        if width < MIN_WIDTH or height < MIN_HEIGHT:
+            return top_view.too_small(width, height)
+        if self.shown.board is None:
+            return top_view.before(self.shown, self.setting, width, height, now)
+        if self.detail:
+            return self.detail_lines(width, height, now)
+        self.page = board_view.draw(self.shown, self.setting, self.choice, width, height, now)
+        return self.page.lines
+
+    def detail_lines(self, width, height, now):
+        top = [top_view.header(self.shown, self.setting, width, now),
+               *top_view.notices(self.shown, self.setting, width, height, now), []]
+        body = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now)
+        room = height - len(top) - 1
+        self.detail_most = max(0, len(body) - room)
+        self.detail_top = min(self.detail_top, self.detail_most)
+        body = body[self.detail_top:self.detail_top + room]
+        body += [[]] * (room - len(body))
+        beyond = board_view.beyond(self.detail_most + room, room, self.detail_top)
+        keys = SCROLL_KEYS if self.detail_most else SCROLL_KEYS[1:]
+        end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", board_view.DIM)]
+        return [fill(line, width) for line in (*top, *body, end)]
+
+    def on_key(self):
+        self.choice.seen = self.event_keys()
+        self.call_after_refresh(self.draw)
+
+    def action_move(self, by):
+        if self.detail:
+            self.detail_top = max(0, min(self.detail_top + by, self.detail_most))
+        elif self.page and self.page.order:
+            order = self.page.order
+            at = order.index(self.choice.key) + by
+            self.choice.key = order[max(0, min(at, len(order) - 1))]
+        self.draw()
+
+    def action_page(self, by):
+        self.action_move(by * max(1, self.canvas.size.height // 2))
+
+    def action_open(self):
+        if self.page and self.choice.key:
+            self.detail, self.detail_top = self.choice.key, 0
+            self.draw()
+
+    def action_leave(self):
+        if self.detail:
+            self.choice.key, self.detail = self.detail, None
+            self.draw()
+
+    def action_all_done(self):
+        if not self.detail:
+            self.choice.all_done = not self.choice.all_done
+            self.draw()
+
+    def on_click(self, event: events.Click):
+        self.choice.seen = self.event_keys()
+        key = self.page.rows.get(event.screen_y) if self.page and event.screen_x < self.page.rows_width else None
+        if key and key == self.choice.key:
+            self.action_open()
+        elif key:
+            self.choice.key = key
+        self.draw()
+
+    def on_mouse_scroll_down(self):
+        self.action_move(1)
+
+    def on_mouse_scroll_up(self):
+        self.action_move(-1)
