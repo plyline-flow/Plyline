@@ -90,6 +90,12 @@ class ListCase(StateCase):
         self.push(worktree)
         return worktree
 
+    def finish(self, *waits):
+        """Lets the waits merge. One killed at the end of the test could leave a git at work in the folder that goes"""
+        for wait in waits:
+            out, _ = wait.communicate(timeout=LONG)
+            self.assertEqual(wait.returncode, 0, out)
+
     def failed(self, branch="broken"):
         """A task whose check just failed"""
         worktree = self.start_early(branch, FAILS)
@@ -120,9 +126,7 @@ class ListWaitsTest(ListCase):
             self.assertEqual((first, merging), (self.plain("feat/a"), f"[merging] feat/a into {BASE}"))
             self.assertRegex(second, rf"^.*\| idle 0m \| waited {AGE} for the lock, behind feat/a$")
         self.let_go()
-        for wait in waits:
-            out, _ = wait.communicate(timeout=LONG)
-            self.assertEqual(wait.returncode, 0, out)
+        self.finish(*waits)
         self.assertEqual(self.listed(), ["nothing in progress"])
 
     def test_a_failed_check_shows_with_its_log_and_how_long_ago_until_a_new_commit(self):
@@ -172,21 +176,24 @@ class ListWaitsTest(ListCase):
         pid = self.until_phase("again", wait_state.CHECKING).pid
         killed.kill()
         killed.wait()
-        self.background(worktree)
+        wait = self.background(worktree)
         self.until_phase("again", wait_state.WAITING, other_than=pid)
         self.assertAdds("again", f"waited {AGE} for the lock, still taken by its own last wait")
+        git(self.store, "update-ref", "-d", f"refs/plyline/lock/{BASE}")
         self.let_go()
+        self.finish(wait)
 
     def test_a_check_whose_lock_another_task_took_says_who_has_it(self):
         # So long that the wait doesn't find out itself while this looks
         git(self.main, "config", "plyline.turn", str(4 * LONG))
         self.hold_checks()
         worktree = self.start("robbed", B)
-        self.background(worktree)
+        wait = self.background(worktree)
         self.until_phase("robbed", wait_state.CHECKING)
         with LockHolder(self.store, renew=False):
             self.assertAdds("robbed", "lost the lock, behind someone-else")
         self.let_go()
+        self.finish(wait)
 
     def test_a_wait_that_nobody_is_known_to_hold_up_only_says_how_long(self):
         git(self.main, "config", "plyline.turn", str(LONG))
@@ -194,19 +201,23 @@ class ListWaitsTest(ListCase):
         with LockHolder(self.store, renew=False) as holder:
             nameless = git(self.store, "commit-tree", EMPTY_TREE, "-m", "lock:", env=holder.env)
             git(self.store, "update-ref", holder.ref, nameless)
-            self.background(worktree)
+            wait = self.background(worktree)
             self.until_phase("late", wait_state.WAITING)
             self.assertAdds("late", f"waited {AGE} for the lock")
+        self.finish(wait)
 
     def test_a_check_that_began_since_the_look_at_the_remote_is_not_said_to_wait(self):
         self.hold_checks()
         worktree = self.start("quick", B)
 
+        waits = []
+
         def begin():
-            self.background(worktree)
+            waits.append(self.background(worktree))
             self.until_phase("quick", wait_state.CHECKING)
         self.assertEqual(self.listed_when(begin), [self.plain("quick")])
         self.let_go()
+        self.finish(*waits)
 
     def test_a_failure_of_a_commit_newer_than_the_look_at_the_remote_shows(self):
         worktree = self.start("quick", B)
@@ -342,9 +353,9 @@ class ReadOnlyTest(ListCase):
     def test_waits_that_run_never_look_killed(self):
         self.hold_checks()
         a, b = self.start("a", A), self.start("b", B)
-        self.background(a)
+        waits = [self.background(a)]
         self.until_phase("a", wait_state.CHECKING)
-        self.background(b)
+        waits.append(self.background(b))
         self.until_phase("b", wait_state.WAITING)
         for path in (self.common / "plyline" / "waits").glob("*.lock"):
             os.chmod(path, 0o444)
@@ -353,7 +364,10 @@ class ReadOnlyTest(ListCase):
         self.assertEqual(first, self.plain("a"))
         self.assertRegex(second, rf"\| waited {AGE} for the lock, behind a$")
         self.assertEqual([self.on_dashboard(name).stage for name in ("a", "b")], [Stage.CHECKING, Stage.QUEUED])
+        for path in (self.common / "plyline" / "waits").glob("*.lock"):
+            os.chmod(path, 0o644)
         self.let_go()
+        self.finish(*waits)
 
     def test_a_killed_wait_still_shows_as_killed(self):
         worktree = self.start("killed", B)
@@ -424,7 +438,7 @@ class SameAsDashboardTest(ListCase):
         self.start("idle")
         waiting = self.start("late", B)
         with LockHolder(self.store):
-            self.background(waiting)
+            wait = self.background(waiting)
             self.until_phase("late", wait_state.WAITING)
             lines = self.listed()
             git_here = Git(self.main)
@@ -432,6 +446,7 @@ class SameAsDashboardTest(ListCase):
             found = overview.read(git_here, settings.load(git_here))
             waits = wait_state.read(self.common)
             rows = build(found, read_at, waits, Snapshot((), None, 0), time.time(), LONG * LONG, LONG).tasks
+        self.finish(wait)
         self.assertEqual({row.branch: row.stage for row in rows},
                          {"broken": Stage.FAILED, "fewer": Stage.APPROVAL, "late": Stage.QUEUED, "idle": Stage.IDLE})
         said = {line.split()[2]: line.partition(" | idle 0m")[2][3:] for line in lines if " | " in line}
