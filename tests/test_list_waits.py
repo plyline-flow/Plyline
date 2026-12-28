@@ -273,7 +273,7 @@ class ListApprovalElsewhereTest(ListCase):
 class SameNameAgainTest(ListCase):
     """A task dropped and started again in another clone, which leaves this clone's state of the first one"""
 
-    def again(self, worktree, branch, seconds):
+    def again(self, branch, seconds):
         """The new task begins this long after the old one's wait ended"""
         other = self.clone("other")
         git(other, "switch", "-q", branch)
@@ -286,10 +286,10 @@ class SameNameAgainTest(ListCase):
         return other.parent / "other-worktrees" / branch
 
     def test_what_the_first_one_needed_says_nothing_about_the_second(self):
-        worktree, _ = self.lacks_approval()
+        self.lacks_approval()
         self.assertIs(self.on_dashboard("fewer").stage, Stage.APPROVAL)
         self.rewrite(since=time.time() - 10)
-        again = self.again(worktree, "fewer", 1)
+        again = self.again("fewer", 1)
         self.assertAddsNothing("fewer")
         self.assertIs(self.on_dashboard("fewer").stage, Stage.IDLE)
         # The task's age is that of its first record, however many followed
@@ -299,10 +299,13 @@ class SameNameAgainTest(ListCase):
 
     def test_a_wait_that_ended_in_the_second_its_task_began_counts(self):
         """git keeps whole seconds, so a task begun just before its wait never looks younger than that"""
-        worktree = self.failed()
+        self.failed()
         self.rewrite(head=None)
-        self.again(worktree, "broken", 0)
+        again = self.again("broken", 0)
         self.assertAdds("broken", f"last wait failed {AGE} ago: check failed: .*")
+        time.sleep(1.1)
+        self.assertExit(self.plyline(again, "status", "writing"), 0)
+        self.assertAdds("broken", f"last wait failed {AGE} ago: check failed: .*", status="writing")
         self.assertIs(self.on_dashboard("broken").stage, Stage.FAILED)
 
     def test_a_status_after_the_failure_does_not_make_the_task_new(self):
@@ -392,7 +395,8 @@ class BrokenStateTest(ListCase):
 
     def test_control_characters_never_reach_the_terminal(self):
         self.failed()
-        self.rewrite(reason="check\x1b[2J failed\r\n[merging] x\x07\x9b31m \u202eodd\ud800", log="/tmp/a\x1b]0;hi\x07\nb")
+        self.rewrite(reason="check\x1b[2J failed\r\n[merging] x\x07\x9b31m \u202eodd\ud800",
+                     log="/tmp/a\x1b]0;hi\x07\nb")
         self.assertAdds("broken", rf"last wait failed {AGE} ago: check failed \[merging\] x odd; log: /tmp/a b")
 
     def test_a_reason_the_output_cant_hold_doesnt_end_the_list(self):
