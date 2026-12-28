@@ -19,26 +19,36 @@ class Setting(NamedTuple):
     began: float
 
 
-def header(look: Look, setting: Setting, width, now) -> Line:
+def header(look: Look, setting: Setting, width, now, new=0) -> Line:
+    """new is the number of new events that show nowhere else on the page"""
     board = look.board
     bases = [base.name for base in board.bases] if board and board.bases else list(setting.bases)
     target = look.target or "?"
-    right: Line = []
-    if board:
-        right += [(f"{plural(board.running, 'agent')} running", BLUE if board.running else DIM), ("   ", DIM)]
+    # (what goes first when there isn't room for all, the part)
+    parts = []
+    if new:
+        parts.append((3, (f"{new} new", bold(YELLOW))))
+    if board and board.problem:
+        parts.append((4, ("can't read agents", YELLOW)))
+    elif board:
+        parts.append((0, (f"{plural(board.running, 'agent')} running", BLUE if board.running else DIM)))
     if look.read_at is not None:
-        ago = duration(now - look.read_at)
-        right.append((f"updated {ago} ago   ", bold(RED) if look.trouble else DIM))
-    right.append((clock(now, now).strip(), DIM))
+        parts.append((1, (f"updated {duration(now - look.read_at)} ago", bold(RED) if look.trouble else DIM)))
+    parts.append((2, (clock(now, now).strip(), DIM)))
     # The target tells what done means, so the rest makes room for it
-    while len(right) > 1 and length(right) > width - len(" -> ") - length([(target, "")]) - 20:
-        right = right[2:] if len(right) > 2 else right[1:]
+    room = width - len(" -> ") - length([(target, "")]) - 20
+    while len(parts) > 1 and length([part for _, part in parts]) + 3 * (len(parts) - 1) > room:
+        parts.remove(min(parts))
+    right: Line = [piece for _, part in parts for piece in (("   ", DIM), part)][1:]
     room = width - length(right) - 3
     where = f"{', '.join(bases)} -> {target}"
     if length([(where, "")]) > room:
         most = max(3, room - length([(f" -> {target}", "")]))
         where = f"{cut(bases[0] if len(bases) == 1 else plural(len(bases), 'base'), most)} -> {target}"
-    return ends([(f" {where}", bold(TEXT)), (f"   {setting.repo}", DIM)], [*right, (" ", DIM)], width)
+    left: Line = [(f" {where}", bold(TEXT)), (f"   {setting.repo}", DIM)]
+    if length(left) + 3 > width - length(right) - 1:
+        left.pop()
+    return ends(left, [*right, (" ", DIM)], width)
 
 
 def notices(look: Look, setting: Setting, width, height, now) -> List[Line]:
@@ -56,6 +66,8 @@ def notices(look: Look, setting: Setting, width, height, now) -> List[Line]:
     if look.missing:
         found.append((f"{', '.join(look.missing)} doesn't exist on {setting.remote}. Push it, or name another branch"
                       " with --base", YELLOW))
+    if height < ROOMY:
+        found = found[:2]  # with more, the smallest window has no room for the tasks
     return [fill([(" ! ", bold(color)), (cut(text, width - 4), color)], width)
             for text, color in found]
 

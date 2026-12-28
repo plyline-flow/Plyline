@@ -89,6 +89,11 @@ class ApprovalTest(BoardTest):
         self.assertIs(found.tasks[0].stage, Stage.IDLE)
         self.assertEqual(found.attention, ())
 
+    def test_an_approval_in_the_second_the_wait_ended_clears_it(self):
+        """Git keeps whole seconds, the wait's file parts of them"""
+        given = task(approval=Approval("p1", ago(5 * MINUTE)))
+        self.assertStage(Stage.IDLE, [given], [wait(code=10, since=ago(5 * MINUTE) + 0.7)])
+
     def test_an_approval_of_earlier_changes_does_not_clear_it(self):
         self.assertStage(Stage.APPROVAL, [task(approval=Approval("p1", ago(HOUR)))], [wait(code=10)])
 
@@ -743,8 +748,9 @@ class TextTest(BoardTest):
         self.assertEqual([text for text in texts if not text.isprintable()], [])
 
     def test_durations_are_short(self):
-        self.assertEqual([board.duration(seconds) for seconds in (-3, 0, 59.9, 60, 3599, 3900, 90000)],
-                         ["0s", "0s", "59s", "1m", "59m", "1h05m", "25h00m"])
+        self.assertEqual([board.duration(seconds) for seconds in (-3, 0, 59.9, 60, 3599, 3900, 90000,
+                                                                            48 * HOUR - 1, 48 * HOUR, 250 * HOUR)],
+                         ["0s", "0s", "59s", "1m", "59m", "1h05m", "25h00m", "47h59m", "2d", "10d"])
 
 
 if __name__ == "__main__":

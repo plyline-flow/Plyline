@@ -1,24 +1,25 @@
 """The main page: what needs the person, the merge locks, the tasks, what is done, and what happened"""
-import enum
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from ..overview import Delivery
-from .board import Attention, BaseRow, Board, DoneRow, LockRow, LockStatus, Stage, Step, TaskRow, duration
+from .board import MERGE, BaseRow, Board, DoneRow, LockRow, LockStatus, Stage, Step, TaskRow, duration
 from .claude_source import Agent
 from .drawing import (ALARM, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, Line, bold, cell, cut, fill, frame, length,
                       on, rule, wrap)
 from .feed import Look
 from .top_view import Setting, footer, header, notices
 from .words import (AGENTS, ALARMS, STAGES, agent_key, agent_name, agent_note, agent_time, event_line, name, names,
-                    plural, worker)
+                    plural, unseen, worker)
 
 NEWEST_DONE = 3
 FEWEST_EVENTS = 3  # a box with one line in it
 STAGE_WIDTH = 10
-# From here on the events get a column of their own, as longer lines would only spread the tasks out
-TWO_COLUMNS = 150
+# Where both of these fit the events get a column of their own, as longer lines would only spread the tasks out. In a
+# narrower one the events are cut before they say what happened
+NARROWEST_LEFT, NARROWEST_RIGHT = 100, 72
 LEFT, RIGHT = 120, 90
+FEWEST_TASKS = 3
 
 
 @dataclass
@@ -28,7 +29,8 @@ class Choice:
     all_done: bool = False
     tasks_top: int = 0
     done_top: int = 0
-    seen: Set[str] = field(default_factory=set)  # keys of the events there were at the last key press
+    seen: Set[str] = field(default_factory=set)  # keys of the events that were on the screen at a key press
+    order: List[str] = field(default_factory=list)  # what could be selected the last time
 
 
 @dataclass
@@ -37,7 +39,7 @@ class Page:
     rows: Dict[int, str]  # the key each line is about
     rows_width: int  # beyond that column the lines are about something else
     order: List[str]  # the keys that can be selected, from top to bottom
-    choice: Choice  # with the selection and the scrolling this page has
+    shows_events: bool
 
 
 Row = Tuple[Line, Optional[str]]  # a line, and the key it selects
@@ -45,11 +47,11 @@ Row = Tuple[Line, Optional[str]]  # a line, and the key it selects
 
 def draw(look: Look, setting: Setting, choice: Choice, width, height, now) -> Page:
     board = look.board
-    left = min(LEFT, width - 50) if width >= TWO_COLUMNS else width
-    right = min(RIGHT, width - left - 1) if width >= TWO_COLUMNS else 0
-    top = [header(look, setting, left + 1 + right if right else width, now)]
-    top += notices(look, setting, width, height, now)
-    room = height - len(top) - 1
+    beside = width >= NARROWEST_LEFT + 1 + NARROWEST_RIGHT
+    left = min(LEFT, width - NARROWEST_RIGHT - 1) if beside else width
+    right = min(RIGHT, width - left - 1) if beside else 0
+    said = notices(look, setting, width, height, now)
+    room = height - len(said) - 2
 
     done = board.done if choice.all_done else board.done[:NEWEST_DONE]
     unchecked = any(is_unchecked(row) for row in done)
@@ -64,13 +66,13 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now) -> Pa
     task_keys = [key for _, key in tasks if key]
     tasks_size = 2 + len(tasks) + (2 if task_keys else 0)
     locks = lock_lines(board, left - 4)
-    asked = attention_lines(board, left - 4)
-    asked_size = len(asked) + 2 if asked else 1
-    locks_size = min(len(locks), max(1, room // 4)) + 2
+    asked_least = 4 if board.attention else 1
+    locks_size = min(len(locks), max(1, min(room // 4, room - asked_least - 2 - FEWEST_TASKS - 1))) + 2
 
     # Whoever pressed d wants to see something open, also where the tasks fill the window
     done_least = 1 if not choice.all_done or not done_rows else min(done_size, 3 + len(notes) + min(3, len(done_rows)))
-    asked_size = min(asked_size, max(4, room - locks_size - done_least - min(tasks_size, 6)))
+    asked = attention_box(board, left, max(asked_least, room - locks_size - done_least - min(tasks_size, 6)))
+    asked_size = len(asked)
     spare = room - asked_size - locks_size - tasks_size
     if spare < done_size:
         done_size = max(done_least, min(done_size, spare)) if choice.all_done else 1
@@ -78,39 +80,50 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now) -> Pa
     if tasks_size < 4:
         done_size, tasks_size = 0, tasks_size + done_size
     events_size = 0 if right else room - asked_size - locks_size - tasks_size - done_size
+    shows_events = bool(right) or events_size >= FEWEST_EVENTS
 
     order = task_keys + ([key for _, key in done_rows] if done_size > 1 else [])
     if choice.key not in order:
-        choice.key = nearest(choice.key, board, order)
+        choice.key = nearest(choice.key, board, choice.order, order)
+    choice.order = order
 
-    rows: List[Row] = [(line, None) for line in attention_box(board, asked, left, asked_size)]
+    rows: List[Row] = plain(asked)
     rows += plain(frame([("Merge lock", TEXT)], capped(locks, locks_size - 2), left))
     rows += tasks_box(board, tasks, bool(task_keys), choice, left, tasks_size, now)
     if done_size > 1:
         rows += done_box(board, [(line, None) for line in notes] + done_rows + plain(more), choice, left, done_size)
     elif done_size:
         rows.append((fill(done_summary(board), left), None))
-    if events_size >= FEWEST_EVENTS:
+    if shows_events and not right:
         rows += plain(events_box(board, choice.seen, left, events_size, now))
     rows += plain([fill([], left)] * (room - len(rows)))
 
     lines = [line for line, _ in rows]
     if right:
-        beside = events_box(board, choice.seen, right, room, now)
-        beside += [fill([], right)] * (room - len(beside))
-        lines = [[*line, (" ", TEXT), *other] for line, other in zip(lines, beside)]
+        others = events_box(board, choice.seen, right, room, now)
+        others += [fill([], right)] * (room - len(others))
+        lines = [[*line, (" ", TEXT), *other] for line, other in zip(lines, others)]
     keys = [("Up/Down", "select"), ("Enter", "details")] if order else []
     if len(board.done) > NEWEST_DONE or choice.all_done:
         keys.append(("d", "fewer done" if choice.all_done else "all done"))
+    top = [header(look, setting, left + 1 + right if right else width, now,
+                  0 if shows_events else unseen(board, choice.seen)), *said]
     return Page([*(fill(line, width) for line in (*top, *lines)), footer([*keys, ("q", "quit")], width)],
-                {len(top) + at: key for at, (_, key) in enumerate(rows) if key}, left, order, choice)
+                {len(top) + at: key for at, (_, key) in enumerate(rows) if key}, left, order,
+                shows_events)
 
 
-def nearest(key, board: Board, order) -> Optional[str]:
-    """What to select instead of something that isn't listed: a done row when that is folded away, else the first"""
+def nearest(key, board: Board, before: List[str], order: List[str]) -> Optional[str]:
+    """What to select instead of something that isn't listed any more: the row next to it, in the same box if there is
+    one, or the last row when it is a done one that was only folded away"""
     if key and order and any(row.key == key for row in board.done):
         return order[-1]
-    return order[0] if order else None
+    if key not in before:
+        return order[0] if order else None
+    at, is_done = before.index(key), key.startswith(MERGE)
+    left = [(other.startswith(MERGE) != is_done, abs(there - at), there < at, other)
+            for there, other in enumerate(before) if other in order]
+    return min(left)[-1] if left else order[0] if order else None
 
 
 def plain(lines: Sequence[Line]) -> List[Row]:
@@ -124,11 +137,23 @@ def capped(lines: List[Line], room) -> List[Line]:
     return [*lines[:shown], [(f"  +{len(lines) - shown} more", TEXT)]]
 
 
-def scrolled(count, room, top, selected: Optional[int]):
-    """The first line to show so that the selected one is in view, moving no further than needed"""
-    if selected is not None:
-        top = min(max(top, selected - room + 1), selected)
-    return max(0, min(top, count - room))
+def visible(rows: List[Row], room, top, key):
+    """(the first row to show so that the selected one is in view, moving no further than needed, the rows from there
+    on that fit, what is left out)"""
+    keys = [key for _, key in rows]
+    if key and key in keys:
+        at = keys.index(key)
+        selectable = [n for n, other in enumerate(keys) if other]
+        # No other row would bring what stands before the first and after the last into view
+        first, last = 0 if at == selectable[0] else at, len(rows) - 1 if at == selectable[-1] else at
+        top = min(max(min(top, first), last - room + 1), at)
+    top = max(0, min(top, len(rows) - room))
+    shown = rows[top:top + room]
+    # A heading without the first row it is about says nothing
+    if room > 1 and shown[-1][1] is None and any(keys[top + room:top + room + 1]):
+        shown = shown[:-1]
+        return top, [*shown, ([], None)], beyond(len(rows), room - 1, top)
+    return top, shown, beyond(len(rows), room, top)
 
 
 def beyond(count, room, top):
@@ -139,46 +164,42 @@ def beyond(count, room, top):
 
 # What needs the person
 
-class Part(enum.Enum):
-    WHAT = "what"
-    REST = "rest"  # of a what that takes more than one line
-    NEXT = "next step"
+def attention_box(board: Board, width, most) -> List[Line]:
+    """In at most this many lines. A person can act without the whole reason, but not without the next step"""
+    count = len(board.attention)
+    if not count:
+        return [fill([(" Nothing needs you", DIM)], width)]
+    tries = [(count, count, False), *((count, reasons, True) for reasons in range(count, -1, -1)),
+             *((shown, 0, True) for shown in range(count - 1, 0, -1))]
+    for shown, reasons, brief in tries:
+        lines = attention_lines(board, width - 4, shown, reasons, brief)
+        if len(lines) <= most - 2:
+            break
+    return frame([(f"Needs you {count}", bold(YELLOW))], lines, width, YELLOW,
+                 below=f"+{count - shown} more" if shown < count else "")
 
 
-def attention_lines(board: Board, width) -> List[Tuple[Line, Part]]:
-    """Items that need the same next step name it once, after the last one"""
-    lines: List[Tuple[Line, Part]] = []
+def attention_lines(board: Board, width, shown, reasons, brief) -> List[Line]:
+    """The first items, of which only the first `reasons` may take more than one line. Items that need the same next
+    step name it once, after the last one"""
+    lines: List[Line] = []
     indent = 2 if width >= 64 else 0
-    items: Sequence[Attention] = board.attention
+    items = board.attention[:shown]
     # A task's note says the same as the item in fewer words, and since when
     notes = {row.key: row.note for row in board.tasks}
     for at, item in enumerate(items):
         title = item.title or item.branch or item.base
-        what = f"  {notes.get(item.key, item.text)}"
-        if length([(title, ""), (what, "")]) <= width:
-            lines.append(([(title, bold(YELLOW)), (what, YELLOW)], Part.WHAT))
+        what = notes.get(item.key, item.text)
+        line = [(title, bold(YELLOW)), (f"  {what}", YELLOW)]
+        if length(line) <= width or at >= reasons:
+            lines.append(fill(line, width))
         else:
-            lines.append(([(cut(title, width), bold(YELLOW))], Part.WHAT))
-            lines += [([("  ", TEXT), (text, YELLOW)], Part.REST) for text in wrap(what.strip(), width - 2)]
+            lines.append([(cut(title, width), bold(YELLOW))])
+            lines += [[("  ", TEXT), (text, YELLOW)] for text in wrap(what, width - 2)]
         if at + 1 == len(items) or items[at + 1].next_step != item.next_step:
-            lines += [([(" " * indent, TEXT), (text, TEXT)], Part.NEXT)
-                      for text in wrap(item.next_step, width - indent)]
+            step = "Ask your agent to deliver it" if brief and item.branch is None else item.next_step
+            lines += [[(" " * indent, TEXT), (text, TEXT)] for text in wrap(step, width - indent)]
     return lines
-
-
-def attention_box(board: Board, lines, width, size) -> List[Line]:
-    if not lines:
-        return [fill([(" Nothing needs you", DIM)], width)]
-    room = size - 2
-    count, hidden = len(board.attention), 0
-    if len(lines) > room:
-        items, steps = ([line for line, part in lines if part is kind] for kind in (Part.WHAT, Part.NEXT))
-        # The last line stays the next step, without which a person knows only half
-        shown = items[:max(1, room - 1)]
-        hidden = count - len(shown)
-        lines = [(line, Part.WHAT) for line in [*shown, *steps[:room - len(shown)]]]
-    return frame([(f"Needs you {count}", bold(YELLOW))], [line for line, _ in lines], width, YELLOW,
-                 below=f"+{hidden} more" if hidden else "")
 
 
 # The merge locks
@@ -290,21 +311,17 @@ def tasks_box(board: Board, rows: List[Row], selectable, choice: Choice, width, 
     title = [(f"In progress {len(board.tasks) + len(board.unread)}", bold(TEXT))]
     room = size - 2
     extra: List[Row] = []
-    if selectable:
+    if selectable and room > 1:
         extra = plain([about(choice.key, board, now)])
         # The line between is the first to go
         if room - 1 > len(rows):
             extra = plain([rule(width)]) + extra
-    room = max(1, room - len(extra))
-    keys = [key for _, key in rows]
-    choice.tasks_top = scrolled(len(rows), room, choice.tasks_top,
-                                keys.index(choice.key) if choice.key in keys else None)
-    shown = rows[choice.tasks_top:choice.tasks_top + room]
+    choice.tasks_top, shown, left_out = visible(rows, room - len(extra), choice.tasks_top, choice.key)
     alarms = {row.key for row in board.tasks if row.stage in ALARMS}
     lines = [select(line, width - 4) if key and key == choice.key else on(line, ALARM) if key in alarms else line
              for line, key in shown]
     boxed = frame(title, [*lines, *(line for line, _ in extra)], width, right="elapsed" if selectable else "",
-                  below=beyond(len(rows), room, choice.tasks_top))
+                  below=left_out)
     return list(zip(boxed, [None, *(key for _, key in shown), *[None] * (len(extra) + 1)]))
 
 
@@ -351,21 +368,16 @@ def done_line(row: DoneRow, several, unchecked, width, now) -> Line:
 
 
 def done_box(board: Board, rows: List[Row], choice: Choice, width, size) -> List[Row]:
-    room = size - 2
-    keys = [key for _, key in rows]
-    choice.done_top = scrolled(len(rows), room, choice.done_top,
-                               keys.index(choice.key) if choice.key in keys else None)
-    shown = rows[choice.done_top:choice.done_top + room]
+    choice.done_top, shown, left_out = visible(rows, size - 2, choice.done_top, choice.key)
     lines = [select(line, width - 4) if key and key == choice.key else line for line, key in shown]
-    boxed = frame(done_title(board), lines, width, right=not_delivered(board),
-                  below=beyond(len(rows), room, choice.done_top))
+    boxed = frame(done_title(board), lines, width, right=not_delivered(board), below=left_out)
     return list(zip(boxed, [None, *(key for _, key in shown), None]))
 
 
 # What happened
 
 def events_box(board: Board, seen, width, size, now) -> List[Line]:
-    new = sum(event.key not in seen for event in board.events)
+    new = unseen(board, seen)
     called = names(board)
     owner_width = min(30, width // 5)
     lines = [event_line(event, now, event.key not in seen, called.get(event.owner, event.branch), owner_width)

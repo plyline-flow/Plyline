@@ -168,6 +168,7 @@ def dashboard(git: Git, settings, bases, into):
         from .dashboard.background_git import BackgroundGit
         from .dashboard.feed import Feed
         from .dashboard.screen import Dashboard
+        from .dashboard.stopping import ended_by_signals
     except ModuleNotFoundError as error:
         # Anything else missing is a broken install, which the extra wouldn't fix
         if error.name != "textual":
@@ -187,10 +188,11 @@ def dashboard(git: Git, settings, bases, into):
     feed = Feed(BackgroundGit(repo, git.remote), settings, bases, into)
     screen = sys.__stdout__ if sys.platform == "win32" else sys.__stderr__
     app = Dashboard(feed, repo.name, encoding=getattr(screen, "encoding", None) or "utf-8")
-    try:
-        app.run()
-    finally:
-        feed.stop()
+    with ended_by_signals(app):
+        try:
+            app.run()
+        finally:
+            feed.stop()
     # Textual prints what went wrong itself when the app crashes, and returns as if it had been closed
     return FAILED if app.return_code else 0
 

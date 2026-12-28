@@ -22,8 +22,9 @@ ENVIRONMENT = {
     "GIT_OPTIONAL_LOCKS": "0",
 }
 # After a fetch git may clean up in the background, which also removes the records of worktrees whose folder is gone,
-# and fetch submodules, which moves refs in those
-READ_ONLY = ("-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "fetch.recurseSubmodules=false")
+# fetch submodules, which moves refs in those, and write the commit graph
+READ_ONLY = ("-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "fetch.recurseSubmodules=false",
+             "-c", "fetch.writeCommitGraph=false")
 BATCH = "-o BatchMode=yes"
 
 

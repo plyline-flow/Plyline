@@ -143,6 +143,7 @@ class WalkTest(unittest.IsolatedAsyncioTestCase, PlylineTest):
             "refs": git(self.main, "for-each-ref"), "HEAD": git(self.main, "symbolic-ref", "HEAD"),
             "remote refs": git(self.remote, "for-each-ref"), "config": git(self.main, "config", "--list"),
             "worktrees": git(self.main, "worktree", "list", "--porcelain"), "status": git(self.main, "status", "-s"),
+            "commit graphs": [path.name for path in (self.main / ".git" / "objects" / "info").glob("commit-graph*")],
             "files": {str(path): (path.read_bytes(), path.stat().st_mtime_ns) for path in files if path.is_file()},
         }
 
@@ -156,7 +157,7 @@ class WalkTest(unittest.IsolatedAsyncioTestCase, PlylineTest):
         git(self.main, "worktree", "add", "-q", "--detach", str(gone))
         gone.rename(self.tmp / "moved")
         for key, value in (("gc.auto", "1"), ("gc.autoDetach", "false"), ("maintenance.autoDetach", "false"),
-                           ("gc.worktreePruneExpire", "now")):
+                           ("gc.worktreePruneExpire", "now"), ("fetch.writeCommitGraph", "true")):
             git(self.main, "config", key, value)
         # git guesses from how many loose objects there are in one of 256 folders whether it is time to
         loose = self.tmp / "loose"

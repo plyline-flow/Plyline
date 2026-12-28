@@ -171,6 +171,15 @@ class ReadingAnAgent(Case):
                 ("cd", "cd"),
                 ("cd /work || make", "cd /work || make"),
                 ("cd 'unclosed && make", "cd 'unclosed && make"),
+                ("S=/tmp/work; make", "make"),
+                ("S=/tmp/work\nmake", "make"),
+                ("A=1 B='x y' C=\"$(git root)\" make test", "make test"),
+                ("A=`git root` ; make", "make"),
+                ("set -euo pipefail; shopt -s nullglob\nmake", "make"),
+                ("A=1\nB=2", "A=1"),
+                ("A=1 || make", "A=1 || make"),
+                ("make A=1", "make A=1"),
+                ("a-b=1 make", "a-b=1 make"),
                 ("cdk deploy; make", "cdk deploy; make"),
                 ("export-notes; make", "export-notes; make")]:
             with self.subTest(command):
@@ -180,11 +189,12 @@ class ReadingAnAgent(Case):
     def test_finds_the_command_in_a_very_long_one_quickly(self):
         many = 200_000
         for command in ("cd a;" * many, "cd " + "a" * many + " |", "cd " + "'a'" * many + "'", "cd " + "$(" * many,
-                        "cd " + "\\" * many + "|", "cd" + " " * many + "|", "cd " + "$(a" * many):
+                        "cd " + "\\" * many + "|", "cd" + " " * many + "|", "cd " + "$(a" * many, "a=1 " * many,
+                        "a=" + "b" * many + "|", "a=1" + " " * many + "|", "a=" + "'b'" * many + "'", "a" * many):
             with self.subTest(command[:12]):
                 self.agent("a1", [user(NOW - 9), tool(NOW - 5, "Bash", command=command)])
                 started = time.process_time()
-                self.assertTrue(self.only().action.startswith("Bash: cd"))
+                self.assertTrue(self.only().action.startswith(f"Bash: {command[:2]}"))
                 self.assertLess(time.process_time() - started, 5)
 
     def test_lets_no_control_character_or_escape_sequence_through(self):

@@ -1,7 +1,7 @@
 """The page about one task or agent. It has no frame around it, so that a path can be copied as it stands"""
 from typing import List, Optional, Sequence, Union
 
-from .board import Board, DoneRow, Step, Steps, TaskRow, duration
+from .board import Board, DoneRow, Event, Step, Steps, TaskRow, duration
 from .claude_source import Agent
 from .drawing import BLUE, DIM, FRAME, GREEN, TEXT, YELLOW, Line, bold, cell, cut, ends, fill, length, wrap
 from .words import (AGENTS, STAGES, STEPS, agent_key, agent_name, agent_note, agent_time, clock, event_line, name)
@@ -54,7 +54,7 @@ def task(row: TaskRow, board: Board, seen, width, now) -> List[Line]:
         lines += fact("Elapsed", f"{duration(row.elapsed)} since the first agent started", width)
     if row.unsure:
         lines += fact("Agent", "can't tell whether one still runs", width)
-    return lines + agents(row.agents, board.problem, width, now) + events(row.key, board, seen, width, now)
+    return lines + agents(row.agents, board.problem, width, now) + history(own_events(board, row.key), seen, width, now)
 
 
 def done(row: DoneRow, board: Board, seen, width, now) -> List[Line]:
@@ -70,7 +70,7 @@ def done(row: DoneRow, board: Board, seen, width, now) -> List[Line]:
                   width)
     if row.elapsed is not None:
         lines += fact("Took", f"~{duration(row.elapsed)} from the first agent on", width)
-    return lines + agents(row.agents, board.problem, width, now) + events(row.key, board, seen, width, now)
+    return lines + agents(row.agents, board.problem, width, now) + history(own_events(board, row.key), seen, width, now)
 
 
 def agent(item: Agent, board: Board, seen, width, now) -> List[Line]:
@@ -83,8 +83,7 @@ def agent(item: Agent, board: Board, seen, width, now) -> List[Line]:
     lines += fact("Last", agent_note(item, now) or "nothing yet", width)
     if item.started is not None:
         lines += fact("Started", f"{duration(now - item.started)} ago; worked {agent_time(item, now)}", width)
-    own = [event for event in board.events if event.agent == item.id]
-    return lines + history(own, seen, width, now)
+    return lines + history(own_events(board, agent_key(item)), seen, width, now)
 
 
 def fact(label, text, width, style=TEXT) -> List[Line]:
@@ -142,8 +141,9 @@ def agents(items: Sequence[Agent], problem, width, now) -> List[Line]:
     return lines
 
 
-def events(key, board: Board, seen, width, now) -> List[Line]:
-    return history([event for event in board.events if event.owner == key], seen, width, now)
+def own_events(board: Board, key) -> List[Event]:
+    """Those the page about this key shows"""
+    return [event for event in board.events if key in (event.owner, f"agent:{event.agent}")]
 
 
 def history(items, seen, width, now) -> List[Line]:

@@ -13,11 +13,13 @@ _TASK_NUMBER = re.compile(r"(?<![A-Za-z0-9-])[A-Z]\d+[a-z]?(?![A-Za-z0-9])")
 # Escape sequences go as a whole; dropping only the escape character would leave "[31m" behind
 _ESCAPE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?|\x1b[ -/]*[0-~]?")
 
-# One command that only prepares for the next. No text matches it in two ways, so a long command is never read
-# over and over
-_PREPARING = re.compile(r"""\s*(?:cd|ulimit|export)(?![^\s;&])
-    (?:"[^"]*"|'[^']*'|\\[\s\S]|\$\([^()]*\)|[^"'\\;&|()\n])*
-    (?:&&|;|\n|\Z)""", re.VERBOSE)
+# One command that only prepares for the next, or a variable set in front of one. No text matches in two ways, so a long
+# command is never read over and over
+_QUOTED = r"""(?:"[^"]*"|'[^']*'|`[^`]*`|\\[\s\S]|\$\([^()]*\))"""
+_PREPARING = re.compile(rf"""\s*(?:
+    (?:cd|ulimit|export|set|shopt)(?![^\s;&]) (?:{_QUOTED}|[^"'`\\;&|()\n])* (?:&&|;|\n|\Z)
+    | [A-Za-z_][A-Za-z0-9_]*= (?:{_QUOTED}|[^"'`\\;&|()\s])* [ \t]*
+      (?:&&|;|\n|\Z|(?<=[ \t])(?=[^\s|&])))""", re.VERBOSE)
 
 
 def one_line(value, width=None):

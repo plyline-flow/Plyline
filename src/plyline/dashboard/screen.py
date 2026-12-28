@@ -18,7 +18,7 @@ from .board_view import Choice
 from .drawing import BACKGROUND, encodable, fill
 from .feed import Feed, Look
 from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer
-from .words import agent_key
+from .words import agent_key, unseen
 
 # How often to look for news, and how often to draw the passing time
 LOOK_EVERY, DRAW_EVERY = 0.25, 1
@@ -32,6 +32,10 @@ class Canvas(Widget, can_focus=True):
         super().__init__()
         self.encoding = encoding
         self.strips = []
+
+    def on_resize(self):
+        # Not when the app is told, which is before this has its new size
+        self.app.draw()
 
     def show(self, lines):
         strips = [Strip([Segment(encodable(text, self.encoding), Style.parse(style)) for text, style in line if text],
@@ -70,6 +74,7 @@ class Dashboard(App):
         self.detail_top = self.detail_most = 0
         self.encoding = encoding
         self.canvas = None
+        self.stopped_by = None  # the number of the signal that ends it
 
     def compose(self):
         # Not earlier: before Python 3.10 a widget belongs to the event loop there is when it is made
@@ -86,11 +91,10 @@ class Dashboard(App):
     def on_unmount(self):
         self.feed.stop()
 
-    def on_resize(self):
-        # The canvas gets its new size only after this
-        self.call_after_refresh(self.draw)
-
     def look(self):
+        if self.stopped_by is not None:
+            self.exit()
+            return
         look = self.feed.look
         if look is self.shown:
             return
@@ -104,6 +108,14 @@ class Dashboard(App):
 
     def event_keys(self):
         return {event.key for event in self.shown.board.events} if self.shown.board else set()
+
+    def saw(self):
+        """The events on the screen are no longer new. Those there was no room for are"""
+        if self.page and self.page.shows_events:
+            self.choice.seen = self.event_keys()
+        elif self.detail and self.shown.board:
+            self.choice.seen = self.choice.seen | {
+                event.key for event in detail_view.own_events(self.shown.board, self.detail)}
 
     def follow(self, old, new):
         """Keeps what is selected selected when its key changes: a task that merged, or an agent whose task is known
@@ -139,7 +151,7 @@ class Dashboard(App):
         return self.page.lines
 
     def detail_lines(self, width, height, now):
-        top = [top_view.header(self.shown, self.setting, width, now),
+        top = [top_view.header(self.shown, self.setting, width, now, unseen(self.shown.board, self.choice.seen)),
                *top_view.notices(self.shown, self.setting, width, height, now), []]
         body = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now)
         room = height - len(top) - 1
@@ -152,9 +164,12 @@ class Dashboard(App):
         end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", board_view.DIM)]
         return [fill(line, width) for line in (*top, *body, end)]
 
-    def on_key(self):
-        self.choice.seen = self.event_keys()
-        self.call_after_refresh(self.draw)
+    async def on_event(self, event):
+        # Before the key does anything, as it may lead to a page without the events
+        if isinstance(event, events.Key) and not event.is_forwarded:
+            self.saw()
+            self.call_after_refresh(self.draw)
+        await super().on_event(event)
 
     def action_move(self, by):
         if self.detail:
@@ -184,7 +199,7 @@ class Dashboard(App):
             self.draw()
 
     def on_click(self, event: events.Click):
-        self.choice.seen = self.event_keys()
+        self.saw()
         key = self.page.rows.get(event.screen_y) if self.page and event.screen_x < self.page.rows_width else None
         if key and key == self.choice.key:
             self.action_open()

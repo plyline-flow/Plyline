@@ -29,6 +29,11 @@ def names(board: Board):
     return {row.key: name(row) for row in (*board.tasks, *board.done)}
 
 
+def unseen(board: Board, seen):
+    """How many events are new to the person"""
+    return sum(event.key not in seen for event in board.events)
+
+
 def agent_key(agent: Agent):
     return f"agent:{agent.id}"
 

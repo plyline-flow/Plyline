@@ -1,9 +1,11 @@
 """How the dashboard reads git and this machine's files again and again, whatever goes wrong with either"""
+import json
 import os
 import sys
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -78,8 +80,9 @@ class BackgroundGitTest(GitTest):
         self.assertEqual(found, Git(self.main).remote_refs("refs/heads/*"))
 
     def test_a_remote_that_never_answers_ends_with_an_error_and_leaves_nothing_running(self):
-        hanging, beat = self.hanging(timeout=3)
-        with self.assertRaisesRegex(GitError, "git ls-remote gave no answer for 3s"):
+        # Long enough for a slow machine to start git, the shell and Python
+        hanging, beat = self.hanging(timeout=10)
+        with self.assertRaisesRegex(GitError, "git ls-remote gave no answer for 10s"):
             hanging.remote_refs("refs/heads/*")
         self.assertStopped(beat)
 
@@ -152,6 +155,22 @@ class FeedTest(GitTest):
         self.addCleanup(feed.stop)
         return feed
 
+    def agent(self, name, ago, folder=None):
+        """The records of one that finished that many seconds ago, working in the folder"""
+        there = self.config / "projects" / "-work" / "5e55" / "subagents"
+        there.mkdir(parents=True, exist_ok=True)
+        at = datetime.fromtimestamp(self.now - ago, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        records = [{"type": "user", "timestamp": at, "message": {"role": "user", "content": "Go"}}]
+        if folder:
+            records.append({"type": "assistant", "timestamp": at, "cwd": str(self.main), "message": {
+                "role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Edit",
+                                                  "input": {"file_path": str(Path(folder) / "login.txt")}}]}})
+        path = there / f"agent-{name}.jsonl"
+        path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+        path.with_name(f"agent-{name}.meta.json").write_text(json.dumps({"description": name, "finished": True}))
+        for file in (path, path.with_name(f"agent-{name}.meta.json")):
+            os.utime(file, (self.now - ago, self.now - ago))
+
     def read(self, feed):
         feed.read_remote()
         feed.read_local()
@@ -200,6 +219,35 @@ class FeedTest(GitTest):
         moved.rename(self.remote)
         look = self.read(feed)
         self.assertEqual((look.trouble, look.read_at), (None, self.now))
+
+    def test_this_machines_side_goes_on_while_the_remote_fails(self):
+        self.start("feat/login", {"login.txt": "a\n"})
+        feed = self.feed()
+        self.assertEqual(self.read(feed).board.running, 0)
+        self.remote.rename(self.tmp / "away")
+        self.agent("a1", 5)
+        look = self.read(feed)
+        self.assertIn("can't read origin", look.trouble)
+        self.assertEqual([agent.id for agent in look.board.unmatched], ["a1"])
+
+    def test_a_read_counts_from_when_it_began(self):
+        """What happens while git reads may be missing from what it read"""
+        feed = self.feed()
+        began, read = self.now, feeds.overview.read
+
+        def slowly(*given):
+            self.now += 40
+            return read(*given)
+
+        with mock.patch.object(feeds.overview, "read", slowly):
+            self.assertEqual(self.read(feed).read_at, began)
+
+    def test_a_tasks_agents_are_remembered_for_seven_days(self):
+        folder = self.start("feat/login", {"login.txt": "a\n"})
+        for name, days in (("new", 6.9), ("old", 7.1)):
+            self.agent(name, days * 24 * 3600, folder)
+        row, = self.read(self.feed()).board.tasks
+        self.assertEqual([agent.id for agent in row.agents], ["new"])
 
     def test_a_remote_that_never_answered_leaves_no_board_but_a_reason(self):
         self.remote.rename(self.tmp / "away")

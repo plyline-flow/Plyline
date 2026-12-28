@@ -35,6 +35,12 @@ class DrawingTest(unittest.TestCase):
             self.assertTrue(all(cell_len(line) <= width for line in lines))
             self.assertEqual("".join(lines).replace(" ", ""), f"Thelogis{path}")
 
+    def test_wrapping_counts_columns_and_not_characters(self):
+        self.assertEqual(wrap("全文搜尋 站內信", 8), ["全文搜尋", "站內信"])
+        self.assertEqual(wrap("全文搜尋", 4), ["全文", "搜尋"])
+        self.assertEqual(wrap("a全文搜", 4), ["a全", "文搜"])
+        self.assertEqual(length([("全文", TEXT), ("ab", TEXT)]), 6)
+
     def test_a_frame_closes_at_the_same_column_on_every_line(self):
         rows = [[("文章 schema", TEXT)], [("x" * 90, TEXT)], []]
         for width in (20, 41, 60):
