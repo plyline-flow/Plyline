@@ -18,6 +18,7 @@ plyline drop                                       # in the worktree: give the t
 plyline approve feat/search                        # a person, at a terminal: approve lost tests
 plyline approve feat/search --digest 3f2a9c1d      # an agent: record the approval its person gave in the conversation
 plyline deliver                                    # what the integration branch brings, to send it on
+plyline dashboard                                  # a person: watch all of this on one full-screen page
 ```
 
 `status`, `wait` and `drop` work on the task whose worktree you run them in. On a branch that `plyline start` didn't register, `wait` ends with 8 when the branch has commits of its own, and `drop` ends with 1. Neither changes anything on the remote. `wait` ends with 0 and says the branch is already merged when the branch isn't on the remote and its last commit is already in a remote branch, since that is how a task looks once its record went away with the merge.
@@ -27,6 +28,8 @@ plyline deliver                                    # what the integration branch
 `plyline list` shows one line per task: its branch, its integration branch after the `->`, title, scope, status and how long nothing has changed. A task idle for longer than `plyline.stale` is marked `[stalled ...]`. Agents keep it fresh with `plyline status` or a push. A task being merged shows as `[merging]`. When a task shows as stalled, `list` ends with a line for agents: the task is still taken, and they tell you its branch, status and idle time instead of taking it over.
 
 `plyline list <branch>` shows the history of one task instead: its title, then one line per update of its record, oldest first, with the time and the fields that update changed. The first of them holds the scope, integration branch and status `start` wrote. Since `status` keeps each version of the record, you can follow from any machine what the task's agent reported and when. The history lasts as long as the task: once `wait` merges it or `drop` gives it up, its record is gone. A branch with no task registered ends with 1.
+
+`plyline dashboard` shows the tasks, the merge lock and the agents on a full-screen page that keeps itself up to date and changes nothing. `--base` and `--into` pick other branches, `q` closes it. It needs an extra that a plain install leaves out: without it, the command prints how to install it and ends with 8. [The dashboard](dashboard.md) covers the keys, what the page shows and its limits.
 
 When PyPI has a newer release of Plyline than the one installed, `list` and `start` also print one line to stderr with both versions and the upgrade commands, and ask agents to tell you once and leave the upgrade to you. Their stdout stays the same. They ask PyPI at most once a day and keep the answer in the user's cache folder (`$XDG_CACHE_HOME` or `~/.cache` on Linux and macOS, `%LOCALAPPDATA%` on Windows). A failed lookup is kept too, so an offline machine doesn't wait on every command. `plyline.updateCheck` set to `false` turns the lookup off.
 
@@ -188,8 +191,8 @@ Settings live in git config, so they stay out of the repo's files. Set a value f
 | `plyline.updateCheck` | `true` | `false` stops `list` and `start` from looking on PyPI for a newer Plyline, for when you pin a version |
 | `plyline.remote` | `origin` | Where the refs live; `.` keeps everything in this repo, for agents in worktrees of one clone |
 | `plyline.turn` | `60` | Seconds a lock may go unrenewed before its holder counts as gone |
-| `plyline.every` | `10` | Seconds between looks at a lock someone else holds |
-| `plyline.stale` | `2h` | Idle time after which `list` marks a task stalled |
+| `plyline.every` | `10` | Seconds between looks at a lock someone else holds, and between those of `plyline dashboard` at the remote |
+| `plyline.stale` | `2h` | Idle time after which `list` and `dashboard` mark a task stalled |
 | `plyline.timeout` | `90m` | How long `wait` waits at most |
 
 Durations take `s`, `m` or `h`; a bare number is seconds.
