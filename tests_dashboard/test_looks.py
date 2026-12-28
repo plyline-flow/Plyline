@@ -2,10 +2,12 @@
 import os
 import re
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from scene import (HOUR, MINUTE, NOW, AgentState, Watch, ago, agent, base, checking, ended, held, look, merge, press,
                    task, waiting)
+from plyline.dashboard.board import KEEP_EVENTS, merge_events
 from plyline.dashboard.drawing import (BLUE, DIM, FRAME, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, TEXT, YELLOW,
                                        length, sweep)
 from rich.cells import cell_len
@@ -166,6 +168,38 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
             watch.app.draw()
             self.assertEqual(sum(bool(self.lit(watch, y)) for y in range(30)), 2)
             self.assertTrue(all(self.lit(watch, y) for y in self.rows(watch, "Other")))
+
+    async def test_a_merge_lights_up_once_however_much_happens_after_it(self):
+        """The feed keeps only the newest events, and the merge stays under Done until it is delivered"""
+        watch = Watch(look(**self.before))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            merged = look(**self.after)
+            await watch.show(pilot, merged)
+            watch.now += 3
+            await pilot.pause(0.3)
+            merge_event = next(event for event in merged.board.events if event.owner == merged.board.done[0].key)
+            later = [replace(merge_event, key=f"later:{n}", time=NOW + n) for n in range(KEEP_EVENTS + 10)]
+            busy = replace(merged.board, events=merge_events(merged.board.events, later))
+            self.assertNotIn(merge_event, busy.events)
+            for _ in range(5):
+                await watch.show(pilot, replace(merged, board=replace(busy)))
+                watch.now += 1
+                watch.app.draw()
+                self.assertFalse(any(self.lit(watch, y) for y in range(30)))
+                self.assertIsNone(watch.app.lighting)
+
+    async def test_the_next_look_does_not_begin_the_light_again(self):
+        watch = Watch(look(**self.before))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await watch.show(pilot, look(**self.after))
+            watch.now += 1.8
+            await watch.show(pilot, look(**self.after))
+            self.assertGreater(self.lit(watch, self.rows(watch)[1])[1], 90)
+            watch.now += 0.4
+            watch.app.draw()
+            self.assertFalse(any(self.lit(watch, y) for y in range(30)))
 
     async def test_old_merges_that_can_be_read_only_later_do_not_light_up(self):
         watch = Watch(look([task()]))

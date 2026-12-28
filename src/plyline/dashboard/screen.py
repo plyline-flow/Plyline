@@ -79,8 +79,9 @@ class Dashboard(App):
         # What the person chose, they chose at this size. Another size may show less of it, but doesn't change it, so
         # that all is as before once the window is as large again
         self.chosen_at = None
-        self.drawn = None  # the choice, the size and the first line of the detail page, as they show now
+        self.drawn = None  # the choice, the size and the first line of the detail page, as last shown
         self.begun = set()  # branches seen in progress
+        self.known = set()  # keys of the merges seen; the events drop old ones that still wait for their delivery
         self.merged = {}  # {key: when it showed} of the tasks the light still passes over
         self.lighting = None  # the timer that draws it
         self.encoding = encoding
@@ -116,6 +117,7 @@ class Dashboard(App):
             else:
                 self.follow(before.board, look.board)
                 self.light_up(before, look.board)
+            self.known.update(row.key for row in look.board.done)
             self.begun.update(row.branch for row in look.board.tasks)
             self.begun.update(look.board.unread)
         self.draw()
@@ -145,6 +147,9 @@ class Dashboard(App):
             keys.update({agent_key(agent): row.key for agent in row.agents})
         listed = there | {agent_key(agent) for agent in new.unmatched}
         if self.choice.key not in listed:
+            if self.drawn:
+                # At another size than it was chosen at, the row that shows as selected may be the one next to it
+                self.choice.key, self.choice.order = self.drawn[0].key, self.drawn[0].order
             self.choice.key = keys.get(self.choice.key, self.choice.key)
         if self.detail and self.detail not in listed:
             self.detail = keys.get(self.detail, self.detail)
@@ -154,8 +159,7 @@ class Dashboard(App):
         base or its commits couldn't be before"""
         if self.no_color:
             return
-        known = {event.key for event in before.board.events}
-        new = [row.key for row in board.done if row.key not in known
+        new = [row.key for row in board.done if row.key not in self.known
                and (row.branch in self.begun or row.time > before.read_at)]
         self.merged.update(dict.fromkeys(new, self.clock()))
         if new and self.lighting is None:
@@ -174,7 +178,7 @@ class Dashboard(App):
 
     def settle(self):
         """Makes what shows at this size the person's choice, as they act on what they see"""
-        if self.drawn:
+        if self.drawn and self.drawn[1] == tuple(self.canvas.size):
             self.choice, self.chosen_at, self.detail_top = self.drawn
 
     def draw(self):
@@ -183,7 +187,7 @@ class Dashboard(App):
             self.canvas.show(self.lines(width, height, self.clock()))
 
     def lines(self, width, height, now):
-        self.page = self.drawn = None
+        self.page = None
         if width < MIN_WIDTH or height < MIN_HEIGHT:
             return top_view.too_small(width, height)
         if self.shown.board is None:

@@ -4,6 +4,7 @@ import unittest
 
 from scene import (HOUR, MINUTE, Watch, ago, agent, base, ended, look, merge, press, task)
 from rich.cells import cell_len
+from textual.events import MouseScrollDown, MouseScrollUp
 
 SIZES = ((100, 30), (60, 14), (160, 40), (220, 55), (60, 14), (100, 30), (220, 55), (160, 40), (100, 30))
 LONG = "a rather long text that says one thing after another " * 9
@@ -12,6 +13,11 @@ LONG = "a rather long text that says one thing after another " * 9
 async def resize(pilot, size):
     await pilot.resize_terminal(*size)
     await pilot.pause()
+    await pilot.pause()
+
+
+async def wheel(pilot, watch, event):
+    watch.app.canvas.post_message(event(watch.app.canvas, 5, 5, 0, 1, 0, shift=False, meta=False, ctrl=False))
     await pilot.pause()
 
 
@@ -138,6 +144,69 @@ class ScrollTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(following, job)
             await resize(pilot, (160, 40))
             self.assertIn(following, watch.lines[2])
+
+    async def test_the_wheel_begins_at_what_shows(self):
+        agents = [agent(f"a{n}", description=f"Job {n:02}", started=ago(n * MINUTE)) for n in range(1, 60)]
+        watch = Watch(look([task(f"feat/t{n}", f"Task {n}") for n in range(5)], bases=[base(merge())]))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, *["j"] * 5)
+            await resize(pilot, (60, 14))
+            await wheel(pilot, watch, MouseScrollUp)
+            self.assertIn("Task 3", watch.selected[0])
+            await resize(pilot, (100, 30))
+            self.assertIn("Task 3", watch.selected[0])
+        watch = Watch(look([task(status=LONG)], agents=agents))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, "enter", *["pagedown"] * 2)
+            await resize(pilot, (60, 14))
+            second = watch.lines[3]
+            await wheel(pilot, watch, MouseScrollDown)
+            self.assertEqual(watch.lines[2], second)
+
+    async def test_a_selected_task_that_merges_and_is_delivered_leaves_the_done_row_next_to_it(self):
+        tasks = [task(f"feat/t{n}", f"Task {n}") for n in range(3)]
+        merges = [merge("feat/t1", "m1", ago(MINUTE), "Task 1"), merge("feat/d", "m2", ago(HOUR), "Older")]
+        watch = Watch(look(tasks, bases=[base(merges[1])]))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, "j")
+            await resize(pilot, (100, 32))
+            left = [tasks[0], tasks[2]]
+            await watch.show(pilot, look(left, bases=[base(*merges)]))
+            self.assertRegex(watch.selected[0], "> Task 1 .*feat/t1")
+            await watch.show(pilot, look(left, bases=[base(merges[1])]))
+            self.assertIn("Older", watch.selected[0])
+
+    async def test_the_row_selected_instead_of_a_lost_one_is_followed_when_it_merges(self):
+        tasks = [task(f"feat/t{n}", f"Task {n}") for n in range(4)]
+        for too_small in (False, True):
+            watch = Watch(look(tasks))
+            async with watch.app.run_test(size=(100, 30)) as pilot:
+                await press(pilot, "j")
+                await resize(pilot, (100, 32))
+                await watch.show(pilot, look([tasks[0], *tasks[2:]]))
+                self.assertIn("Task 2", watch.selected[0])
+                if too_small:
+                    await resize(pilot, (50, 10))
+                await watch.show(pilot, look([tasks[0], tasks[3]], bases=[
+                    base(merge("feat/t2", "m2", ago(MINUTE), "Task 2"))]))
+                if too_small:
+                    await resize(pilot, (100, 32))
+                self.assertRegex(watch.selected[0], "> Task 2 .*feat/t2")
+
+    async def test_a_long_text_goes_on_at_the_same_words_with_other_line_lengths(self):
+        agents = [agent(f"a{n}", description=f"Job {n:02}", started=ago(n * MINUTE)) for n in range(1, 60)]
+        words = " ".join(f"w{n:04}" for n in range(160))
+        watch = Watch(look([task(status=words)], agents=agents))
+        async with watch.app.run_test(size=(60, 14)) as pilot:
+            await press(pilot, "enter")
+            while "w0080" not in watch.lines[2]:
+                await press(pilot, "j")
+            for size in ((100, 14), (160, 20), (60, 14)):
+                await resize(pilot, size)
+                found = [int(n) for n in re.findall(r"w(\d+)", watch.lines[2])]
+                # Up to a line off, as the lines don't break at the same words
+                self.assertLessEqual(found[0] - len(found), 80, size)
+                self.assertGreaterEqual(found[-1] + len(found), 80, size)
 
     async def test_the_middle_of_a_long_text_stays_in_view(self):
         words = " ".join(f"w{n:04}" for n in range(160))
