@@ -1,21 +1,22 @@
 """Lines of text measured in terminal columns, where a Chinese character takes two, and frames around them
 
 Pieces of a line are plain text next to a style. Nothing reads markup in them, so a title may hold [red] or [link]."""
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from rich.cells import cell_len, set_cell_size
 
-TEXT, DIM, FRAME = "#eef2f4", "#9aa5ae", "#4d5761"
-YELLOW, GREEN, RED = "#ffd84a", "#8fdcb4", "#ff7a62"
+TEXT, DIM, FRAME = "#eef2f4", "#9aa5ae", "#5f5444"
+GREEN, RED = "#8fdcb4", "#ff7a62"
 # With TEXT for white, what games color items with, from common to legendary: the closer to done, the rarer. Apart from
-# YELLOW and RED, which say that something needs the person
+# RED for what went wrong
 GRAY, BLUE, PURPLE, ORANGE = "#bcc5cc", "#74b6ff", "#c99bff", "#ffa033"
-GOLD = "#ffd27a"
-BACKGROUND, SELECTED, ALARM = "#14181d", "#2b343d", "#2c1f22"
+# Only for what needs the person, so that nothing else draws the eye there
+GOLD = "#ffd100"
+BACKGROUND, SELECTED = "#14181d", "#2b343d"
 
 Line = List[Tuple[str, str]]  # (text, Rich style)
-ASCII_FRAME = str.maketrans("╭╮╰╯├┤│─", "++++++|-")
-ASCII_SIGNS = {"★": "*", "✓": "+"}  # only for encodings without them: Big5 has the star
+ASCII_FRAME = str.maketrans("╔╗╚╝║═╭╮╰╯│─", "++++|=++++|-")
+ASCII_SIGNS = {"✓": "+"}
 
 
 def bold(color):
@@ -83,14 +84,42 @@ def ends(left: Line, right: Line, width) -> Line:
 
 
 def on(line: Line, background) -> Line:
-    return [(text, f"{style} on {background}") for text, style in line]
+    """The line on this color, apart from what has one of its own"""
+    return [(text, style if " on " in style else f"{style} on {background}") for text, style in line]
+
+
+def mix(color, part):
+    """That much of the color in the background"""
+    pairs = [(int(color[at:at + 2], 16), int(BACKGROUND[at:at + 2], 16)) for at in (1, 3, 5)]
+    return "#" + "".join(f"{round(front * part + back * (1 - part)):02x}" for front, back in pairs)
+
+
+def paint(line: Line, backgrounds: Sequence[Optional[str]]) -> Line:
+    """The line in as many columns as there are colors, each column on its own; None leaves one as it is"""
+    done: Line = []
+    at = 0
+    for text, style in fill(line, len(backgrounds)):
+        for piece in pieces(text):
+            behind = backgrounds[min(at, len(backgrounds) - 1)]
+            append(done, piece, f"{style} on {behind}" if behind else style)
+            at += cell_len(piece)
+    return done
+
+
+def append(line: Line, text, style):
+    """Adds the text, to the last piece if that looks the same"""
+    if line and line[-1][1] == style:
+        line[-1] = line[-1][0] + text, style
+    else:
+        line.append((text, style))
 
 
 def sweep(line: Line, part) -> Line:
     """The line while a light passes over it from left to right; part is how far that got, from 0 to 1"""
     beam = max(8, length(line) // 6)
     head = part * (length(line) + beam)
-    done, at = [], 0
+    done: Line = []
+    at = 0
     for text, style in line:
         for piece in pieces(text):
             behind = head - at
@@ -98,10 +127,7 @@ def sweep(line: Line, part) -> Line:
                 lit = f"bold {BACKGROUND} on {GOLD if behind <= beam / 2 else ORANGE}"
             else:
                 lit = style
-            if done and done[-1][1] == lit:
-                done[-1] = (done[-1][0] + piece, lit)
-            else:
-                done.append((piece, lit))
+            append(done, piece, lit)
             at += cell_len(piece)
     return done
 
@@ -118,29 +144,22 @@ def pieces(text) -> List[str]:
     return found
 
 
-def frame(title: Line, lines: Sequence[Line], width, style=FRAME, right="", below="") -> List[Line]:
-    """The lines in a box, with room for one column on each side"""
-    note: Line = [(f" {right} ", DIM), ("─", style)] if right else []
-    head = fill(title, min(length(title), max(0, width - 7 - length(note))))
+def frame(title: Line, lines: Sequence[Line], width, right="", below="", lead="") -> List[Line]:
+    """The lines in a box, with room for one column on each side. lead goes before the title where there is room"""
+    note: Line = [(f" {right} ", DIM), ("═", FRAME)] if right else []
+    most = max(0, width - 7 - length(note))
+    whole = [(f"{lead}   ", bold(TEXT)), *title]
+    head = whole if lead and length(whole) <= most else fill(title, min(length(title), most))
     rule = width - 5 - length(head) - length(note)
     foot = f" {below} " if below else ""
-    return [[("╭─ ", style), *head, (" " + "─" * rule, style), *note, ("╮", style)],
-            *([("│ ", style), *fill(line, width - 4), (" │", style)] for line in lines),
-            [("╰", style), ("─" * (width - 3 - cell_len(foot)), style), (foot, DIM), ("─╯", style)]]
+    return [[("╔═ ", FRAME), *head, (" " + "═" * rule, FRAME), *note, ("╗", FRAME)],
+            *([("║ ", FRAME), *fill(line, width - 4), (" ║", FRAME)] for line in lines),
+            [("╚", FRAME), ("═" * (width - 3 - cell_len(foot)), FRAME), (foot, DIM), ("═╝", FRAME)]]
 
 
-def light_frame(lines: Sequence[Line], color) -> List[Line]:
-    """What frame made, with the frame itself lit in this color"""
-    lit = f"bold {BACKGROUND} on {color}"
-    head, *rows, foot = lines
-    return [[(text, lit) for text, _ in head],
-            *([(row[0][0], lit), *row[1:-1], (row[-1][0], lit)] for row in rows),
-            [(text, lit) for text, _ in foot]]
-
-
-def rule(width, style=FRAME) -> Line:
+def rule(width) -> Line:
     """A line across a box, to stand between the lines given to frame"""
-    return [("─" * (width - 4), style)]
+    return [("─" * (width - 4), FRAME)]
 
 
 def encodable(text, encoding):

@@ -60,7 +60,8 @@ class News:
         needs = [item.key for item in board.attention]
         # Of these nobody can tell right now whether they need the person, so they count as before
         unread = {f"{TASK}{branch}" for branch in board.unread}
-        unread.update(f"{BASE}{base.name}" for base in board.bases if base.delivery is Delivery.UNREAD)
+        # A task that can't be read may be of any base, so none counts as ready to deliver next to one
+        unread.update(f"{BASE}{base.name}" for base in board.bases if board.unread or base.delivery is Delivery.UNREAD)
         before = unread if first else self._needs
         self._needs = {*needs, *(before & unread)}
         if first:

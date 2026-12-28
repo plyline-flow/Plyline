@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
-from .. import wait_state
+from .. import wait_state, wait_status
 from ..overview import Base, Delivery, Held, Merge, Overview, Task
 from ..wait_status import (APPROVAL_STATUS, NEEDS_APPROVAL, Failure, asked_since, current_locks, duration, failure_of,
                            has_failed, is_over, is_queued, one_line, short_reason)
@@ -70,6 +70,7 @@ class EventKind(enum.Enum):
     LOCK_TAKEN = "lock taken"
     WAIT_ENDED = "wait ended"
     MERGED = "merged"
+    NEEDS_APPROVAL = "needs approval"
     STALLED = "stalled"
 
 
@@ -130,6 +131,7 @@ class TaskRow:
     agent: Optional[Agent]  # the one to show in the list
     agents: Tuple[Agent, ...]
     steps: Steps
+    typical: Optional[float] = None  # how long the last checks on its base took; only while its own runs
 
 
 @dataclass(frozen=True)
@@ -180,7 +182,8 @@ def branches(overview: Overview) -> List[str]:
     return list(dict.fromkeys(found + [merge.branch for base in overview.bases for merge in base.merges]))
 
 
-def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: Snapshot, now, stale, turn) -> Board:
+def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: Snapshot, now, stale, turn,
+          typical: Optional[Dict[str, Optional[float]]] = None) -> Board:
     """read_at is the time just before the overview was read, so that anything later may be missing from it; stale and
     turn are the settings of these names"""
     states = {state.branch: state for state in waits}
@@ -193,7 +196,8 @@ def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: 
     locks = current_locks(overview, states, read_at)
     queued = [task for task in overview.tasks if is_queued(task, states.get(task.branch), locks.get(task.base))]
     rows = [_task_row(task, states.get(task.branch), locks.get(task.base), owned.get(_task_key(task.branch), []),
-                      [other for other in queued if other.base == task.base], snapshot.problem, read_at, now, stale)
+                      [other for other in queued if other.base == task.base], snapshot.problem, read_at, now, stale,
+                      (typical or {}).get(task.base))
             for task in overview.tasks]
     rows.sort(key=_place)
     done = [_done_row(merge, owned.get(_merge_key(merge), []), now) for merge in merges]
@@ -308,7 +312,7 @@ def _newest(agents: List[Agent]) -> Optional[Agent]:
 
 
 def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queued: List[Task], problem, read_at, now,
-              stale) -> TaskRow:
+              stale, typical) -> TaskRow:
     at_work = [agent for agent in agents if _works(agent, now)]
     reviewers = [agent for agent in at_work if _reviews(agent)]
     active = max([task.changed, *(agent.last_active for agent in agents if agent.last_active is not None)])
@@ -345,6 +349,8 @@ def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queu
         note = _queued_note(task, state, held, read_at, now)
     elif stage is Stage.CHECKING:
         note = "checking" if since is None else f"checking for {duration(now - since)}"
+        if since is not None and typical is not None:
+            note += f" of ~{duration(typical)}"
         if queued:
             note += f"; {_tasks(len(queued))} waiting behind it"
     elif stage in (Stage.REVIEW, Stage.CODING):
@@ -360,7 +366,8 @@ def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queu
         failure=failure, reason=reason, log=log, idle=max(0, now - active),
         unsure=not known and (problem is not None or any(agent.state is AgentState.UNKNOWN for agent in agents)),
         started=started, elapsed=None if started is None else max(0, now - started), agent=lead, agents=tuple(agents),
-        steps=_steps(stage, failed_at, agents, problem is None, now))
+        steps=_steps(stage, failed_at, agents, problem is None, now),
+        typical=typical if stage is Stage.CHECKING else None)
 
 
 def _doing(agent: Agent):
@@ -550,6 +557,9 @@ def _lock_events(overview: Overview):
 def _wait_event(state: wait_state.State) -> Event:
     """A killed wait has the time its last phase began, since nobody saw when it was killed"""
     failure, reason, _ = failure_of(state)
+    if state.code == wait_status.NEEDS_APPROVAL:
+        return Event(f"wait:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.NEEDS_APPROVAL,
+                     _task_key(state.branch), one_line(state.branch), None, "needs your approval", failure)
     return Event(f"wait:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.WAIT_ENDED,
                  _task_key(state.branch), one_line(state.branch), None, f"wait ended: {reason}", failure)
 

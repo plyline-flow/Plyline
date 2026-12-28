@@ -4,6 +4,7 @@ import unittest
 
 from scene import (HOUR, MINUTE, Watch, ago, agent, base, ended, look, merge, press, task)
 from rich.cells import cell_len
+from test_looks import pieces
 from textual.events import MouseScrollDown, MouseScrollUp
 
 SIZES = ((100, 30), (60, 14), (160, 40), (220, 55), (60, 14), (100, 30), (220, 55), (160, 40), (100, 30))
@@ -31,7 +32,7 @@ class ResizeTest(unittest.IsolatedAsyncioTestCase):
             for size in (*SIZES, (320, 70)):
                 await resize(pilot, size)
                 self.assertFills(watch, size)
-                right = {cell_len(line.rstrip()) for line in watch.lines if line.startswith(("╭", "│", "╰"))}
+                right = {cell_len(line.rstrip()) for line in watch.lines if line.startswith(("╔", "║", "╚"))}
                 self.assertEqual(max(right), size[0])
 
     async def test_the_pages_about_one_thing_fill_every_size(self):
@@ -48,7 +49,8 @@ class ResizeTest(unittest.IsolatedAsyncioTestCase):
                         await resize(pilot, size)
                         self.assertFills(watch, size)
                         # The state stands at the right end, and one column stays free
-                        self.assertEqual(cell_len(watch.lines[2].rstrip()), size[0] - 1)
+                        at, state = [piece[:2] for piece in pieces(watch.app, 2) if piece[-1]][-1]
+                        self.assertEqual(at + cell_len(state), size[0] - 1)
                         for line in watch.lines:
                             if line.startswith(" Events ─"):
                                 self.assertEqual(cell_len(line.rstrip()), size[0] - 1)
@@ -95,7 +97,7 @@ class ScrollTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_first_visible_row_stays_as_long_as_the_selected_one_fits_below_it(self):
         def first():
-            return next(re.search(r"Task \d\d", line)[0] for line in watch.lines if re.search(r"idle +Task", line))
+            return next(re.search(r"Task \d\d", line)[0] for line in watch.lines if re.search(r"idle +\[Task", line))
 
         watch = Watch(look([task(f"feat/t{n:02}", f"Task {n:02}") for n in range(60)]))
         async with watch.app.run_test(size=(100, 30)) as pilot:
@@ -183,7 +185,7 @@ class ScrollTest(unittest.IsolatedAsyncioTestCase):
             await resize(pilot, (100, 32))
             left = [tasks[0], tasks[2]]
             await watch.show(pilot, look(left, bases=[base(*merges)]))
-            self.assertRegex(watch.selected[0], "> Task 1 .*feat/t1")
+            self.assertRegex(watch.selected[0], r"> \[Task 1\] .*feat/t1")
             await watch.show(pilot, look(left, bases=[base(merges[1])]))
             self.assertIn("Older", watch.selected[0])
 
@@ -202,7 +204,7 @@ class ScrollTest(unittest.IsolatedAsyncioTestCase):
                     base(merge("feat/t2", "m2", ago(MINUTE), "Task 2"))]))
                 if too_small:
                     await resize(pilot, (100, 32))
-                self.assertRegex(watch.selected[0], "> Task 2 .*feat/t2")
+                self.assertRegex(watch.selected[0], r"> \[Task 2\] .*feat/t2")
 
     async def test_a_long_text_goes_on_at_the_same_words_with_other_line_lengths(self):
         agents = [agent(f"a{n}", description=f"Job {n:02}", started=ago(n * MINUTE)) for n in range(1, 60)]

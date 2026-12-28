@@ -2,8 +2,8 @@
 import unittest
 
 import scene  # noqa: F401 - puts plyline on the path
-from plyline.dashboard.drawing import (ALARM, BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED,
-                                       SELECTED, TEXT, YELLOW, cell, cut, encodable, ends, fill, frame, length, wrap)
+from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, SELECTED,
+                                       TEXT, cell, cut, encodable, ends, fill, frame, length, wrap)
 from rich.cells import cell_len
 from rich.color import Color
 
@@ -13,6 +13,11 @@ def luminance(color):
     parts = [part / 255 for part in Color.parse(color).triplet]
     red, green, blue = (part / 12.92 if part <= 0.03928 else ((part + 0.055) / 1.055) ** 2.4 for part in parts)
     return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def contrast(one, other):
+    light, dark = sorted((luminance(one), luminance(other)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
 
 
 class DrawingTest(unittest.TestCase):
@@ -44,8 +49,14 @@ class DrawingTest(unittest.TestCase):
     def test_a_frame_closes_at_the_same_column_on_every_line(self):
         rows = [[("文章 schema", TEXT)], [("x" * 90, TEXT)], []]
         for width in (20, 41, 60):
-            made = frame([("看板 title that is long", TEXT)], rows, width, FRAME, right="3 new", below="2 below")
+            made = frame([("看板 title that is long", TEXT)], rows, width, right="3 new", below="2 below")
             self.assertEqual({length(line) for line in made}, {width})
+
+    def test_the_first_words_of_a_title_go_where_they_would_push_out_the_rest(self):
+        made = {width: "".join(text for text, _ in frame([("In progress 9", TEXT)], [], width, right="elapsed",
+                                                         lead="Quest log")[0]) for width in (42, 41)}
+        self.assertEqual(made, {42: "╔═ Quest log   In progress 9 ══ elapsed ═╗",
+                                41: "╔═ In progress 9 ═════════════ elapsed ═╗"})
 
     def test_the_right_end_stays_when_both_do_not_fit(self):
         line = ends([("全文搜尋與站內信", TEXT)], [("done", TEXT)], 14)
@@ -56,12 +67,13 @@ class DrawingTest(unittest.TestCase):
         self.assertEqual(encodable("╭─ 文章 ─╮", "utf-8"), "╭─ 文章 ─╮")
         self.assertEqual(encodable("╭─ 文章 ─╮", "ascii"), "+- ???? -+")
         self.assertEqual(encodable("│ 文章 é │", "big5"), "| 文章 ? |")
-        self.assertEqual(encodable("★ ✓", "utf-8"), "★ ✓")
-        self.assertEqual(encodable("★ ✓", "ascii"), "* +")
+        self.assertEqual(encodable("╔═ 文章 ═╗", "cp950"), "+= 文章 =+")
+        self.assertEqual(encodable("║ ✓ ╚╝", "utf-8"), "║ ✓ ╚╝")
+        self.assertEqual(encodable("║ ✓ ╚╝", "ascii"), "| + ++")
 
     def test_every_text_color_can_be_read_on_every_background(self):
-        pairs = [(color, background) for background in (BACKGROUND, SELECTED, ALARM)
-                 for color in (TEXT, DIM, YELLOW, GREEN, RED, GRAY, BLUE, PURPLE, ORANGE)]
+        pairs = [(color, background) for background in (BACKGROUND, SELECTED)
+                 for color in (TEXT, DIM, GOLD, GREEN, RED, GRAY, BLUE, PURPLE, ORANGE)]
         for pair in (*pairs, (GOLD, BACKGROUND), (ORANGE, BACKGROUND)):  # the last two as the light on a new merge
             with self.subTest(pair):
                 light, dark = map(luminance, pair)

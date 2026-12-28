@@ -60,9 +60,11 @@ def ended(code, reason, branch="feat/login", since=ago(5 * MINUTE), log=None):
     return State(branch, BASE, "aaa", ENDED, since, 42, code, reason, log)
 
 
-def look(tasks=(), waits=(), agents=(), locks=(), bases=None, unread=(), problem=None, skipped=0, now=NOW, **more):
+def look(tasks=(), waits=(), agents=(), locks=(), bases=None, unread=(), problem=None, skipped=0, now=NOW, typical=None,
+         **more):
     overview = Overview(list(tasks), list(unread), list(locks), [base()] if bases is None else list(bases))
-    made = build(overview, now, list(waits), Snapshot(tuple(agents), problem, skipped), now, 2 * HOUR, 60)
+    made = build(overview, now, list(waits), Snapshot(tuple(agents), problem, skipped), now, 2 * HOUR, 60,
+                 typical)
     return Look(**{"board": made, "read_at": now, "target": "main", **more})
 
 
@@ -105,7 +107,7 @@ class Watch:
 
     @property
     def selected(self):
-        return [line for line in self.lines if line.startswith("│ >")]
+        return [line for line in self.lines if line.startswith("║ >")]
 
 
 def screen_lines(app):

@@ -13,14 +13,14 @@ from textual.widget import Widget
 from rich.segment import Segment
 from rich.style import Style
 
-from . import board_view, detail_view, top_view
+from . import board_view, detail_view, lists, top_view
 from .board import TASK, EventKind
 from .board_view import Choice
-from .drawing import BACKGROUND, encodable, fill
+from .drawing import BACKGROUND, DIM, encodable, fill
 from .feed import Feed, Look
 from .news import Fresh, News
 from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer
-from .words import agent_key, unseen
+from .words import agent_key, listed, unseen
 
 # How often to look for news, and how often to draw the passing time
 LOOK_EVERY, DRAW_EVERY = 0.25, 1
@@ -63,6 +63,7 @@ class Dashboard(App):
         Binding("up,k", "move(-1)"), Binding("down,j", "move(1)"),
         Binding("pageup", "page(-1)"), Binding("pagedown", "page(1)"),
         Binding("enter", "open"), Binding("escape", "leave"), Binding("d", "all_done"),
+        Binding("e", "all_events"),
         # Before Textual's own, which only tells about another key
         Binding("q,ctrl+c", "quit", priority=True),
     ]
@@ -70,7 +71,8 @@ class Dashboard(App):
     def __init__(self, feed: Feed, repo, clock=time.time, encoding="utf-8"):
         super().__init__()
         self.feed, self.clock = feed, clock
-        self.setting = Setting(repo, feed.git.remote, feed.bases, feed.remote_every, feed.began)
+        self.setting = Setting(repo, feed.git.remote, feed.bases, feed.remote_every, feed.began,
+                               self.no_color)
         self.shown = Look()
         self.choice = Choice()
         self.page = None  # the main page as last drawn; None while another one shows
@@ -123,10 +125,12 @@ class Dashboard(App):
         return {event.key for event in self.shown.board.events} if self.shown.board else set()
 
     def saw(self):
-        """The events on the screen are no longer new. Those there was no room for are"""
+        """The events on the screen are no longer new. Those there was no room for are, and those that show only when
+        asked for"""
         self.settle()
-        if self.page and self.page.shows_events:
-            self.choice.seen = self.event_keys()
+        if self.page and self.page.events:
+            # Without those that are gone, which would add up while the dashboard stays open
+            self.choice.seen = self.event_keys() & self.choice.seen | {event.key for event in self.page.events}
         elif self.detail and self.shown.board:
             self.choice.seen = self.choice.seen | {
                 event.key for event in detail_view.own_events(self.shown.board, self.detail)}
@@ -142,14 +146,21 @@ class Dashboard(App):
                 keys[f"{TASK}{event.branch}"] = event.key
         for row in (*new.tasks, *new.done):
             keys.update({agent_key(agent): row.key for agent in row.agents})
-        listed = there | {agent_key(agent) for agent in new.unmatched}
-        if self.choice.key not in listed:
+        there |= {agent_key(agent) for agent in new.unmatched}
+        if self.choice.key not in there:
             if self.drawn:
                 # At another size than it was chosen at, the row that shows as selected may be the one next to it
                 self.choice.key, self.choice.order = self.drawn[0].key, self.drawn[0].order
             self.choice.key = keys.get(self.choice.key, self.choice.key)
-        if self.detail and self.detail not in listed:
+        if self.detail and self.detail not in there:
             self.detail = keys.get(self.detail, self.detail)
+        if self.choice.events_top:
+            # New events come in above those the person scrolled to
+            before, after = ([event.key for event in reversed(listed(board, self.choice.all_events))]
+                             for board in (old, new))
+            first = before[min(self.choice.events_top, len(before) - 1)] if before else None
+            if first in after:
+                self.choice.events_top = after.index(first)
 
     def announce(self, fresh: Fresh):
         """Rings once, however much needs the person now, and begins the light on what came up"""
@@ -201,7 +212,8 @@ class Dashboard(App):
         return self.page.lines
 
     def detail_lines(self, width, height, now):
-        top = [top_view.header(self.shown, self.setting, width, now, unseen(self.shown.board, self.choice.seen)),
+        new = unseen(listed(self.shown.board, self.choice.all_events), self.choice.seen)
+        top = [top_view.header(self.shown, self.setting, width, now, new),
                *top_view.notices(self.shown, self.setting, width, height, now), []]
         parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now, self.lights(now))
         body = [line for part in parts for line in part]
@@ -220,9 +232,9 @@ class Dashboard(App):
         self.drawn = self.choice, (width, height), first
         body = body[first:first + room]
         body += [[]] * (room - len(body))
-        beyond = board_view.beyond(self.detail_most + room, room, first)
+        beyond = lists.beyond(self.detail_most + room, room, first)
         keys = SCROLL_KEYS if self.detail_most else SCROLL_KEYS[1:]
-        end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", board_view.DIM)]
+        end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", DIM)]
         return [fill(line, width) for line in (*top, *body, end)]
 
     async def on_event(self, event):
@@ -243,7 +255,16 @@ class Dashboard(App):
         self.draw()
 
     def action_page(self, by):
-        self.action_move(by * max(1, self.canvas.size.height // 2))
+        if self.page and self.page.events_rows and self.choice.all_events:
+            # One line stays, to go on reading from
+            self.scroll_events(by * max(1, len(self.page.events_rows) - 3))
+        else:
+            self.action_move(by * max(1, self.canvas.size.height // 2))
+
+    def scroll_events(self, by):
+        self.settle()
+        self.choice.events_top = max(0, self.choice.events_top + by)
+        self.draw()
 
     def action_open(self):
         if self.page and self.choice.key:
@@ -256,8 +277,13 @@ class Dashboard(App):
             self.draw()
 
     def action_all_done(self):
-        if not self.detail:
+        if self.page and "d" in self.page.offers:
             self.choice.all_done = not self.choice.all_done
+            self.draw()
+
+    def action_all_events(self):
+        if self.page and "e" in self.page.offers:
+            self.choice.all_events, self.choice.events_top = not self.choice.all_events, 0
             self.draw()
 
     def on_click(self, event: events.Click):
@@ -269,8 +295,14 @@ class Dashboard(App):
             self.choice.key = key
         self.draw()
 
-    def on_mouse_scroll_down(self):
-        self.action_move(1)
+    def on_mouse_scroll_down(self, event: events.MouseScrollDown):
+        self.wheel(event, 1)
 
-    def on_mouse_scroll_up(self):
-        self.action_move(-1)
+    def on_mouse_scroll_up(self, event: events.MouseScrollUp):
+        self.wheel(event, -1)
+
+    def wheel(self, event, by):
+        if self.page and self.page.over_events(event.screen_x, event.screen_y):
+            self.scroll_events(by)
+        else:
+            self.action_move(by)
