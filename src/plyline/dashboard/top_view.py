@@ -1,7 +1,7 @@
 """The first lines of every page, and the pages there are before anything was read"""
 from typing import List, NamedTuple, Tuple
 
-from .board import duration
+from ..wait_status import duration
 from .drawing import BLUE, DIM, RED, TEXT, YELLOW, Line, bold, cut, ends, fill, length, wrap
 from .feed import Look
 from .words import clock, plural

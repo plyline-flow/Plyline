@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
+from ..wait_status import one_line
 from .places import Places
 from .sessions import Sessions
-from .transcript import Meta, Transcript, one_line, parse, signature
+from .transcript import Meta, Transcript, parse, signature
 
 RECENT = 24 * 3600
 _TRANSCRIPT = re.compile(r"agent-(.+)\.jsonl")

@@ -8,11 +8,12 @@ from support import SRC
 sys.path.insert(0, str(SRC))
 
 from plyline.dashboard import board  # noqa: E402
-from plyline.dashboard.board import Failure, LockStatus, Stage, Step  # noqa: E402
+from plyline.dashboard.board import LockStatus, Stage, Step  # noqa: E402
 from plyline.dashboard.claude_source import Agent, Snapshot  # noqa: E402
 from plyline.dashboard.claude_source import State as AgentState  # noqa: E402
 from plyline.overview import Approval, Base, Delivery, Held, Merge, Overview, Task  # noqa: E402
 from plyline.wait_state import CHECKING, ENDED, WAITING, State  # noqa: E402
+from plyline.wait_status import Failure, duration  # noqa: E402
 
 NOW = 1_700_000_000
 MINUTE, HOUR = 60, 3600
@@ -748,7 +749,7 @@ class TextTest(BoardTest):
         self.assertEqual([text for text in texts if not text.isprintable()], [])
 
     def test_durations_are_short(self):
-        self.assertEqual([board.duration(seconds) for seconds in (-3, 0, 59.9, 60, 3599, 3900, 90000,
+        self.assertEqual([duration(seconds) for seconds in (-3, 0, 59.9, 60, 3599, 3900, 90000,
                                                                             48 * HOUR - 1, 48 * HOUR, 250 * HOUR)],
                          ["0s", "0s", "59s", "1m", "59m", "1h05m", "25h00m", "47h59m", "2d", "10d"])
 

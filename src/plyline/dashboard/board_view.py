@@ -3,7 +3,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from ..overview import Delivery
-from .board import MERGE, BaseRow, Board, DoneRow, LockRow, LockStatus, Stage, Step, TaskRow, duration
+from ..wait_status import duration
+from .board import MERGE, BaseRow, Board, DoneRow, LockRow, LockStatus, Stage, Step, TaskRow
 from .claude_source import Agent
 from .drawing import (ALARM, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, Line, bold, cell, cut, fill, frame, length,
                       on, rule, wrap)

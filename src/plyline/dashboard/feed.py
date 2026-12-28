@@ -10,10 +10,10 @@ from .. import overview, wait_state
 from ..git import GitError
 from ..overview import Delivery, Overview
 from ..settings import Settings
+from ..wait_status import one_line
 from .background_git import BackgroundGit
 from .board import Board, Event, branches, build, merge_events
 from .claude_source import ClaudeSource, Snapshot
-from .transcript import one_line
 
 LOCAL_EVERY = 2
 # plyline.every may be 0, and git would then run without a pause
