@@ -156,6 +156,37 @@ class ReadingAnAgent(Case):
         self.agent("a1", [user(NOW - 9), tool(NOW - 5, "Bash", command="x" * 5000)])
         self.assertLessEqual(len(self.only().action), 80)
 
+    def test_shows_the_first_command_after_those_that_only_prepare(self):
+        for command, action in [
+                ("cd /work/shop && make test", "make test"),
+                ("cd /work/shop; make test", "make test"),
+                ("cd /work/shop\nmake test\nmake lint", "make test"),
+                ("cd '/work/a && b; c' && make", "make"),
+                (r"cd /work/a\;b && make", "make"),
+                ("cd $(git root; true) && make", "make"),
+                ("ulimit -v 2097152; export A=1 B='x; y'\n\n  cd /work && make", "make"),
+                ("cd /work && make && cd /", "make && cd /"),
+                ("cd /work\nexport A=1", "cd /work"),
+                ("cd /work &&", "cd /work &&"),
+                ("cd", "cd"),
+                ("cd /work || make", "cd /work || make"),
+                ("cd 'unclosed && make", "cd 'unclosed && make"),
+                ("cdk deploy; make", "cdk deploy; make"),
+                ("export-notes; make", "export-notes; make")]:
+            with self.subTest(command):
+                self.agent("a1", [user(NOW - 9), tool(NOW - 5, "Bash", command=command)])
+                self.assertEqual(self.only().action, f"Bash: {action}")
+
+    def test_finds_the_command_in_a_very_long_one_quickly(self):
+        many = 200_000
+        for command in ("cd a;" * many, "cd " + "a" * many + " |", "cd " + "'a'" * many + "'", "cd " + "$(" * many,
+                        "cd " + "\\" * many + "|", "cd" + " " * many + "|", "cd " + "$(a" * many):
+            with self.subTest(command[:12]):
+                self.agent("a1", [user(NOW - 9), tool(NOW - 5, "Bash", command=command)])
+                started = time.process_time()
+                self.assertTrue(self.only().action.startswith("Bash: cd"))
+                self.assertLess(time.process_time() - started, 5)
+
     def test_lets_no_control_character_or_escape_sequence_through(self):
         dirty = "\x1b[31mred\x1b[0m\x1b]0;title\x07\r\nnext\t\u202eback\x9b2J\ud800"
         self.agent("a1", [user(NOW - 9), tool(NOW - 5, dirty, description=dirty)], description=dirty,

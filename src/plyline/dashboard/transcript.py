@@ -13,6 +13,12 @@ _TASK_NUMBER = re.compile(r"(?<![A-Za-z0-9-])[A-Z]\d+[a-z]?(?![A-Za-z0-9])")
 # Escape sequences go as a whole; dropping only the escape character would leave "[31m" behind
 _ESCAPE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?|\x1b[ -/]*[0-~]?")
 
+# One command that only prepares for the next. No text matches it in two ways, so a long command is never read
+# over and over
+_PREPARING = re.compile(r"""\s*(?:cd|ulimit|export)(?![^\s;&])
+    (?:"[^"]*"|'[^']*'|\\[\s\S]|\$\([^()]*\)|[^"'\\;&|()\n])*
+    (?:&&|;|\n|\Z)""", re.VERBOSE)
+
 
 def one_line(value, width=None):
     """The text as a terminal can safely show it, or "" for anything that isn't text"""
@@ -48,11 +54,22 @@ def _seconds(value):
         return None
 
 
+def _main_line(command):
+    """The line with the first command that does something, or the first line when all only prepare"""
+    start = 0
+    while start < len(command):
+        preparing = _PREPARING.match(command, start)
+        if not preparing:
+            break
+        start = preparing.end()
+    return next(iter((command[start:].strip() or command.strip()).splitlines()), "")
+
+
 def _describe(name, given):
     name = one_line(name, ACTION_WIDTH)
     target = one_line(given.get("description"))
     if not target and isinstance(given.get("command"), str):
-        target = one_line(next(iter(given["command"].strip().splitlines()), ""))
+        target = one_line(_main_line(given["command"]))
     for key in ("file_path", "notebook_path"):
         if not target and isinstance(given.get(key), str):
             target = one_line(re.split(r"[/\\]", given[key])[-1])
