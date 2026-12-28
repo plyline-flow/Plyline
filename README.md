@@ -127,6 +127,23 @@ plyline wait                                       # done: merge once the checks
 
 `plyline wait` ends with an exit code that tells the agent what to do next, such as fixing a check that failed on the merge or resolving a conflict. Changes to risky files, such as CI files, need a written reason from the agent, and a task that loses tests waits for your approval. See [Reasons and approvals](docs/commands.md#reasons-and-approvals), also for agents that run while you are away.
 
+### Watch the tasks
+
+`plyline dashboard` shows it all on one page in your terminal: what waits for you, who is merging, what each Claude Code subagent does, and what is done but not in `main` yet. It only looks and changes nothing.
+
+<p align="center">
+  <img src="docs/dashboard.png" width="840" alt="The dashboard in a terminal. Needs you: a task that loses 2 tests waits for approval. Merge lock: one task is being checked and one waits behind it. In progress: six tasks with their stage, agent and a note. Done: four merged tasks, not in main yet. Events: what happened, newest first.">
+</p>
+
+It comes with an extra. Install that, run the dashboard in the repo or any of its worktrees, and press `q` to close it:
+
+```bash
+uv tool install "plyline[dashboard]"    # or: pipx install --force "plyline[dashboard]"
+plyline dashboard
+```
+
+[The dashboard](docs/dashboard.md) explains the page, the keys and what it can't see.
+
 ## Ways to use it
 
 | Way | When | For example |
@@ -153,6 +170,7 @@ plyline wait                                       # done: merge once the checks
 
 - [Installing and setting up](docs/setup.md): upgrades, other branch names, new repos and agent rules
 - [Commands and settings](docs/commands.md), with every exit code
+- [The dashboard](docs/dashboard.md): keys, stages and limits
 - [How it works](docs/how-it-works.md): design choices, comparison with a merge queue and limits
 - [Ways to run your agents](docs/dispatch.md): one agent per task, a lead with subagents, or a board
 - [Skills](https://github.com/plyline-flow/skills): for Claude Code, a lead that splits a long task among subagents
