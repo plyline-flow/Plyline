@@ -97,11 +97,10 @@ class TasksTest(PlylineTest):
         self.assertNotIn("stalled", line)
 
     def test_list_marks_tasks_idle_past_stale_and_a_push_counts_as_activity(self):
-        quiet = self.start("quiet")
-        busy = self.start("busy")
-        git(self.main, "config", "plyline.stale", "2")
-        time.sleep(3)
-        write(busy, {"feature_busy.py": "def main(): pass\n"}, "more work")
+        self.started_hours_ago("quiet", 1.5)
+        busy = self.started_hours_ago("busy", 1.5)
+        git(self.main, "config", "plyline.stale", "1h")
+        write(busy, {"feature_busy.py": "def main(): return 1\n"}, "more work")
         self.push(busy)
         listed = self.plyline(self.main, "list").out.splitlines()
         self.assertIn("[stalled", next(l for l in listed if " quiet " in f" {l} "))
@@ -119,6 +118,7 @@ class TasksTest(PlylineTest):
         git(worktree, "add", "-A")
         git(worktree, "commit", "-q", "-m", f"work of {branch}", env=aged)
         self.push(worktree)
+        return worktree
 
     def test_list_without_a_stale_setting_marks_tasks_idle_over_two_hours(self):
         self.started_hours_ago("older", 2.5)
