@@ -35,7 +35,8 @@ A task's line gets one more field at the end when its last `plyline wait` left s
 | `waited 3m for the lock, still taken by its own last wait` | An earlier `wait` of the same task was killed while it had the lock. The new one takes the lock over after `plyline.turn` |
 | `lost the lock, behind feat/checkout` | Its `wait` had the lock and stopped renewing it for longer than `plyline.turn`, so another task took it. The `wait` goes back to waiting |
 | `last wait failed 6m ago: check failed: make test; log: <path>` | Its last `wait` ended without merging. The log is there only when a check failed |
-| `plyline wait was killed during the check, which began 6m ago` | Its last `wait` was killed before it could say why it ended |
+| `plyline wait was killed during the check, which began 6m ago` | Its last `wait` was killed before it could say why it ended. The time is when its check began |
+| `plyline wait was killed while waiting for the lock, since 2s ago` | The same for a `wait` killed in the queue. The time is when it began to wait for the lock |
 | `needs approval for 8m: removes more tests than it adds (removed 1, added 0)` | Its last `wait` ended for want of an approval, or its agent reported `waiting: approval` after another failure. An approval or another `wait` clears it |
 
 A new commit or another `wait` clears a failure. When the `wait` ended before it read the remote, for example because `--head` named another commit than the worktree is at, a new commit doesn't clear it and only another `wait` does.

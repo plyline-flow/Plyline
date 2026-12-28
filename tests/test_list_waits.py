@@ -71,9 +71,9 @@ class ListCase(StateCase):
         self.assertEqual(pending, [])
         return printed.getvalue().splitlines()
 
-    def on_dashboard(self, branch):
+    def on_dashboard(self, branch, where=None):
         """The dashboard's row of the task"""
-        here = BackgroundGit(self.main, "." if self.SELF else "origin")
+        here = BackgroundGit(where or self.main, "." if self.SELF else "origin")
         feed = Feed(here, settings.load(here))
         self.addCleanup(feed.stop)
         feed.read_remote()
@@ -279,6 +279,95 @@ class ListApprovalElsewhereTest(ListCase):
         _, digest = self.lacks_approval()
         self.assertExit(self.plyline(self.clone("other"), "approve", "fewer", "--digest", digest), 0)
         self.assertAddsNothing("fewer")
+
+
+class ApprovalAfterMoreUpdatesTest(ListCase):
+    """An approval answers what was asked before it. An update of the record that asks nothing changes nothing"""
+    ASKS = "waiting: approval"
+
+    def update(self, worktree, *args):
+        # git keeps whole seconds, and here it matters what came first
+        time.sleep(1.1)
+        self.assertExit(self.plyline(worktree, *args), 0)
+
+    def approved(self):
+        """A task that asked for the approval its wait lacked, and got it"""
+        worktree, digest = self.lacks_approval()
+        self.update(worktree, "status", self.ASKS)
+        self.assertAsks("fewer")
+        self.update(worktree, "approve", "fewer", "--digest", digest)
+        self.assertAsksNothing("fewer")
+        return worktree
+
+    def assertAsks(self, branch):
+        self.assertAdds(branch, f"needs approval for {AGE}(: .*)?", status=self.ASKS)
+        self.assertIs(self.on_dashboard(branch).stage, Stage.APPROVAL)
+
+    def assertAsksNothing(self, branch):
+        self.assertNotIn("needs approval", self.listed()[0])
+        self.assertIsNot(self.on_dashboard(branch).stage, Stage.APPROVAL)
+
+    def test_a_reason_worded_better_after_the_approval_asks_for_no_other(self):
+        worktree = self.approved()
+        self.update(worktree, "status", "--risk", "1a2b3c4d worded better")
+        self.assertAddsNothing("fewer", status=self.ASKS)
+        self.assertIs(self.on_dashboard("fewer").stage, Stage.IDLE)
+
+    def test_a_reason_for_a_new_risky_file_asks_for_no_approval(self):
+        worktree = self.approved()
+        write(worktree, {".github/w.yml": "x\n"}, "a new workflow")
+        self.push(worktree)
+        result = self.plyline(worktree, "wait")
+        self.assertExit(result, 11)
+        failed = f"last wait failed {AGE} ago: changes files whose reason goes on record before it merges.*"
+        self.assertAdds("fewer", failed, status=self.ASKS)
+        self.update(worktree, "status", "--risk", result.out.split('--risk "')[1].split()[0] + " it runs the tests")
+        self.assertAdds("fewer", failed, status=self.ASKS)
+        self.assertIs(self.on_dashboard("fewer").stage, Stage.FAILED)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+
+    def test_asking_again_after_the_approval_shows_again(self):
+        worktree = self.approved()
+        self.update(worktree, "status", self.ASKS)
+        self.assertAsks("fewer")
+        self.update(worktree, "status", "--risk", "1a2b3c4d worded better")
+        self.assertAsks("fewer")
+
+    def test_a_wait_that_lacks_another_approval_shows_again(self):
+        worktree = self.approved()
+        write(worktree, {"web/sum.test.js": None}, "fewer still")
+        self.push(worktree)
+        time.sleep(1.1)
+        result = self.plyline(worktree, "wait")
+        self.assertExit(result, 11)
+        self.update(worktree, "status", "--risk", result.out.split('--risk "')[1].split()[0] + " not needed")
+        self.assertExit(self.plyline(worktree, "wait"), 10)
+        self.assertAsks("fewer")
+
+    def test_another_clone_sees_on_its_dashboard_whether_the_approval_is_still_lacking(self):
+        worktree = self.start("asks", B)
+        self.assertExit(self.plyline(worktree, "status", self.ASKS), 0)
+        self.update(worktree, "status", "--risk", "1a2b3c4d a reason")
+        other = self.clone("other")
+        row = self.on_dashboard("asks", other)
+        self.assertIs(row.stage, Stage.APPROVAL)
+        # Since it asked, which the reason came a second after
+        self.assertLess(row.since, int(git(self.store, "log", "-1", "--format=%ct", "refs/plyline/work/asks")))
+        time.sleep(1.1)
+        note = git(self.store, "commit-tree", EMPTY_TREE, "-m", "approved 1a2b3c4d", env={
+            "GIT_AUTHOR_NAME": "a person", "GIT_AUTHOR_EMAIL": "a@example.invalid",
+            "GIT_COMMITTER_NAME": "a person", "GIT_COMMITTER_EMAIL": "a@example.invalid"})
+        git(self.store, "update-ref", "refs/plyline/approved/asks", note)
+        self.update(worktree, "status", "--risk", "1a2b3c4d worded better")
+        self.assertIs(self.on_dashboard("asks", other).stage, Stage.IDLE)
+
+    def test_an_approval_in_the_second_the_agent_asked_counts(self):
+        worktree, digest = self.lacks_approval()
+        at = {"GIT_COMMITTER_DATE": f"@{int(time.time())} +0000"}
+        self.assertExit(self.plyline(worktree, "status", self.ASKS, env=at), 0)
+        self.assertExit(self.plyline(worktree, "approve", "fewer", "--digest", digest, env=at), 0)
+        self.assertAddsNothing("fewer", status=self.ASKS)
+        self.assertIs(self.on_dashboard("fewer").stage, Stage.IDLE)
 
 
 class SameNameAgainTest(ListCase):
