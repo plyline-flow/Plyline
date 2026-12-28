@@ -1,4 +1,5 @@
 """Tasks: each is a branch plus a record under refs/plyline/work/, so everyone sees who is doing what"""
+import sys
 import time
 from pathlib import Path
 from typing import Dict, NamedTuple
@@ -184,28 +185,41 @@ def history(git: Git, branch):
     print("\n".join(lines))
 
 
+def printable(text):
+    """The text with whatever stdout can't encode escaped: a file name in a side note must not end the whole list"""
+    encoding = sys.stdout.encoding or "utf-8"
+    return text.encode(encoding, "backslashreplace").decode(encoding)
+
+
 def list_tasks(git: Git, settings: Settings):
-    from . import overview  # it imports this module, so at the top the two would wait for each other
-    refs = git.remote_refs(f"{WORK}*", f"{LOCKS}*", "refs/heads/*")
+    from . import overview, wait_status  # they import this module, so at the top they would wait for each other
+    from .approval import APPROVALS
+    read_at = time.time()
+    refs = git.remote_refs(f"{WORK}*", f"{LOCKS}*", f"{APPROVALS}*", "refs/heads/*")
+    states = {state.branch: state for state in wait_state.read(git.common_dir())}
     branches, locked = overview.task_branches(refs), overview.locked_bases(refs)
     known = {}
     overview.bring(git, refs, [f"{prefix}{branch}" for branch in branches for prefix in (WORK, "refs/heads/")]
+                   + [f"{APPROVALS}{branch}" for branch in branches if branch in states]
                    + [f"{LOCKS}{base}" for base in locked], known)
     notes = overview.read_notes(git, refs, known)
+    # One that moved between the listing and the fetch is left out; the next list shows it
+    found = [task for task in (overview.read_task(refs, known, notes, branch) for branch in branches) if task]
+    held = wait_status.current_locks(
+        overview.Overview(found, [], [overview.read_lock(git, refs, known, notes, base) for base in locked], []),
+        states, read_at) if states else {}
     now = time.time()
     lines = []
     any_stalled = False
-    for branch in branches:
-        task = overview.read_task(refs, known, notes, branch)
-        if task is None:
-            continue  # it moved between the listing and the fetch; the next list shows it
+    for task in found:
         idle = now - task.changed
         stalled = idle > settings.stale
         any_stalled = any_stalled or stalled
         mark = f"[stalled {idle_text(idle)}]" if stalled else "[in progress]"
         base = "?" if task.base is None else task.base
-        lines.append(f"{mark} {branch} -> {base} | {task.title} | {task.scope} | {task.status}"
-                     f" | idle {idle_text(idle)}")
+        told = wait_status.told(task, states.get(task.branch), held.get(task.base), read_at, now)
+        lines.append(f"{mark} {task.branch} -> {base} | {task.title} | {task.scope} | {task.status}"
+                     f" | idle {idle_text(idle)}" + (f" | {printable(told)}" if told else ""))
     for base in locked:
         lines.append(f"[merging] {overview.lock_holder(refs, notes, base) or '?'} into {base}")
     print("\n".join(lines) if lines else "nothing in progress")

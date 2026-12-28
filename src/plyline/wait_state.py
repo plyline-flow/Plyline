@@ -1,5 +1,5 @@
 """What plyline wait is doing for each task on this machine, one JSON file per task under .git/plyline/waits/, for
-plyline dashboard to show.
+plyline list and plyline dashboard to show.
 
 A side note only: nothing plyline does depends on these files, so a wait that can't write them goes on without. Whether
 a task merged and who holds the lock is in the refs. A wait that merges its task removes the file, and so do plyline
@@ -13,6 +13,7 @@ process may have it by then, and Windows has no signal 0 to ask with.
 import contextlib
 import hashlib
 import json
+import math
 import os
 import signal
 import sys
@@ -205,7 +206,10 @@ def _load(path):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         state = State(**{name: data[name] for name in TYPES})
-    except (OSError, ValueError, KeyError, TypeError):
+        # JSON as Python reads it can hold NaN, infinity and numbers no time can be told from
+        if not math.isfinite(state.since):
+            return None
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return None
     fits = all(isinstance(getattr(state, name), kind) for name, kind in TYPES.items())
     return state if fits and state.phase in PHASES else None

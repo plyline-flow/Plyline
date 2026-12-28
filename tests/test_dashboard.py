@@ -49,6 +49,12 @@ class WithoutTheExtraTest(PlylineTest):
             with self.subTest(command=args[0]):
                 self.assertEqual(self.imported(cwd, *args), set())
 
+    def test_list_tells_why_a_wait_failed_without_the_dashboard(self):
+        worktree = self.start("broken", {"FAIL": "x"})
+        self.assertExit(self.plyline(worktree, "wait"), 2)
+        self.assertEqual(self.imported(self.main, "list"), set())
+        self.assertExit(self.plyline(self.main, "list", env=self.missing), 0, "last wait failed")
+
 
 if __name__ == "__main__":
     unittest.main()

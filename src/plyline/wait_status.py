@@ -132,3 +132,32 @@ def short_reason(task: Task, reason):
     """The reason without what the row says anyway: its branch and, of an approval, that a person has to give it"""
     text = reason[len(task.branch) + 1:] if reason.startswith(f"{task.branch} ") else reason
     return text.partition(", so a person approves")[0].rstrip(" .:;") or reason
+
+
+def told(task: Task, state: Optional[wait_state.State], held: Optional[Held], read_at, now) -> Optional[str]:
+    """What plyline list adds to the task's line, or None when there is nothing to add. A task whose check runs has a
+    line of its own there"""
+    if state is None:
+        return None
+    asked, _ = asked_since(task, state, held, read_at)
+    if asked is not None:
+        # When only the task's status asks, the line has the reason already
+        reason = one_line(state.reason) if state.code == NEEDS_APPROVAL else ""
+        return f"needs approval for {duration(now - asked)}" + (f": {short_reason(task, reason)}" if reason else "")
+    age = duration(now - state.since)
+    if has_failed(task, state, held, read_at):
+        reason = failure_of(state)[1]
+        if state.phase != wait_state.ENDED:
+            # Nobody saw when it was killed
+            return f"{reason}, {'which began' if state.phase == wait_state.CHECKING else 'since'} {age} ago"
+        log = one_line(state.log)
+        return f"last wait failed {age} ago: {short_reason(task, reason)}" + (f"; log: {log}" if log else "")
+    if not is_queued(task, state, held):
+        return None
+    waited = f"waited {age} for the lock"
+    if held is None or held.holder is None:
+        return waited
+    if held.holder == task.branch:
+        # A lock the wait itself just gave back may be gone by now
+        return waited + (" its own last wait left" if state.since <= read_at else "")
+    return f"{waited if state.phase == wait_state.WAITING else 'lost the lock'}, behind {one_line(held.holder)}"
