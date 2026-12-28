@@ -61,6 +61,11 @@ jobs:
         run: python -m pip install .
       - if: startsWith(matrix.shares, '1 ')
         run: plyline rules
+      # Last, so everything above runs without Textual, as for most users
+      - if: startsWith(matrix.shares, '1 ')
+        run: python -m pip install ".[dashboard]"
+      - if: startsWith(matrix.shares, '1 ')
+        run: python -m unittest discover -s tests_dashboard
 
   tests-passed:
     # If this job were skipped after an upstream failure, GitHub would count it as passing;
