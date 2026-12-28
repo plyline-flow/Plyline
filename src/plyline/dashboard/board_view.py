@@ -6,12 +6,12 @@ from ..overview import Delivery
 from ..wait_status import duration
 from .board import MERGE, BaseRow, Board, DoneRow, LockRow, LockStatus, Stage, Step, TaskRow
 from .claude_source import Agent
-from .drawing import (ALARM, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, Line, bold, cell, cut, fill, frame, length,
-                      on, rule, wrap)
+from .drawing import (ALARM, DIM, RED, SELECTED, TEXT, YELLOW, Line, bold, cell, cut, fill, frame, length,
+                      on, rule, sweep, wrap)
 from .feed import Look
 from .top_view import Setting, footer, header, notices
-from .words import (AGENTS, ALARMS, STAGES, agent_key, agent_name, agent_note, agent_time, event_line, name, names,
-                    plural, unseen, worker)
+from .words import (AGENTS, ALARMS, CHECK, MERGED, STAGES, agent_key, agent_name, agent_note, agent_time, event_line,
+                    name, names, plural, unseen, worker)
 
 NEWEST_DONE = 3
 FEWEST_EVENTS = 3  # a box with one line in it
@@ -19,6 +19,7 @@ STAGE_WIDTH = 10
 # Where both of these fit the events get a column of their own, as longer lines would only spread the tasks out. In a
 # narrower one the events are cut before they say what happened
 NARROWEST_LEFT, NARROWEST_RIGHT = 100, 72
+# The tasks get this much before the events get more than they need, and beyond both the two grow alike
 LEFT, RIGHT = 120, 90
 FEWEST_TASKS = 3
 
@@ -46,11 +47,12 @@ class Page:
 Row = Tuple[Line, Optional[str]]  # a line, and the key it selects
 
 
-def draw(look: Look, setting: Setting, choice: Choice, width, height, now) -> Page:
+def draw(look: Look, setting: Setting, choice: Choice, width, height, now, lights: Dict[str, float]) -> Page:
+    """lights has how far the light got on each task that just merged, by its key"""
     board = look.board
     beside = width >= NARROWEST_LEFT + 1 + NARROWEST_RIGHT
-    left = min(LEFT, width - NARROWEST_RIGHT - 1) if beside else width
-    right = min(RIGHT, width - left - 1) if beside else 0
+    left = max(min(LEFT, width - NARROWEST_RIGHT - 1), width * LEFT // (LEFT + 1 + RIGHT)) if beside else width
+    right = width - left - 1 if beside else 0
     said = notices(look, setting, width, height, now)
     room = height - len(said) - 2
 
@@ -92,23 +94,23 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now) -> Pa
     rows += plain(frame([("Merge lock", TEXT)], capped(locks, locks_size - 2), left))
     rows += tasks_box(board, tasks, bool(task_keys), choice, left, tasks_size, now)
     if done_size > 1:
-        rows += done_box(board, [(line, None) for line in notes] + done_rows + plain(more), choice, left, done_size)
+        rows += done_box(board, [(line, None) for line in notes] + done_rows + plain(more), choice, left, done_size,
+                         lights)
     elif done_size:
         rows.append((fill(done_summary(board), left), None))
     if shows_events and not right:
-        rows += plain(events_box(board, choice.seen, left, events_size, now))
+        rows += plain(events_box(board, choice.seen, left, events_size, now, lights))
     rows += plain([fill([], left)] * (room - len(rows)))
 
     lines = [line for line, _ in rows]
     if right:
-        others = events_box(board, choice.seen, right, room, now)
+        others = events_box(board, choice.seen, right, room, now, lights)
         others += [fill([], right)] * (room - len(others))
         lines = [[*line, (" ", TEXT), *other] for line, other in zip(lines, others)]
     keys = [("Up/Down", "select"), ("Enter", "details")] if order else []
     if len(board.done) > NEWEST_DONE or choice.all_done:
         keys.append(("d", "fewer done" if choice.all_done else "all done"))
-    top = [header(look, setting, left + 1 + right if right else width, now,
-                  0 if shows_events else unseen(board, choice.seen)), *said]
+    top = [header(look, setting, width, now, 0 if shows_events else unseen(board, choice.seen)), *said]
     return Page([*(fill(line, width) for line in (*top, *lines)), footer([*keys, ("q", "quit")], width)],
                 {len(top) + at: key for at, (_, key) in enumerate(rows) if key}, left, order,
                 shows_events)
@@ -221,7 +223,7 @@ def lock_line(lock: LockRow, board: Board, base_width, width) -> Line:
         line.append(("taken, but can't read by whom", YELLOW))
     else:
         holder = called.get((lock.base, lock.holder), lock.holder)
-        line.append((cut(holder, max(12, width // 4)), bold(YELLOW)))
+        line.append((cut(holder, max(12, width // 4)), bold(CHECK)))
         line.append(("  has it" if lock.held is None else f"  checking for {duration(lock.held)}", TEXT))
         if lock.maybe_gone:
             line.append((", may be gone: it stopped renewing the lock", RED))
@@ -336,7 +338,7 @@ def base_note(base: BaseRow, width) -> List[Line]:
 
 
 def done_title(board: Board) -> Line:
-    return [(f"Done {len(board.done)}{'+' if board.done_more else ''}", bold(GREEN))]
+    return [(f"Done {len(board.done)}{'+' if board.done_more else ''}", bold(MERGED))]
 
 
 def not_delivered(board: Board):
@@ -368,20 +370,23 @@ def done_line(row: DoneRow, several, unchecked, width, now) -> Line:
             (f"{cell(where, room - title_width - 2)}  ", DIM), *end]
 
 
-def done_box(board: Board, rows: List[Row], choice: Choice, width, size) -> List[Row]:
+def done_box(board: Board, rows: List[Row], choice: Choice, width, size, lights) -> List[Row]:
     choice.done_top, shown, left_out = visible(rows, size - 2, choice.done_top, choice.key)
     lines = [select(line, width - 4) if key and key == choice.key else line for line, key in shown]
+    lines = [sweep(fill(line, width - 4), lights[key]) if key in lights else line
+             for line, (_, key) in zip(lines, shown)]
     boxed = frame(done_title(board), lines, width, right=not_delivered(board), below=left_out)
     return list(zip(boxed, [None, *(key for _, key in shown), None]))
 
 
 # What happened
 
-def events_box(board: Board, seen, width, size, now) -> List[Line]:
+def events_box(board: Board, seen, width, size, now, lights) -> List[Line]:
     new = unseen(board, seen)
     called = names(board)
     owner_width = min(30, width // 5)
-    lines = [event_line(event, now, event.key not in seen, called.get(event.owner, event.branch), owner_width)
+    lines = [event_line(event, now, event.key not in seen, width - 4, lights.get(event.key),
+                        called.get(event.owner, event.branch), owner_width)
              for event in reversed(board.events)][:size - 2]
     return frame([("Events", TEXT)], lines or [[("Nothing happened yet", DIM)]], width,
                  right=f"{new} new" if new else "")

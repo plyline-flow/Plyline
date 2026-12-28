@@ -1,6 +1,7 @@
 """The screen plyline dashboard opens. With the modules that draw for it, the only one that needs what the dashboard
 extra installs, and the only one that imports Textual"""
 import time
+from dataclasses import replace
 
 # Before Rich, which comes with it: the command tells that the extra is missing by this one's name
 from textual import events
@@ -22,6 +23,8 @@ from .words import agent_key, unseen
 
 # How often to look for news, and how often to draw the passing time
 LOOK_EVERY, DRAW_EVERY = 0.25, 1
+# How long a light takes to pass over a task that just merged, and how often to draw while it does
+LIGHT, LIGHT_EVERY = 2, 1 / 12
 SCROLL_KEYS = [("Up/Down", "scroll"), ("Esc", "back"), ("q", "quit")]
 
 
@@ -72,6 +75,14 @@ class Dashboard(App):
         self.page = None  # the main page as last drawn; None while another one shows
         self.detail = None  # the key the detail page is about
         self.detail_top = self.detail_most = 0
+        self.detail_first = (0, 0, 1)  # what stood at the top at the size below: the part, the line in it, of how many
+        # What the person chose, they chose at this size. Another size may show less of it, but doesn't change it, so
+        # that all is as before once the window is as large again
+        self.chosen_at = None
+        self.drawn = None  # the choice, the size and the first line of the detail page, as they show now
+        self.begun = set()  # branches seen in progress
+        self.merged = {}  # {key: when it showed} of the tasks the light still passes over
+        self.lighting = None  # the timer that draws it
         self.encoding = encoding
         self.canvas = None
         self.stopped_by = None  # the number of the signal that ends it
@@ -104,6 +115,9 @@ class Dashboard(App):
                 self.choice.seen = self.event_keys()
             else:
                 self.follow(before.board, look.board)
+                self.light_up(before, look.board)
+            self.begun.update(row.branch for row in look.board.tasks)
+            self.begun.update(look.board.unread)
         self.draw()
 
     def event_keys(self):
@@ -111,6 +125,7 @@ class Dashboard(App):
 
     def saw(self):
         """The events on the screen are no longer new. Those there was no room for are"""
+        self.settle()
         if self.page and self.page.shows_events:
             self.choice.seen = self.event_keys()
         elif self.detail and self.shown.board:
@@ -134,32 +149,77 @@ class Dashboard(App):
         if self.detail and self.detail not in listed:
             self.detail = keys.get(self.detail, self.detail)
 
+    def light_up(self, before, board):
+        """Begins the light on what merged since the last look. A merge can also be old and only now read, when its
+        base or its commits couldn't be before"""
+        if self.no_color:
+            return
+        known = {event.key for event in before.board.events}
+        new = [row.key for row in board.done if row.key not in known
+               and (row.branch in self.begun or row.time > before.read_at)]
+        self.merged.update(dict.fromkeys(new, self.clock()))
+        if new and self.lighting is None:
+            self.lighting = self.set_interval(LIGHT_EVERY, self.pass_light)
+
+    def pass_light(self):
+        self.merged = {key: since for key, since in self.merged.items() if 0 <= self.clock() - since < LIGHT}
+        if not self.merged:
+            self.lighting.stop()
+            self.lighting = None
+        self.draw()
+
+    def lights(self, now):
+        """{key: how far the light got, from 0 to 1}"""
+        return {key: (now - since) / LIGHT for key, since in self.merged.items() if 0 <= now - since < LIGHT}
+
+    def settle(self):
+        """Makes what shows at this size the person's choice, as they act on what they see"""
+        if self.drawn:
+            self.choice, self.chosen_at, self.detail_top = self.drawn
+
     def draw(self):
         width, height = self.canvas.size if self.canvas else (0, 0)
         if width and height:
             self.canvas.show(self.lines(width, height, self.clock()))
 
     def lines(self, width, height, now):
-        self.page = None
+        self.page = self.drawn = None
         if width < MIN_WIDTH or height < MIN_HEIGHT:
             return top_view.too_small(width, height)
         if self.shown.board is None:
             return top_view.before(self.shown, self.setting, width, height, now)
         if self.detail:
             return self.detail_lines(width, height, now)
-        self.page = board_view.draw(self.shown, self.setting, self.choice, width, height, now)
+        size = width, height
+        if self.chosen_at in (None, size):
+            choice, self.chosen_at = self.choice, size
+        else:
+            choice = replace(self.choice)
+        self.page = board_view.draw(self.shown, self.setting, choice, width, height, now, self.lights(now))
+        self.drawn = choice, size, self.detail_top
         return self.page.lines
 
     def detail_lines(self, width, height, now):
         top = [top_view.header(self.shown, self.setting, width, now, unseen(self.shown.board, self.choice.seen)),
                *top_view.notices(self.shown, self.setting, width, height, now), []]
-        body = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now)
+        parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now, self.lights(now))
+        body = [line for part in parts for line in part]
+        places = [(at, line, len(part)) for at, part in enumerate(parts) for line in range(len(part))]
         room = height - len(top) - 1
         self.detail_most = max(0, len(body) - room)
-        self.detail_top = min(self.detail_top, self.detail_most)
-        body = body[self.detail_top:self.detail_top + room]
+        if self.chosen_at == (width, height):
+            first = self.detail_top = min(self.detail_top, self.detail_most)
+            self.detail_first = places[first]
+        else:
+            part, line, count = self.detail_first
+            part = min(part, len(parts) - 1)
+            # A text that takes twice the lines has the same words twice as far down
+            first = places.index((part, 0, len(parts[part]))) + line * len(parts[part]) // count
+            first = min(first, self.detail_most)
+        self.drawn = self.choice, (width, height), first
+        body = body[first:first + room]
         body += [[]] * (room - len(body))
-        beyond = board_view.beyond(self.detail_most + room, room, self.detail_top)
+        beyond = board_view.beyond(self.detail_most + room, room, first)
         keys = SCROLL_KEYS if self.detail_most else SCROLL_KEYS[1:]
         end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", board_view.DIM)]
         return [fill(line, width) for line in (*top, *body, end)]
@@ -172,6 +232,7 @@ class Dashboard(App):
         await super().on_event(event)
 
     def action_move(self, by):
+        self.settle()
         if self.detail:
             self.detail_top = max(0, min(self.detail_top + by, self.detail_most))
         elif self.page and self.page.order:

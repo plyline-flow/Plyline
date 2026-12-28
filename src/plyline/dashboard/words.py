@@ -4,17 +4,23 @@ import time
 from ..wait_status import duration
 from .board import Board, EventKind, Stage, Step, TaskRow
 from .claude_source import Agent, State
-from .drawing import BLUE, DIM, GREEN, PINK, RED, TEXT, YELLOW, bold, cell
+from .drawing import (BLUE, DIM, GRAY, GREEN, ORANGE, PURPLE, RED, TEXT, YELLOW, bold, cell, cut, fill, length,
+                      sweep)
 
-STAGES = {Stage.APPROVAL: YELLOW, Stage.FAILED: RED, Stage.STALLED: RED, Stage.CHECKING: YELLOW, Stage.QUEUED: TEXT,
-          Stage.REVIEW: PINK, Stage.CODING: BLUE, Stage.IDLE: DIM}
-STEPS = {Step.DONE: GREEN, Step.ACTIVE: YELLOW, Step.FAILED: RED, Step.PENDING: DIM, Step.NOT_SEEN: DIM,
-         Step.SKIPPED: YELLOW, Step.UNKNOWN: DIM}
+CODE, REVIEW, LOCK, CHECK, MERGED = STEPS = GRAY, TEXT, BLUE, PURPLE, ORANGE  # in the order of a row's steps
+STAGES = {Stage.APPROVAL: YELLOW, Stage.FAILED: RED, Stage.STALLED: RED, Stage.CHECKING: CHECK, Stage.QUEUED: LOCK,
+          Stage.REVIEW: REVIEW, Stage.CODING: CODE, Stage.IDLE: DIM}
 AGENTS = {State.RUNNING: ("running", BLUE), State.FINISHED: ("finished", DIM), State.STOPPED: ("stopped", RED),
           State.SESSION_GONE: ("cut off", RED), State.UNKNOWN: ("unknown", DIM)}
-EVENTS = {EventKind.MERGED: GREEN, EventKind.WAIT_ENDED: YELLOW, EventKind.STALLED: RED, EventKind.AGENT_STOPPED: RED,
-          EventKind.SESSION_ENDED: RED}
+EVENTS = {EventKind.MERGED: bold(MERGED), EventKind.WAIT_ENDED: YELLOW, EventKind.STALLED: RED,
+          EventKind.AGENT_STOPPED: RED, EventKind.SESSION_ENDED: RED}
+SIGNS = {EventKind.MERGED: ("★", bold(MERGED)), EventKind.AGENT_FINISHED: ("✓", GREEN)}
 ALARMS = (Stage.FAILED, Stage.STALLED)
+
+
+def step_style(step: Step, color):
+    """How a step whose own color this is shows its state"""
+    return {Step.DONE: color, Step.ACTIVE: bold(color), Step.FAILED: RED, Step.SKIPPED: YELLOW}.get(step, DIM)
 
 
 def plural(count, noun):
@@ -73,10 +79,17 @@ def clock(moment, now, about=False):
     return ("~" if about else " ") + time.strftime("%H:%M" if same_day else "%m-%d", then)
 
 
-def event_line(event, now, new, owner=None, width=0):
-    """The owner, in this many columns, only where events of several tasks stand together"""
+def event_line(event, now, new, width, light=None, owner=None, owner_width=0):
+    """The owner, in this many columns, only where events of several tasks stand together. light is how far the one
+    that passes over a new merge got"""
     line = [("* " if new else "  ", bold(YELLOW)),
             (f"{clock(event.time, now, event.kind is EventKind.MERGED)}  ", DIM)]
-    if width:
-        line.append((f"{cell(owner or '-', width)}  ", TEXT if new else DIM))
-    return [*line, (event.text, EVENTS.get(event.kind, TEXT if new else DIM))]
+    if owner_width:
+        line.append((f"{cell(owner or '-', owner_width)}  ", TEXT if new else DIM))
+    # A column of its own, so that all the texts begin in the same one
+    sign, style = SIGNS.get(event.kind, (" ", DIM))
+    after = f" {sign}" if event.kind is EventKind.MERGED else ""
+    line.append((f"{sign} ", style))
+    line.append((cut(event.text, width - length(line) - len(after)), EVENTS.get(event.kind, TEXT if new else DIM)))
+    line = fill([*line, (after, style)], width)
+    return line if light is None else sweep(line, light)

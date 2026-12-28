@@ -6,11 +6,16 @@ from typing import List, Sequence, Tuple
 from rich.cells import cell_len, set_cell_size
 
 TEXT, DIM, FRAME = "#eef2f4", "#9aa5ae", "#4d5761"
-YELLOW, GREEN, RED, BLUE, PINK = "#ffd84a", "#8fdcb4", "#ff7a62", "#8fc7ea", "#f08cc0"
+YELLOW, GREEN, RED = "#ffd84a", "#8fdcb4", "#ff7a62"
+# With TEXT for white, what games color items with, from common to legendary: the closer to done, the rarer. Apart from
+# YELLOW and RED, which say that something needs the person
+GRAY, BLUE, PURPLE, ORANGE = "#bcc5cc", "#74b6ff", "#c99bff", "#ffa033"
+GOLD = "#ffd27a"
 BACKGROUND, SELECTED, ALARM = "#14181d", "#2b343d", "#2c1f22"
 
 Line = List[Tuple[str, str]]  # (text, Rich style)
 ASCII_FRAME = str.maketrans("╭╮╰╯├┤│─", "++++++|-")
+ASCII_SIGNS = {"★": "*", "✓": "+"}  # only for encodings without them: Big5 has the star
 
 
 def bold(color):
@@ -81,6 +86,38 @@ def on(line: Line, background) -> Line:
     return [(text, f"{style} on {background}") for text, style in line]
 
 
+def sweep(line: Line, part) -> Line:
+    """The line while a light passes over it from left to right; part is how far that got, from 0 to 1"""
+    beam = max(8, length(line) // 6)
+    head = part * (length(line) + beam)
+    done, at = [], 0
+    for text, style in line:
+        for piece in pieces(text):
+            behind = head - at
+            if 0 < behind <= beam:
+                lit = f"bold {BACKGROUND} on {GOLD if behind <= beam / 2 else ORANGE}"
+            else:
+                lit = style
+            if done and done[-1][1] == lit:
+                done[-1] = (done[-1][0] + piece, lit)
+            else:
+                done.append((piece, lit))
+            at += cell_len(piece)
+    return done
+
+
+def pieces(text) -> List[str]:
+    """The text in the smallest parts that take the same columns apart as together. An accent or a joined emoji isn't
+    one. Rich has a function for it, but not yet in the oldest version Textual takes"""
+    found: List[str] = []
+    for char in text:
+        if found and (not cell_len(char) or cell_len(found[-1] + char) != cell_len(found[-1]) + cell_len(char)):
+            found[-1] += char
+        else:
+            found.append(char)
+    return found
+
+
 def frame(title: Line, lines: Sequence[Line], width, style=FRAME, right="", below="") -> List[Line]:
     """The lines in a box, with room for one column on each side"""
     note: Line = [(f" {right} ", DIM), ("─", style)] if right else []
@@ -107,5 +144,5 @@ def encodable(text, encoding):
             char.encode(encoding)
             done.append(char)
         except (UnicodeEncodeError, LookupError):
-            done.append("?" * cell_len(char))
+            done.append(ASCII_SIGNS.get(char, "?" * cell_len(char)))
     return "".join(done)

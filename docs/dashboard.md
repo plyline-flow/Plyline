@@ -44,11 +44,26 @@ The first line names the integration branch and where it is delivered to, the re
 - Merge lock shows which task is being checked on each integration branch, for how long, and who waits behind it. `may be gone` means that the holder has stopped renewing the lock for longer than `plyline.turn`.
 - In progress has one line per task: its stage, title, agent, a note on what it is doing or what went wrong, and the time since its first agent started. The line at the bottom of the box repeats the selected row's note with its branch. Agents that belong to no task here, such as one that explores the code, follow under `Other agents`.
 - Done lists the tasks that have merged into the integration branch and aren't in the branch it is delivered to yet. They leave the list once they are delivered. A dropped task doesn't show here.
-- Events lists what happened, newest first. `*` marks what is new since you last pressed a key or clicked.
+- Events lists what happened, newest first. `*` at the start of a line marks what is new since you last pressed a key or clicked. A merge stands between two `★` in orange, and `✓` marks an agent that finished. In a terminal whose encoding lacks these signs they show as `*` and `+`.
+
+When a task merges while the dashboard is open, a light passes over its event and its line in Done for 2 seconds. Merges from before you opened it don't light up, and nothing does when `NO_COLOR` is set.
 
 ### Stages
 
 Tasks are listed in this order, so the ones to look at come first. Failed and stalled ones have a red background.
+
+The colors follow the rarity colors of items in games, and get rarer the closer a task is to done. Yellow and red stand apart from them, for what needs a look.
+
+| Stage | Color |
+|---|---|
+| `coding` | Gray |
+| `review` | White |
+| `queued` | Blue |
+| `checking` | Purple |
+| Done | Orange |
+| `idle` | A darker gray |
+| `approval` | Yellow |
+| `failed`, `stalled` | Red |
 
 | Stage | Meaning |
 |---|---|
@@ -65,7 +80,7 @@ Tasks are listed in this order, so the ones to look at come first. Failed and st
 
 <img src="dashboard-task.png" width="840" alt="The page about one task, whose check failed. Boxes show its steps: code is active, review and lock are done, check failed and plyline/beta is pending. Below them are the reason, the path of the log, the branch, commit, status and scope, then its two agents, a reviewer that finished and an implementer that is running, and the task's events.">
 
-Enter opens a page about the selected task, with its steps on the way to the integration branch, the reason and the log's path when a check failed, its agents and its events. The steps are code, review, lock, check and the integration branch. Besides `done`, `active`, `failed` and `pending`, a step can say:
+Enter opens a page about the selected task, with its steps on the way to the integration branch, the reason and the log's path when a check failed, its agents and its events. The steps are code, review, lock, check and the integration branch. A step that is done has its stage's color, the one the task is at has it in bold, and those still to come are dark. Besides `done`, `active`, `failed` and `pending`, a step can say:
 
 - `not seen`: the task is past it and nothing shows that it happened, such as a review no agent did.
 - `skipped`: the task merged [without checks](commands.md#merging-without-checks).
@@ -74,6 +89,8 @@ Enter opens a page about the selected task, with its steps on the way to the int
 An agent is `running`, `finished`, `stopped` when you or its session stopped it, `cut off` when its session ended before it was done, or `unknown`. A stopped agent shows as `running` again once a message wakes it up.
 
 ## Window size
+
+Every page fills the window and follows it while you drag it to another size. The selected row and what stands at the top of a page you scrolled stay where they are, as far as the new size has room for them, and are back once the window is as large as before.
 
 - From 173 columns on, Events has a column of its own on the right. In a narrower window it is below the other boxes.
 - When the window isn't tall enough, Done shrinks to one line first. Then Events goes, and the first line of the page counts what you haven't seen, as in `3 new`. In progress scrolls when its tasks don't fit.
