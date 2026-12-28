@@ -8,12 +8,12 @@ from .board import MERGE, BaseRow, Board, DoneRow, Event, LockRow, LockStatus, S
 from .drawing import DIM, GOLD, RED, TEXT, Line, bold, cell, cut, fill, frame, length, sweep, wrap
 from .feed import Look
 from .lists import Row, plain, select, visible
-from .quest_view import Quests
+from .quest_view import FEWEST_ROWS, Quests
 from .top_view import Setting, footer, header, notices
 from .words import MERGED, event_line, link, listed, name, names, unseen
 
 FEWEST_DONE = 3
-MOST_EVENTS = 5
+FEWEST_EVENTS, MOST_EVENTS = 3, 5  # when all of them are asked for, and when they aren't
 SMALLEST_BOX = 3  # with one line in it
 # Where both of these fit the events get a column of their own, as longer lines would only spread the tasks out. In a
 # narrower one the events are cut before they say what happened
@@ -31,6 +31,7 @@ class Choice:
     pins_top: int = 0
     tasks_top: int = 0
     done_top: int = 0
+    events_top: int = 0
     seen: Set[str] = field(default_factory=set)  # keys of the events that were on the screen at a key press
     order: List[str] = field(default_factory=list)  # what could be selected the last time
 
@@ -41,7 +42,13 @@ class Page:
     rows: Dict[int, str]  # the key each line is about
     rows_width: int  # beyond that column the lines are about something else
     order: List[str]  # the keys that can be selected, from top to bottom
-    shows_events: bool
+    events: Sequence[Event]  # those the box with the events lists, on the screen or a scroll away; none without a box
+    events_rows: range  # the lines of that box, where it scrolls
+    offers: Set[str]  # the keys that open or fold something here
+
+    def over_events(self, x, y):
+        beside = self.rows_width < length(self.lines[0])
+        return y in self.events_rows and (x >= self.rows_width or not beside)
 
 
 def draw(look: Look, setting: Setting, choice: Choice, width, height, now, lights: Dict[str, float], combo) -> Page:
@@ -54,27 +61,36 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now, light
     said = notices(look, setting, width, height, now)
     room = height - len(said) - 2
 
-    quests = Quests(board, left - 4, now, lights)
+    quests = Quests(board, left - 4, now, lights, setting.no_color)
     locks = lock_lines(board, left - 4)
     notes = [line for base in board.bases for line in base_note(base, left - 4)]
-    all_done = choice.all_done and bool(board.done)
-    events = listed(board, choice.all_events)
-    events_whole = 2 + max(1, len(events) if choice.all_events else min(MOST_EVENTS, len(events)))
+    # Whoever opens all events gets them before anything but what needs the person and one task, or isn't offered them
+    events_least = 2 + min(FEWEST_EVENTS, len(board.events))
+    can_open_events = bool(board.events) and (bool(right) or room - quests.least >= events_least)
+    all_events = choice.all_events and can_open_events
+    if right or not all_events:
+        events_least = 0
+    events = listed(board, all_events)
+    events_whole = 2 + max(1, len(events) if all_events else min(MOST_EVENTS, len(events)))
 
-    # The tasks come first. But whoever pressed d or e wants to see something open, also where the tasks fill the window
-    locks_size = 2 + min(len(locks), max(1, min(room // 4, room - quests.least - 3)))
-    spare = room - locks_size - quests.least
-    asked_events = choice.all_events and not right and spare >= SMALLEST_BOX
-    events_least = min(events_whole, max(SMALLEST_BOX, min(room // 3, spare))) if asked_events else 0
-    done_least = 3 + len(notes) + min(FEWEST_DONE, len(board.done)) if all_done else 1
-    done_least = max(0, min(done_least, spare - events_least))
+    spare = room - quests.least - events_least
+    locks_size = 2 + min(len(locks), max(1, min(room // 4, spare - 3)))
+    if events_least and spare <= locks_size:
+        locks_size = min(1, max(0, spare))
+    spare -= locks_size
+    can_open_done = bool(board.done) and spare >= SMALLEST_BOX
+    all_done = choice.all_done and can_open_done
+    done_least = max(0, min(3 + len(notes) + min(FEWEST_DONE, len(board.done)) if all_done else 1, spare))
+    if events_least:
+        spare -= done_least + max(0, min(FEWEST_ROWS, quests.others_count) - 1)
+        # With both open they share what is left
+        events_least = min(events_whole, events_least + max(0, spare // 2 if all_done else spare))
     form, quests_size = quests.fit(room - locks_size - events_least - done_least)
 
     spare = room - locks_size - quests_size
     if all_done:
         shown = len(board.done)
         done_size = min(2 + len(notes) + shown, spare - events_least)
-        done_size = done_size if done_size >= SMALLEST_BOX else min(1, done_size)
         events_size = 0 if right else events_fit(events_whole, spare - done_size)
     else:
         events_size = 0 if right else events_fit(events_whole, spare - done_least)
@@ -87,30 +103,37 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now, light
     choice.order = order
 
     rows: List[Row] = quests.box(form, choice, quests_size)
-    rows += plain(frame([("Merge lock", bold(TEXT))], capped(locks, locks_size - 2), left))
+    if locks_size > 1:
+        rows += plain(frame([("Merge lock", bold(TEXT))], capped(locks, locks_size - 2), left))
+    elif locks_size:
+        rows.append((fill([(" Merge lock  ", bold(TEXT)), *locks[0]], left), None))
     if done_size > 1:
         rows += done_box(board, opened, notes, choice, left, done_size, now, lights, combo)
     elif done_size:
-        rows.append((fill(done_summary(board, combo), left), None))
+        rows.append((fill(done_summary(board, combo, can_open_done), left), None))
+    events_at = 0 if right else len(rows)
     if events_size:
-        rows += plain(events_box(board, events, choice, left, events_size, now, lights))
+        rows += plain(events_box(board, events, choice, all_events, all_events, left, events_size, now, lights))
     rows += plain([fill([], left)] * (room - len(rows)))
 
     lines = [line for line, _ in rows]
     if right:
-        others = events_box(board, events, choice, right, room, now, lights)
+        events_size = room
+        others = events_box(board, events, choice, all_events, True, right, room, now, lights)
         others += [fill([], right)] * (room - len(others))
         lines = [[*line, (" ", TEXT), *other] for line, other in zip(lines, others)]
     keys = [("Up/Down", "select"), ("Enter", "details")] if order else []
-    if len(board.done) > len(opened) or choice.all_done:
-        keys.append(("d", "fewer done" if choice.all_done else "all done"))
-    if board.events:
-        keys.append(("e", "fewer events" if choice.all_events else "all events"))
-    shows_events = bool(right or events_size)
-    top = [header(look, setting, width, now, 0 if shows_events else unseen(events, choice.seen)), *said]
+    if can_open_done and (all_done or len(board.done) > len(opened)):
+        keys.append(("d", "fewer done" if all_done else "all done"))
+    if can_open_events:
+        keys.append(("e", "fewer events" if all_events else "all events"))
+    top = [header(look, setting, width, now, 0 if events_size else unseen(events, choice.seen)), *said]
+    scrolls = events_size and (right or all_events)
     return Page([*(fill(line, width) for line in (*top, *lines)), footer([*keys, ("q", "quit")], width)],
                 {len(top) + at: key for at, (_, key) in enumerate(rows) if key}, left, order,
-                shows_events)
+                events if events_size else (),
+                range(len(top) + events_at, len(top) + events_at + events_size) if scrolls else range(0),
+                {key for key, _ in keys})
 
 
 def events_fit(whole, room):
@@ -205,11 +228,11 @@ def not_delivered(board: Board):
     return f"not in {targets.pop()} yet" if len(targets) == 1 and board.done else ""
 
 
-def done_summary(board: Board, combo) -> Line:
+def done_summary(board: Board, combo, can_open) -> Line:
     where = not_delivered(board)
     line: Line = [(" ", TEXT), *done_title(board, combo), (f"  {where}" if where else "", DIM)]
     if board.done:
-        return [*line, ("   d shows them", DIM)]
+        return [*line, ("   d shows them" if can_open else "", DIM)]
     return [*line, (f"  {'; '.join(base.note for base in board.bases)}" if board.bases else "", DIM)]
 
 
@@ -247,14 +270,25 @@ def done_box(board: Board, rows: Sequence[DoneRow], notes: List[Line], choice: C
 
 # What happened
 
-def events_box(board: Board, events: List[Event], choice: Choice, width, size, now, lights) -> List[Line]:
-    """events are those to list, oldest first"""
+def events_box(board: Board, events: List[Event], choice: Choice, opened, scrolls, width, size, now,
+               lights) -> List[Line]:
+    """events are those to list, oldest first; opened is whether these are all there are"""
     new = unseen(events, choice.seen)
     called = names(board)
+    room = size - 2
+    if scrolls:
+        choice.events_top = max(0, min(choice.events_top, len(events) - room))
+    top = choice.events_top if scrolls else 0
     lines = [event_line(event, now, event.key not in choice.seen, width - 4, called.get(event.owner, event.branch),
                         len(board.bases) > 1, lights.get(event.key))
-             for event in reversed(events)][:size - 2]
-    nothing = "No merge, failure or approval yet" if board.events else "Nothing happened yet"
-    right = [f"{new} new" if new else "", f"e shows {'fewer' if choice.all_events else 'all'}" if board.events else ""]
+             for event in events[::-1][top:top + room]]
+    if not board.events:
+        nothing = "Nothing happened yet"
+    else:
+        # What only the status of a task tells has no time, so it isn't among the events
+        nothing = f"No {'merge or failure' if board.attention else 'merge, failure or approval'} yet"
+    right = [f"{new} new" if new else "", f"e shows {'fewer' if opened else 'all'}" if board.events else ""]
+    left_out = ((top, "newer"), (len(events) - top - room, "older")) if scrolls else ()
+    below = ", ".join(f"{count} {which}" for count, which in left_out if count > 0)
     return frame([("Events", bold(TEXT))], lines or [[(nothing, DIM)]], width, right="   ".join(filter(None, right)),
-                 lead="Combat log")
+                 below=f"{below}   PgUp/PgDn" if below and opened else below, lead="Combat log")

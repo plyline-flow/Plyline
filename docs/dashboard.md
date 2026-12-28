@@ -28,14 +28,14 @@ It ends with 0 when you close it. It ends with 8 when Textual isn't installed, a
 | Key | What it does |
 |---|---|
 | Up and Down, or `k` and `j` | Select a row; on a detail page, scroll |
-| Page Up and Page Down | The same, half a window at a time |
+| Page Up and Page Down | The same, half a window at a time; while `e` lists all events, scroll those |
 | Enter | Open the selected row's details |
 | Esc | Go back to the main page |
 | `d` | List all done tasks, or only as many as there is room for |
 | `e` | List all events, or only the important ones again |
 | `q` or Ctrl-C | Close the dashboard |
 
-The mouse works too: a click selects a row, a second click opens it, and the wheel moves like Up and Down.
+The mouse works too: a click selects a row, a second click opens it, and the wheel moves like Up and Down, or scrolls the events when it is over a list of them that has more.
 
 ## The main page
 
@@ -46,9 +46,9 @@ The page has four boxes, dressed up as a quest log:
 - Quest log, In progress lists the tasks. Those that need you are pinned to the top, and the title counts them, as in `! 1 needs you`. A gold `!` marks a task that waits for your approval. A gold `?` marks an integration branch on which every task has merged, so that it is ready for you to try and deliver: it shows as `? QUEST COMPLETE  8 tasks merged` until it is delivered or a new task starts on it. The next step stands with each. You take it in the conversation with your agent, since the dashboard has no key for it.
 - Merge lock shows which task is being checked on each integration branch, for how long, and who comes after it. `may be gone` means that the holder has stopped renewing the lock for longer than `plyline.turn`.
 - Loot, Done lists the tasks that have merged into the integration branch and aren't in the branch it is delivered to yet. They leave the list once they are delivered. A dropped task doesn't show here. From the second merge in a row on, the title counts them, as in `x2 COMBO`.
-- Combat log, Events lists what happened, newest first: merges, failed checks, tasks that need your approval, stalled tasks, and agents that were stopped or cut off. `e` adds the rest, such as agents that started or finished and who got the merge lock. A merge reads `You receive loot: [Login page]`. `*` at the start of a line marks what is new since you last pressed a key or clicked. Events that only `e` shows don't count as new in the title until you list them.
+- Combat log, Events lists what happened, newest first: merges, failed tasks, tasks that need your approval, stalled tasks, and agents that were stopped or cut off. `e` adds the rest, such as agents that started or finished and who got the merge lock, and gives the box most of the window. Its lower edge counts those that don't fit, as in `12 older`. A merge reads `You receive loot: [Login page]`. `*` at the start of a line marks what is new since you last pressed a key or clicked. Events that only `e` shows don't count as new in the title until you list them.
 
-A task takes two lines where there is room for all of them that way. The first has its stage, title, agent and the time since its first agent started. The second has a note on what it is doing or what went wrong, on five cells: coding, review, queued, checking and merged. The cells a task is past are dimly lit in the color of its stage and the one it is at is brighter. A cell stays dark when the task has yet to get there, when no review was seen, and when the dashboard can't tell. An approval waits in the third cell, and a failure marks the cell it happened in.
+A task takes two lines where there is room for all of them that way. The first has its stage, title, agent and the time since its first agent started. The second has a note on what it is doing or what went wrong, which goes on below where there is room. Behind it are five cells: coding, review, queued, checking and merged. The cells a task is past are dimly lit in the color of its stage and the one it is at is brighter. A cell stays dark when the task has yet to get there, when no review was seen, and when the dashboard can't tell. An approval waits in the third cell, and a failure marks the cell it happened in.
 
 While a check runs, its cell fills up and the note says how long checks usually take, as in `checking for 40s of ~1m`. That is the median of the last five merges this clone pushed to the integration branch. Without one, the cell is full and the note has only the time so far.
 
@@ -109,7 +109,8 @@ An agent is `running`, `finished`, `stopped` when you or its session stopped it,
 Every page fills the window and follows it while you drag it to another size. The selected row and what stands at the top of a page you scrolled stay where they are, as far as the new size has room for them, and are back once the window is as large as before.
 
 - From 173 columns on, Events has a column of its own on the right. In a narrower window it is below the other boxes.
-- The tasks get the height first: one line each, then two. After them come up to five events, and Done gets what is left, with at least three rows or else one line. When there is no room for Events, the first line of the page counts what you haven't seen, as in `3 new`. In progress scrolls when its tasks don't fit, and what needs you stays at the top.
+- The tasks get the height first: one line each, then two. Notes that take more than one line come next, those of tasks that need you first. After them come up to five events, and Done gets what is left, with at least three rows or else one line. When there is no room for Events, the first line of the page counts what you haven't seen, as in `3 new`. In progress scrolls when its tasks don't fit, and what needs you stays at the top.
+- With `e` the events come before everything but what needs you, its next step and one task. The keys at the bottom leave out `e` where that leaves fewer than three events, and `d` where Done has no room to open.
 - The smallest size is 60 columns by 14 lines. In a smaller window the dashboard only says so.
 
 ## What it reads

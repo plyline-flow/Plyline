@@ -17,7 +17,7 @@ BLOCK_WIDTH = 10
 AHEAD = "#1b2026"  # behind the steps a task has yet to reach, and those nobody can tell about
 AGENTS = {State.RUNNING: ("running", CODE), State.FINISHED: ("finished", DIM), State.STOPPED: ("stopped", RED),
           State.SESSION_GONE: ("cut off", RED), State.UNKNOWN: ("unknown", DIM)}
-# Those that show without being asked for, along with a check that failed
+# Those that show without being asked for, along with every wait that failed
 NEWS = (EventKind.MERGED, EventKind.NEEDS_APPROVAL, EventKind.STALLED, EventKind.AGENT_STOPPED,
         EventKind.SESSION_ENDED)
 
@@ -55,7 +55,7 @@ def names(board: Board):
 def listed(board: Board, every):
     """The events the main page lists: every one, or only those that matter to somebody who just looks in"""
     return [event for event in board.events
-            if every or event.kind in NEWS or event.failure is Failure.CHECK]
+            if every or event.kind in NEWS or event.failure]
 
 
 def unseen(events, seen):

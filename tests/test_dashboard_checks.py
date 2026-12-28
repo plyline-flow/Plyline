@@ -38,7 +38,7 @@ class ChecksTest(PlylineTest):
 
     def test_it_is_the_median_of_the_last_five(self):
         self.assertIsNone(self.typical())
-        for at, took in enumerate((5000, 60, 70, 300, 80, 90)):
+        for at, took in enumerate((10, 60, 70, 300, 80, 90)):
             self.merged(at * 10_000, took)
         self.assertEqual(self.typical(), 80)
 

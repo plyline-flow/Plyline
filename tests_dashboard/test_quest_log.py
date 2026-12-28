@@ -11,6 +11,7 @@ from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY,
                                        mix)
 from plyline.dashboard.words import AHEAD, CODING, IDLE
 from rich.cells import cell_len
+from textual.geometry import Region
 from test_drawing import contrast
 from test_looks import look_of, pieces
 from test_resizing import resize
@@ -72,9 +73,9 @@ class QuestTest(unittest.IsolatedAsyncioTestCase):
     def row(self, watch, name):
         return next(y for y, line in enumerate(watch.lines) if f"[{name}]" in line)
 
-    def cells(self, watch, name):
-        """[[(color, columns)]] of the five cells behind a task's second line"""
-        y, right = self.row(watch, name) + 1, watch.app.page.rows_width - 2
+    def cells(self, watch, name, below=1):
+        """[[(color, columns)]] of the five cells behind a task's second line, or one further below"""
+        y, right = self.row(watch, name) + below, watch.app.page.rows_width - 2
         found, end = [[]], None
         for at, text, _, _, background in pieces(watch.app, y):
             if at < 15 or at >= right:
@@ -237,11 +238,79 @@ class PinnedTest(QuestTest):
         watch = Watch(look(tasks))
         async with watch.app.run_test(size=(60, 14)) as pilot:
             await pilot.pause()
-            self.assertRegex(watch.text, r"\+\d+ more need you ═╝")
             for n in range(12):
+                shown = len(re.findall(r"approval +\[Task", watch.text))
+                self.assertRegex(watch.text, rf" \+{12 - shown} more need you ═╝")
                 self.assertIn(f"[Task {n:02}]", watch.selected[0])
                 self.assertIn(APPROVE, watch.text)
                 await press(pilot, "j")
+
+
+class WholeNoteTest(QuestTest):
+    """What the second line has no room for goes on below it where the window has room"""
+    REASON = "removes more tests than it adds and also changes what two of the others check about the mail queue"
+
+    def words(self, watch):
+        return " ".join(" ".join(self.boxes(watch)["In progress"]).replace("║", " ").split())
+
+    async def test_an_approval_has_its_whole_reason(self):
+        for size in ((80, 40), (100, 30), (100, 50)):
+            with self.subTest(size=size):
+                watch = await self.seen(size, tasks=[task(), task("feat/b", "Other")],
+                                        waits=[ended(10, f"feat/login {self.REASON}")])
+                self.assertIn(f"{self.REASON}; waited 5m {APPROVE}", self.words(watch))
+                self.assertNotIn("...", self.words(watch))
+
+    async def test_an_approval_has_it_next_to_more_tasks_than_get_two_lines(self):
+        tasks = [task(f"feat/t{n:02}", f"Task {n:02}") for n in range(20)]
+        watch = await self.seen((80, 40), tasks=tasks, waits=[ended(10, f"feat/t05 {self.REASON}", "feat/t05")])
+        self.assertIn(f"{self.REASON}; waited 5m {APPROVE}", self.words(watch))
+        self.assertEqual(len(set(re.findall(r"\[Task \d\d\]", watch.text))), 20)
+
+    async def test_every_other_task_has_its_whole_note_on_the_same_cells(self):
+        watch = await self.seen((80, 40), tasks=[task(), task("feat/b", "Other")], typical={BASE: 240},
+                                waits=[ended(2, f"check failed: {self.REASON}")])
+        self.assertIn(f"check failed: {self.REASON}; 5m ago", self.words(watch))
+        first = self.cells(watch, "Login")
+        self.assertEqual(len(first), 5)
+        for below in (2, 3):
+            if "Other" not in watch.lines[self.row(watch, "Login") + below]:
+                self.assertEqual(self.cells(watch, "Login", below), first)
+        self.assertNotIn("Other", watch.lines[self.row(watch, "Login") + 2])
+
+    async def test_more_height_never_shows_less_and_leaves_no_line_empty_while_a_note_is_cut(self):
+        long = dict(tasks=[task(f"feat/t{n}", f"Task {n}") for n in range(6)],
+                    waits=[ended(2, f"check failed: {self.REASON}", f"feat/t{n}") for n in range(6)])
+        short = {**long, "waits": [ended(2, "check failed", f"feat/t{n}") for n in range(6)]}
+        before = 0
+        for height in range(14, 50):
+            watch, other = await self.seen((80, height), **long), await self.seen((80, height), **short)
+            rows, others = (self.boxes(each)["In progress"] for each in (watch, other))
+            # As many tasks, in as many lines each at least, as if there was nothing to go on with
+            self.assertEqual(sum("[Task" in row for row in rows), sum("[Task" in row for row in others))
+            self.assertGreaterEqual(len(rows), len(others))
+            whole = self.words(watch).count("mail queue; 5m ago")
+            self.assertGreaterEqual(whole, before)
+            before = whole
+            # Unless each task has one line, as there isn't room for two each
+            if any(re.match("║ {12}.*[.]{3}", row) for row in rows):
+                self.assertNotIn(" " * 80, watch.lines)
+        self.assertEqual(before, 6)
+
+    async def test_any_line_of_a_task_selects_it(self):
+        given = dict(tasks=[task("feat/a", "First"), task("feat/b", "Second")],
+                     waits=[ended(2, f"check failed: {self.REASON}", "feat/b")])
+        for line in (0, 1, 2):
+            watch = Watch(look(**given))
+            async with watch.app.run_test(size=(80, 40)) as pilot:
+                await press(pilot, "j")
+                self.assertIn("[First]", watch.selected[0])
+                await pilot.click(offset=(30, self.row(watch, "Second") + line))
+                await pilot.pause()
+                self.assertIn("[Second]", watch.selected[0])
+                at = self.row(watch, "Second")
+                for lit in (0, 1, 2):
+                    self.assertEqual(pieces(watch.app, at + lit)[1][4], SELECTED)
 
 
 class LookTest(QuestTest):
@@ -289,17 +358,25 @@ class LookTest(QuestTest):
             self.assertIn(f" [{name}] ", watch.lines[2])
 
     async def test_without_colors_the_stages_can_be_read_and_no_cell_shows(self):
-        for environ, shows in (({}, True), ({"NO_COLOR": "1"}, False)):
+        """By what the terminal gets, as Textual turns the colors into grays on the way"""
+        stages = ("approval", "failed", "stalled", "checking", "queued", "review", "coding", "idle")
+        for environ, cells in (({}, True), ({"NO_COLOR": "1"}, False)):
             with mock.patch.dict(os.environ, environ):
-                watch = Watch(look(**cast()))
+                watch = Watch(look(typical={BASE: 240}, **cast()))
                 async with watch.app.run_test(size=(100, 36)) as pilot:
-                    await pilot.pause()
-                    for stage in ("approval", "failed", "stalled", "checking", "queued", "review", "coding", "idle"):
-                        self.assertRegex(watch.text, rf" {stage} +\[")
-                    drawn = watch.app.export_screenshot().lower()
-            for color in (GOLD, PURPLE, CODING, AHEAD, mix(PURPLE, 0.36)):
-                self.assertEqual(color in drawn, shows, color)
-
+                    await press(pilot, *"jjjjjjjj")
+                    found, behind = {}, set()
+                    for strip in watch.app.canvas.render_lines(Region(0, 0, 100, 36)):
+                        for text, style, _ in strip:
+                            if text.strip() in stages and cell_len(text) == 10:
+                                found[text.strip()] = style.bold, contrast(style.color.name, style.bgcolor.name)
+                            elif style.bgcolor and "[Search]" not in "".join(piece.text for piece in strip):
+                                behind.add(style.bgcolor.name)
+                    self.assertEqual(bool(behind - {BACKGROUND, "#181818"}), cells, behind)
+                    self.assertEqual(set(found), set(stages))
+                    for stage, (is_bold, readable) in found.items():
+                        self.assertTrue(is_bold)
+                        self.assertGreaterEqual(readable, 4.5, stage)
 
 class CellsTest(QuestTest):
     """The five cells behind a task's second line: coding, review, queued, checking, merged"""
@@ -417,6 +494,22 @@ class EventsBoxTest(QuestTest):
             self.assertIn(says, text)
         for says in ("agent started", "agent finished", "got the lock"):
             self.assertNotIn(says, text)
+
+    async def test_every_way_a_task_fails_matters(self):
+        """Or the box would say that nothing failed next to a task that did"""
+        for code, reason in ((2, "check failed"), (5, "conflicts with plyline/beta in a.py"),
+                             (4, "timed out waiting for the lock"), (1, "git push failed"), (11, "needs a reason")):
+            with self.subTest(code=code):
+                watch = await self.seen(tasks=[task()], waits=[ended(code, reason)], agents=[agent()])
+                self.assertRegex(watch.text, r"failed +\[Login\]")
+                self.assertRegex(watch.text, r"\[Login\] (failed its check|wait ended: )")
+                self.assertNotIn("No merge", watch.text)
+
+    async def test_an_approval_that_no_wait_asked_for_is_not_denied(self):
+        for status, says in (("started", "No merge, failure or approval yet"),
+                             ("waiting: approval", "No merge or failure yet")):
+            watch = await self.seen(tasks=[task(status=status)], agents=[agent()])
+            self.assertIn(says, watch.text)
 
     async def test_agents_that_were_stopped_or_cut_off_matter(self):
         for state, says in ((AgentState.STOPPED, "agent stopped"), (AgentState.SESSION_GONE, "agent cut off")):

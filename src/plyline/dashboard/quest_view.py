@@ -1,7 +1,8 @@
 """The box with the tasks in progress: what needs the person pinned to its top, and below it the other tasks and agents
 
 A task takes two lines where all of them fit that way. Behind the second one stand five cells for the steps on the way
-to the integration branch, which fill up in the color of the task's stage."""
+to the integration branch, which fill up in the color of the task's stage. Lines that are left over go to the notes
+that take more than one."""
 from typing import List, NamedTuple, Optional, Tuple
 
 from ..wait_status import duration
@@ -36,27 +37,39 @@ class Form(NamedTuple):
     """One way to write the list"""
     pins: List[Row]
     rest: List[Row]
-    tall: bool  # whether each task has two lines, the second with its whole note
+    tall: bool  # whether each task has a line for its note
 
 
 class Quests:
     """What the box has to show, in lines of this width"""
 
-    def __init__(self, board: Board, width, now, lights):
-        self.board, self.width, self.now, self.lights = board, width, now, lights
+    def __init__(self, board: Board, width, now, lights, no_color):
+        self.board, self.width, self.now, self.lights, self.no_color = board, width, now, lights, no_color
         tasks = {row.key: row for row in board.tasks}
         self.pins = [Pin(item, tasks.get(item.key), item.key if item.key in tasks else None)
                      for item in board.attention]
-        self.forms = [Form(self.pinned(self.pins, True), self.others(True), True),
-                      Form(self.pinned(self.pins, True), self.others(False), False),
-                      Form(self.pinned(self.pins, False), self.others(False), False)]
-        self.keys = [key for key in dict.fromkeys(key for _, key in (*self.forms[2].pins, *self.forms[2].rest)) if key]
-        self.least = 2 + len(self.forms[2].pins) + min(1, len(self.forms[2].rest))
+        self.spare = 0  # how many more lines the notes may take than one each
+        lowest = self.form(False, False)
+        self.keys = [key for key in dict.fromkeys(key for _, key in (*lowest.pins, *lowest.rest)) if key]
+        self.others_count = len(lowest.rest)
+        self.least = 2 + len(lowest.pins) + min(1, len(lowest.rest))
+
+    def form(self, tall_pins, tall, spare=0) -> Form:
+        # In the order they are read, so that what needs the person gets the spare lines first
+        self.spare = spare
+        pins = self.pinned(self.pins, tall_pins)
+        return Form(pins, self.others(tall), tall)
 
     def fit(self, room) -> Tuple[Form, int]:
         """(how to write the list in a box of at most this many lines, how many of them it takes)"""
-        form = next((form for form in self.forms if 2 + len(form.pins) + len(form.rest) <= room), self.forms[-1])
+        for given in ((True, True), (True, False), (False, False)):
+            form = self.form(*given)
+            left = room - 2 - len(form.pins) - len(form.rest)
+            if left >= 0:
+                break
         about = 2 if self.keys and not form.tall else 0
+        if left > about:
+            form = self.form(*given, left - about)
         return form, min(room, 2 + len(form.pins) + len(form.rest) + about)
 
     # What needs the person
@@ -94,7 +107,7 @@ class Quests:
         told = length(whole) <= self.width - CELLS_AT
         behind = self.cells(row) if row else None
         return [self.flash(self.head("!", Stage.APPROVAL.value, color, link, called, who, elapsed), item.key),
-                self.below(whole if told else [(f" {note}", TEXT)], behind)], told
+                *([self.below(whole, behind)] if told else self.note(note, TEXT, behind))], told
 
     def flash(self, line: Line, key) -> Line:
         if key not in self.lights or not is_lit(self.lights[key]):
@@ -148,14 +161,14 @@ class Quests:
         elapsed = "" if row.elapsed is None else duration(row.elapsed)
         if not tall:
             return [self.short(*given, row.note, elapsed)]
-        return [self.head(*given, elapsed), self.below([(f" {row.note}", TEXT)], self.cells(row))]
+        return [self.head(*given, elapsed), *self.note(row.note, TEXT, self.cells(row))]
 
     def agent(self, agent: Agent, tall) -> List[Line]:
         given = "", *AGENTS[agent.state], cut, agent_name(agent), agent.kind or "agent"
         note, elapsed = agent_note(agent, self.now), agent_time(agent, self.now)
         if not tall:
             return [self.short(*given, note, elapsed)]
-        return [self.head(*given, elapsed), self.below([(f" {note}", DIM)], None)]
+        return [self.head(*given, elapsed), *self.note(note, DIM, None)]
 
     # One row
 
@@ -184,12 +197,24 @@ class Quests:
                 (cell(who, agent_width, right=True), DIM), (cell(elapsed, 7, right=True), DIM)]
 
     def below(self, line: Line, behind: Optional[List[Optional[str]]]) -> Line:
-        """The second of two lines"""
+        """A line under the first one"""
         width = self.width - CELLS_AT
         return [(" " * CELLS_AT, TEXT), *(paint(line, behind) if behind else fill(line, width))]
 
-    def cells(self, row: TaskRow) -> List[Optional[str]]:
-        """What color stands behind each column"""
+    def note(self, text, color, behind) -> List[Line]:
+        """In as many lines as it takes and there are"""
+        width = self.width - NOTE_AT
+        parts = wrap(text, width)
+        count = min(len(parts), 1 + self.spare)
+        self.spare -= count - 1
+        if count < len(parts):
+            parts = [*parts[:count - 1], cut(" ".join(parts[count - 1:]), width)]
+        return [self.below([(f" {part}", color)], behind) for part in parts]
+
+    def cells(self, row: TaskRow) -> Optional[List[Optional[str]]]:
+        """What color stands behind each column. Without colors these would be grays that say nothing"""
+        if self.no_color:
+            return None
         width = self.width - CELLS_AT
         color, steps = STAGES[row.stage], [step for _, step in row.steps]
         at = reached(row)

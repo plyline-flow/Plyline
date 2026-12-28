@@ -88,18 +88,17 @@ class NeedsYouTest(PageTest):
         waits = [ended(10, f"feat/t{n} {long}", f"feat/t{n}") for n in range(4)]
         whole = []
         for height in range(14, 34):
-            lines = await self.seen((130, height), tasks=tasks, waits=waits)
-            self.assertSound(lines, (130, height))
+            lines = await self.seen((80, height), tasks=tasks, waits=waits)
+            self.assertSound(lines, (80, height))
             box = lines[1:next(n for n, line in enumerate(lines) if line.startswith("╚"))]
             self.assertIn("! 4 need you", box[0])
             for n in range(4):
                 self.assertEqual(sum(f"[Task {n}]" in line for line in box), 1)
             self.assertEqual(sum(APPROVE in line for line in box), 1)
-            # In one line each, only the line about the selected one has all of its reason
             whole.append(sum("waited 5m" in line for line in box))
         self.assertEqual(whole, sorted(whole))
         self.assertEqual(whole[-1], 4)
-        self.assertEqual(set(whole), {1, 4})
+        self.assertTrue({1, 2, 3} & set(whole), whole)
 
     async def test_the_next_step_is_a_whole_sentence_in_the_smallest_window(self):
         for given in (dict(bases=[base(merge())]),

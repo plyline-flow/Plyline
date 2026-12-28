@@ -17,6 +17,7 @@ class Setting(NamedTuple):
     bases: Tuple[str, ...]  # shown until the remote was read
     every: float  # seconds between two reads of the remote
     began: float
+    no_color: bool
 
 
 def header(look: Look, setting: Setting, width, now, new=0) -> Line:
