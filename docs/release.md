@@ -48,7 +48,7 @@ If the upload to PyPI failed, rerun the release workflow: it skips the GitHub re
 
 ## Release candidates
 
-A release candidate puts what `plyline/beta` holds on PyPI for people to try before the release, without changing `plyline/beta` or `main`. Its version is the coming release's with `rc<N>`, such as `0.6.0rc1`. `pip install plyline` and `uv tool install plyline` skip it once a release is on PyPI, and install it only when asked for, such as `uv tool install plyline==0.6.0rc1`. While PyPI has no release yet, both take the newest release candidate.
+A release candidate puts what `plyline/beta` holds on PyPI for people to try before the release, without changing `plyline/beta` or `main`. Its version is the coming release's with `rc<N>`, such as `0.6.0rc1`. `pip install plyline` and `uv tool install plyline` skip it once a release is on PyPI, and install it only when asked for, such as `uv tool install plyline==0.6.0rc1`. While PyPI has no release yet, both take the newest release candidate. Whoever installed one hears of the release from `plyline list` and `plyline start`, with the command that upgrades to it: `uv tool upgrade` keeps to the version named at the install.
 
 It goes out from a tag on a commit of its own, made on top of `plyline/beta`, that only changes `VERSION`. The commit is on no branch, so `plyline/beta` keeps the coming release's `VERSION`. In a clone of the repo:
 

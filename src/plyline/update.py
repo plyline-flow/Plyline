@@ -69,8 +69,13 @@ def notice(settings: Settings):
     # of another shape or a cache folder that can't be written all mean no notice, and nothing else changes
     except Exception:
         return
-    installed, latest = release(VERSION), release(found)
-    if installed and latest and latest > installed:
-        print(f"Plyline: {VERSION} -> {found} available. To upgrade: uv tool upgrade plyline, or pipx upgrade plyline,"
-              " whichever installed it. Agents: tell the person once, and don't upgrade it on your own.",
-              file=sys.stderr)
+    final, candidate, _ = VERSION.partition("rc")
+    installed, latest = release(final), release(found)
+    # A release candidate such as 1.2.0rc1 comes before 1.2.0
+    if installed and latest and (latest > installed or (candidate and latest == installed)):
+        # A candidate is installed by its exact version, which uv tool upgrade and pipx upgrade then keep to
+        how = ('uv tool install --upgrade plyline, or pipx install --force plyline, whichever installed it, with'
+               ' "plyline[dashboard]" for plyline if you use the dashboard.' if candidate else
+               "uv tool upgrade plyline, or pipx upgrade plyline, whichever installed it.")
+        print(f"Plyline: {VERSION} -> {found} available. To upgrade: {how}"
+              " Agents: tell the person once, and don't upgrade it on your own.", file=sys.stderr)
