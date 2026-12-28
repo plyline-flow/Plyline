@@ -76,6 +76,7 @@ class LockStatus(enum.Enum):
 class EventKind(enum.Enum):
     AGENT_STARTED = "agent started"
     AGENT_FINISHED = "agent finished"
+    AGENT_STOPPED = "agent stopped"
     SESSION_ENDED = "session ended"
     LOCK_TAKEN = "lock taken"
     WAIT_ENDED = "wait ended"
@@ -507,6 +508,7 @@ def _last_word(task: Task, last: Optional[Agent], approved, problem):
     if last is None:
         return "; can't read its agents" if problem else "; no agent seen"
     return {AgentState.FINISHED: "; its last agent finished",
+            AgentState.STOPPED: "; its last agent was stopped",
             AgentState.SESSION_GONE: "; its last agent was cut off, as its session ended",
             AgentState.RUNNING: "; its agent still runs",
             AgentState.UNKNOWN: "; can't tell whether its agent still runs"}[last.state]
@@ -628,10 +630,11 @@ def _agent_events(agent: Agent, owner):
         yield Event(f"start:{agent.id}", agent.started, EventKind.AGENT_STARTED, owner, branch, agent.id,
                     f"agent started: {what}")
     ends = {AgentState.FINISHED: (EventKind.AGENT_FINISHED, "agent finished"),
+            AgentState.STOPPED: (EventKind.AGENT_STOPPED, "agent stopped"),
             AgentState.SESSION_GONE: (EventKind.SESSION_ENDED, "agent cut off, its session ended")}
     if agent.state in ends and agent.last_active is not None:
         kind, said = ends[agent.state]
-        # With the time, as a message can wake an agent that finished, and then it finishes again
+        # With the time, as a message can wake an agent that ended, and then it ends again
         yield Event(f"end:{agent.id}:{agent.last_active}", agent.last_active, kind, owner, branch, agent.id,
                     f"{said}: {what}")
 

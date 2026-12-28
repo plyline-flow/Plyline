@@ -48,12 +48,14 @@ class WalkTest(unittest.IsolatedAsyncioTestCase, PlylineTest):
         patched.start()
         self.addCleanup(patched.stop)
 
-    def agent(self, name, worktree, description, finished=False):
+    def agent(self, name, worktree, description, finished=False, then=()):
         now = time.time()
         records = [{"type": "user", "timestamp": stamp(now - 60), "message": {"role": "user", "content": "Go"}},
                    {"type": "assistant", "timestamp": stamp(now), "cwd": str(self.main), "message": {
                        "role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Edit", "input": {
-                           "file_path": str(Path(worktree) / "cart.py")}}]}}]
+                           "file_path": str(Path(worktree) / "cart.py")}}]}},
+                   *({"type": "user", "timestamp": stamp(now), "message": {
+                       "role": "user", "content": [{"type": "text", "text": text}]}} for text in then)]
         meta = {"agentType": "implementer", "description": description, "model": "model-a"}
         if finished:
             meta["finished"] = True
@@ -103,6 +105,19 @@ class WalkTest(unittest.IsolatedAsyncioTestCase, PlylineTest):
             await self.sees(pilot, r"idle +購物車 +implementer ", "0 agents running",
                             "agent finished: Build the cart")
         self.assertLess(LOCAL_EVERY + LOOK_EVERY, 5)
+
+    async def test_an_agent_that_is_stopped_and_woken_up(self):
+        """AC1"""
+        worktree = self.start("feat/cart", {"cart.py": "a = 1\n"}, title="Cart")
+        stopped = "[Request interrupted by user for tool use]"
+        app = self.open()
+        async with app.run_test(size=(100, 30)) as pilot:
+            self.agent("a1", worktree, "Build the cart")
+            await self.sees(pilot, r"coding +Cart +implementer", "1 agent running")
+            self.agent("a1", worktree, "Build the cart", then=[stopped])
+            await self.sees(pilot, r"idle +Cart +implementer ", "0 agents running", "agent stopped: Build the cart")
+            self.agent("a1", worktree, "Build the cart", then=[stopped, "Go on"])
+            await self.sees(pilot, r"coding +Cart +implementer", "1 agent running")
 
     async def test_two_waits_from_the_lock_to_the_delivery(self):
         """AC2, AC4 and AC8"""

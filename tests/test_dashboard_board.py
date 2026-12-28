@@ -552,6 +552,32 @@ class UnreadableAgentsTest(BoardTest):
         self.assertIn("can't read", found.tasks[1].note)
 
 
+class StoppedAgentTest(BoardTest):
+    def test_does_not_count_as_at_work_on_its_task(self):
+        for description in ("Build it", "Review it"):
+            with self.subTest(description):
+                found = build([task()], agents=[agent(description=description, state=AgentState.STOPPED)])
+                self.assertEqual((found.running, found.tasks[0].stage), (0, Stage.IDLE))
+                self.assertFalse(found.tasks[0].unsure)
+
+    def test_without_a_task_it_shows_for_a_while(self):
+        for active, shown in ((ago(board.JUST_ENDED - 1), 1), (ago(board.JUST_ENDED + 1), 0)):
+            found = build(agents=[agent("a1", None, AgentState.STOPPED, active=active)])
+            self.assertEqual((len(found.unmatched), found.running), (shown, 0))
+
+    def test_each_stop_gives_one_event_that_stays_when_it_goes_on(self):
+        def events(state, active):
+            return build([task()], agents=[agent(state=state, active=active)]).events
+        first = events(AgentState.STOPPED, ago(50))
+        self.assertEqual(first[-1].text, "agent stopped: Build the login page")
+        seen = board.merge_events(first, events(AgentState.STOPPED, ago(50)))
+        seen = board.merge_events(seen, events(AgentState.RUNNING, ago(30)))
+        seen = board.merge_events(seen, events(AgentState.STOPPED, ago(10)))
+        seen = board.merge_events(seen, events(AgentState.FINISHED, ago(5)))
+        self.assertEqual([event.kind.name for event in seen],
+                         ["AGENT_STARTED", "AGENT_STOPPED", "AGENT_STOPPED", "AGENT_FINISHED"])
+
+
 class EventTest(BoardTest):
     def kinds(self, found):
         return [event.kind.name for event in found.events]
@@ -634,6 +660,8 @@ class StepTest(BoardTest):
             ("idle", dict(agents=[coder]), "UNKNOWN PENDING PENDING PENDING PENDING"),
             ("reviewer cut off", dict(agents=[coder, agent("a2", description="Review it",
                                                            state=AgentState.SESSION_GONE)]),
+             "DONE UNKNOWN PENDING PENDING PENDING"),
+            ("reviewer stopped", dict(agents=[coder, agent("a2", description="Review it", state=AgentState.STOPPED)]),
              "DONE UNKNOWN PENDING PENDING PENDING"),
             ("no records", dict(problem="can't read"), "UNKNOWN UNKNOWN PENDING PENDING PENDING"),
         ]
@@ -721,6 +749,7 @@ class NoteTest(BoardTest):
             note("; its last agent finished", agents=[agent(state=AgentState.FINISHED, active=ago(quiet))])
             note("; its last agent was cut off, as its session ended", "",
                  [agent(state=AgentState.SESSION_GONE, active=ago(quiet))])
+            note("; its last agent was stopped", "", [agent(state=AgentState.STOPPED, active=ago(quiet))])
             note("; can't tell whether its agent still runs",
                  agents=[agent(state=AgentState.UNKNOWN, active=ago(quiet))])
             note("; no agent seen")

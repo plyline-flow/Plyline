@@ -41,6 +41,10 @@ def tool(at, name, cwd=None, **given):
     return record
 
 
+def interrupted(at, how=" for tool use"):
+    return user(at, [{"type": "text", "text": f"[Request interrupted by user{how}]"}])
+
+
 def goto(at, folder, started_in):
     """A command that names the folder it works in, from an agent that was started in another"""
     return tool(at, "Bash", started_in, command=f"cd {folder.as_posix()} && ls")
@@ -341,6 +345,93 @@ class WhetherAnAgentStillRuns(Case):
         self.session()
         self.agent("a1", [user(NOW - 100)], meta=False)
         self.assertIs(self.only().state, State.UNKNOWN)
+
+
+class WhetherAnAgentWasStopped(Case):
+    """Stopping an agent leaves its session running and its meta file as it was; only the transcript tells"""
+    def setUp(self):
+        super().setUp()
+        self.session()
+
+    def stopped(self, *after, how=" for tool use", **more):
+        note = {"type": "attachment", "timestamp": stamp(NOW - 50), "attachment": {"type": "reminder"}}
+        return self.agent("a1", [user(NOW - 100), interrupted(NOW - 60, how), note, *after],
+                          **{"finished": False, **more})
+
+    def test_is_stopped_while_its_session_goes_on(self):
+        for how in ("", " for tool use"):
+            with self.subTest(how):
+                self.stopped(how=how)
+                self.assertIs(self.only(source=self.new_source()).state, State.STOPPED)
+
+    def test_is_stopped_whatever_became_of_its_session(self):
+        self.stopped()
+        (self.sessions / f"{os.getpid()}.json").unlink()
+        self.assertIs(self.only(now=NOW + 3000).state, State.STOPPED)
+        shutil.rmtree(self.sessions)
+        self.assertIs(self.only().state, State.STOPPED)
+
+    def test_runs_again_once_a_message_wakes_it_and_then_finishes(self):
+        path = self.stopped()
+        self.assertIs(self.only().state, State.STOPPED)
+        # Its time can be earlier than that of the interruption
+        self.append(path, lines([user(NOW - 70, "Go on")]))
+        self.assertIs(self.only().state, state_of(State.RUNNING))
+        self.append(path, lines([tool(NOW - 5, "Bash", command="make")]))
+        self.assertIs(self.only().state, state_of(State.RUNNING))
+        self.meta(path)
+        self.assertIs(self.only().state, State.FINISHED)
+
+    def test_the_same_words_anywhere_else_do_not_stop_it(self):
+        words = "[Request interrupted by user]"
+        text = {"type": "text", "text": words}
+        result = {"type": "tool_result", "tool_use_id": "t", "is_error": True, "content": words}
+        said = {"type": "assistant", "timestamp": stamp(NOW - 9), "message": {"role": "assistant", "content": [text]}}
+        for name, record in [
+                ("tool output", user(NOW - 9, [result])),
+                ("tool output in blocks", user(NOW - 9, [{**result, "content": [text]}])),
+                ("part of a prompt", user(NOW - 9, [{"type": "text", "text": f"Why does it say {words}"}])),
+                ("a line of a prompt", user(NOW - 9, f"{words}\nWhat is this?")),
+                ("next to more text", user(NOW - 9, [text, {"type": "text", "text": "Go on"}])),
+                ("its own answer", said),
+                ("text of another shape", user(NOW - 9, [{"type": "text", "text": [words]}])),
+                ("a file it read", tool(NOW - 9, "Write", file_path="/a", content=words))]:
+            with self.subTest(name):
+                self.agent("a1", [user(NOW - 100), record], finished=False)
+                self.assertIs(self.only(source=self.new_source()).state, state_of(State.RUNNING))
+
+    def test_notices_an_interruption_that_was_written_in_two_parts(self):
+        path = self.agent("a1", [user(NOW - 100)], finished=False)
+        added = lines([interrupted(NOW - 60)])
+        self.append(path, added[:-20])
+        self.assertIs(self.only().state, state_of(State.RUNNING))
+        self.append(path, added[-20:])
+        self.assertIs(self.only().state, State.STOPPED)
+
+    def test_forgets_the_interruption_when_the_file_was_replaced(self):
+        self.stopped()
+        self.assertIs(self.only().state, State.STOPPED)
+        self.agent("a1", [user(NOW - 40)], finished=False)
+        self.assertIs(self.only().state, state_of(State.RUNNING))
+
+    def test_a_copy_that_goes_on_in_another_session_counts_not_the_stopped_one(self):
+        self.stopped()
+        self.session(session=OTHER_SESSION)
+        self.agent("a1", [user(NOW - 100), interrupted(NOW - 60), user(NOW - 20, "Go on")], session=OTHER_SESSION,
+                   finished=False)
+        agent = self.only()
+        self.assertEqual((agent.session, agent.state), (OTHER_SESSION, state_of(State.RUNNING)))
+
+    def test_a_stopped_copy_without_a_meta_file_counts_when_it_is_the_newest(self):
+        self.agent("a1", [user(NOW - 100)], finished=False)
+        remote = self.config / "projects" / "-work" / SESSION / "remote-control" / SESSION / "subagents"
+        remote.mkdir(parents=True)
+        self.agent("a1", [user(NOW - 100), interrupted(NOW - 60)], folder=remote, meta=False)
+        self.assertIs(self.only().state, State.STOPPED)
+
+    def test_is_not_listed_forever_as_one_that_runs_would_be(self):
+        self.stopped()
+        self.assertEqual(self.read(now=NOW + 2 * 24 * 3600).agents, ())
 
 
 class WhichAgentsAreListed(Case):
