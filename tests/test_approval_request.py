@@ -46,8 +46,25 @@ class ApprovalRequestTest(PlylineTest):
         git(worktree, "merge", "-q", "--no-edit", self.beta)
         self.push(worktree)
 
+    def start_with_line_ends(self, end, title=None):
+        """A task that drops a test from a file whose lines end so, before and after, on every system"""
+        def commit(path, text):
+            (path / "test_lib.py").write_bytes(text.replace("\n", end).encode())
+            # Nothing is staged where the file had these line ends already, as on the system whose own they are
+            git(path, "add", "-A")
+            git(path, "commit", "-q", "--allow-empty", "-m", "change the tests")
+        commit(self.main, TESTS)
+        if self.SELF:
+            git(self.main, "branch", "-f", BASE, "HEAD")
+        else:
+            git(self.main, "push", "-q", "origin", f"HEAD:{BASE}")
+        worktree = self.start("lost", title=title)
+        commit(worktree, DROP_THREE)
+        self.push(worktree)
+        return worktree
+
     def test_a_request_holds_what_a_person_approves_and_changes_nothing(self):
-        worktree = self.start("lost", {"test_lib.py": DROP_THREE}, title="Drop a test")
+        worktree = self.start_with_line_ends("\n", title="Drop a test")
         digest = self.digest_from_wait(worktree)
         before, said = self.refs(), io.StringIO()
         with contextlib.redirect_stdout(said):
@@ -93,12 +110,13 @@ class ApprovalRequestTest(PlylineTest):
 
     def test_the_diff_shows_every_test_file_whole_whatever_git_is_set_to_show(self):
         long = "".join(f"line {number}\n" for number in range(5000))
-        files = {"test_lib.py": DROP_THREE, "tests/data.txt": long, "tests/hidden.txt": "hidden\n",
+        files = {"test_lib.py": DROP_THREE, "tests/hidden.txt": "hidden\n",
                  "tests/converted.txt": "converted\n", "tests/說明.txt": "named\n",
                  "lib.py": "def f(): return 1  # same\n"}
         worktree = self.start("lost", files)
+        (worktree / "tests" / "data.txt").write_bytes(long.encode())
         git(worktree, "mv", "web/sum.test.js", "web/total.test.js")
-        write(worktree, {}, "move a test file")
+        write(worktree, {}, "add data and move a test file")
         self.push(worktree)
         plain = self.request()
         self.assertIn(long.replace("line", "+line"), plain.diff)
@@ -113,6 +131,14 @@ class ApprovalRequestTest(PlylineTest):
         attributes.write_text("tests/hidden.txt -diff\ntests/converted.txt diff=shown\n")
         self.assertEqual(risk.test_diff(self.git, git(self.main, "merge-base", self.beta, plain.head), plain.head),
                          plain.diff)
+
+    def test_the_diff_keeps_the_line_ends_of_a_file(self):
+        self.start_with_line_ends("\r\n")
+        for reader in (self.git, BackgroundGit(self.main, self.git.remote)):
+            with self.subTest(type(reader).__name__):
+                found = self.request(reader=reader)
+                self.assertEqual(found.tests.lost(), [("test_lib.py", "test_three")])
+                self.assertIn("\n-    def test_three(self):\r\n-        self.assertEqual(1, 1)\r\n-\r\n", found.diff)
 
     def test_carriage_returns_stay_in_the_diff_so_no_line_of_a_file_passes_for_one_of_the_diff(self):
         worktree = self.start("lost", {"test_lib.py": DROP_THREE})
