@@ -35,6 +35,14 @@ class Task(NamedTuple):
     changed: int  # the later of the record's and the head's time, which plyline list counts idle time from
     approval: Optional[Approval]
     record: Optional[str] = None  # the commit its record is at
+    # When the agent last gave the status, which other updates of the record leave as it is. None when nobody looked
+    said: Optional[int] = None
+
+
+class History(NamedTuple):
+    """What the versions of a task's record tell that the newest one alone doesn't"""
+    began: int  # when the task did
+    said: int  # when its status was last given
 
 
 class Held(NamedTuple):
@@ -94,16 +102,29 @@ def read_times(git: Git, shas) -> Dict[str, int]:
     return {sha: int(time) for sha, time in read_commits(git, shas, "%ct").items()}
 
 
-def read_starts(git: Git, records) -> Dict[str, int]:
-    """{record: when its task began}, in one git command. Each version of a record has the one before as its parent"""
-    out = git.run(*LOG, "--format=%H%x00%P%x00%ct", *records).stdout
-    versions = {sha: (parent, int(time)) for sha, parent, time in zip(*[iter(out.split("\0"))] * 3)}
+def read_histories(git: Git, records, known: Dict[str, History]):
+    """Adds the history of each record commit to known, in one git command for those it lacks. Each version of a
+    record has the one before as its parent"""
+    missing = {record for record in records if record not in known}
+    if not missing:
+        return
+    out = git.run(*LOG, "--format=%H%x00%P%x00%ct%x00%B", *missing).stdout
+    versions = {sha: (parent, int(time), message.strip())
+                for sha, parent, time, message in zip(*[iter(out.split("\0"))] * 4)}
+    for record in missing:
+        said = None
+        parent, time, message = versions[record]
+        while parent:
+            older, earlier, before = versions[parent]
+            # plyline status with the same text again is a new word of the agent, and changes nothing in the record
+            if said is None and (message == before or _status(message) != _status(before)):
+                said = time
+            parent, time, message = older, earlier, before
+        known[record] = History(time, time if said is None else said)
 
-    def start(sha):
-        while versions[sha][0]:
-            sha = versions[sha][0]
-        return versions[sha][1]
-    return {record: start(record) for record in records}
+
+def _status(message):
+    return Record.parse(message).fields.get("status")
 
 
 def read_notes(git: Git, refs, known) -> Dict[str, str]:

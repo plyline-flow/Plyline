@@ -4,13 +4,13 @@ Nothing here imports Textual. Whatever a read raises becomes a line to show, and
 import threading
 import time
 from dataclasses import dataclass, replace
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from .. import overview, wait_state
 from ..git import GitError
 from ..overview import Delivery, Overview
 from ..settings import Settings
-from ..wait_status import of_these_tasks, one_line
+from ..wait_status import one_line, with_history
 from .background_git import BackgroundGit
 from .board import Board, Event, branches, build, merge_events
 from .claude_source import ClaudeSource, Snapshot
@@ -55,6 +55,7 @@ class Feed:
         self._remote: Tuple[Optional[Overview], Optional[float], Optional[str]] = (None, None, None)
         self._folders = self._claude = None
         self._events: Tuple[Event, ...] = ()
+        self._histories: Dict[str, overview.History] = {}
         self._stopping, self._news = threading.Event(), threading.Event()
 
     def start(self):
@@ -99,8 +100,10 @@ class Feed:
             snapshot = self._agents(found)
             if found is None:
                 return
-            waits = of_these_tasks(self.git, found.tasks, wait_state.read(self._folders[0]))
-            made = build(found, read_at, waits, snapshot, self.clock(), self.settings.stale, self.settings.turn)
+            left = wait_state.read(self._folders[0])
+            tasks, waits = with_history(self.git, found.tasks, left, self._histories)
+            made = build(found._replace(tasks=tasks), read_at, waits, snapshot, self.clock(), self.settings.stale,
+                         self.settings.turn)
             self._events = merge_events(self._events, made.events)
         except Exception as error:  # noqa: BLE001 - as above
             self.look = replace(self.look, local_trouble=_why(error))

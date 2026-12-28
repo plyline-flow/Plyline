@@ -1,7 +1,7 @@
 """Whether what a plyline wait on this machine left is still true of its task, and what it says, for plyline list and
 plyline dashboard
 
-Only functions of what they are given: nothing here reads a file or the clock, and only of_these_tasks reads git, for
+Only functions of what they are given: nothing here reads a file or the clock, and only with_history reads git, for
 the caller to do first. Times are seconds since the epoch, durations are seconds. read_at is the time just before the
 remote was read, so that anything later may be missing from what was read."""
 import enum
@@ -10,7 +10,7 @@ from typing import Dict, List, Optional
 
 from . import wait_state
 from .git import Git
-from .overview import Held, Overview, Task, read_starts
+from .overview import Held, History, Overview, Task, read_histories
 
 # What plyline wait has the agent report after it ended with NEEDS_APPROVAL; agents add to it and vary the case
 APPROVAL_STATUS = "waiting: approval"
@@ -48,20 +48,26 @@ def duration(seconds) -> str:
     return f"{minutes}m" if minutes < 60 else f"{hours}h{minutes % 60:02d}m"
 
 
-def of_these_tasks(git: Git, tasks: List[Task], states: List[wait_state.State]) -> List[wait_state.State]:
-    """The states without those of an earlier task with the same name, which stay when another clone drops that one.
-    Asks git, for all at once, only about tasks whose record changed after the wait ended. A wait that runs counts: it
-    goes on with whichever task has the name"""
-    records = {task.branch: task.record for task in tasks if task.record}
-    recorded = {task.branch: task.recorded for task in tasks}
+def with_history(git: Git, tasks: List[Task], states: List[wait_state.State], known: Dict[str, History]):
+    """(the tasks, with the time those that ask for an approval did so, and the states without those of an earlier task
+    with the same name, which stay when another clone drops that one). A wait that runs counts: it goes on with
+    whichever task has the name.
+
+    Asks git, for all at once, only about tasks that ask and those whose record changed after their wait ended. known
+    keeps the answers, for whoever calls this again and again"""
+    records = {task.branch: task for task in tasks if task.record}
+    asking = [task for task in records.values() if _asks(task)]
     # git keeps whole seconds, rounded down, so a wait right after plyline start never looks older than its task
-    doubtful = [state for state in states
-                if not state.running and state.branch in records and state.since < recorded[state.branch]]
-    if not doubtful:
-        return states
-    starts = read_starts(git, {records[state.branch] for state in doubtful})
-    return [state for state in states
-            if state not in doubtful or state.since >= starts[records[state.branch]]]
+    doubtful = [state for state in states if not state.running and state.branch in records
+                and state.since < records[state.branch].recorded]
+    read_histories(git, [task.record for task in asking] + [records[state.branch].record for state in doubtful], known)
+    return ([task._replace(said=known[task.record].said) if task in asking else task for task in tasks],
+            [state for state in states
+             if state not in doubtful or state.since >= known[records[state.branch].record].began])
+
+
+def _asks(task: Task):
+    return task.status.strip().lower().startswith(APPROVAL_STATUS)
 
 
 def current_locks(overview: Overview, states, read_at) -> Dict[str, Held]:
@@ -106,12 +112,14 @@ def asked_since(task: Task, state: Optional[wait_state.State], held: Optional[He
     end that: only an approval, another wait or a check does"""
     approved = task.approval.time if task.approval else None
     ended = state is not None and state.code == NEEDS_APPROVAL and not state.running
+    asked = task.recorded if task.said is None else task.said
     # Agents also ask after a wait that ended for another reason. The record's time is in whole seconds
-    said = (task.status.strip().lower().startswith(APPROVAL_STATUS)
-            and (state is None or (not state.running and task.recorded >= int(state.since))))
-    if said and not _locked_since(task.branch, held, task.recorded):
-        got = approved is not None and approved > task.recorded
-        since = state.since if ended else task.recorded
+    said = _asks(task) and (state is None or (not state.running and asked >= int(state.since)))
+    if said and not _locked_since(task.branch, held, asked):
+        # Of an approval in the second the agent asked nobody can tell which came first, and one that is lacking had
+        # better show. But after a wait that ended with 10 the agent only repeats what that wait asked for
+        got = approved is not None and (approved >= asked if ended else approved > asked)
+        since = state.since if ended else asked
     elif ended and not is_over(state, held, read_at):
         # The approval's time is in whole seconds too
         got = approved is not None and approved >= int(state.since)

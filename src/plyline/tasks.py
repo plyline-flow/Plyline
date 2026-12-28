@@ -205,7 +205,9 @@ def list_tasks(git: Git, settings: Settings):
     notes = overview.read_notes(git, refs, known)
     # One that moved between the listing and the fetch is left out; the next list shows it
     found = [task for task in (overview.read_task(refs, known, notes, branch) for branch in branches) if task]
-    states = {state.branch: state for state in wait_status.of_these_tasks(git, found, list(states.values()))}
+    if states:
+        found, left = wait_status.with_history(git, found, list(states.values()), {})
+        states = {state.branch: state for state in left}
     held = wait_status.current_locks(
         overview.Overview(found, [], [overview.read_lock(git, refs, known, notes, base) for base in locked], []),
         states, read_at) if states else {}
