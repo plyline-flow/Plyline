@@ -38,6 +38,7 @@ TELL = "tell the person who gave you the task"
 # What the agent does when --head names another commit than the worktree or the branch is at
 OTHER_COMMIT = [f"Next: stop and {TELL} both commits. Run plyline wait --head only with the commit they then release."]
 GONE = [f"Next: unless this was your own doing, {TELL} what is gone, and stop."]
+REPLACED = [f"Next: {TELL} that, and stop. Leave the branch and the record of the other task alone."]
 
 
 def merge_message(branch, base, record: Optional[Record], vetted: Vetted, checks):
@@ -64,6 +65,7 @@ class Waiter:
         self.head_ref = f"refs/heads/{self.branch}"
         self.work_ref = f"{WORK}{self.branch}"
         self.approval_ref = f"{APPROVALS}{self.branch}"
+        self.began: Optional[str] = None  # the task's record, as a commit, when this wait began
         self.vetted: Optional[Vetted] = None
         self.unchecked = False  # whether the merge ran without a check, which the agent then tells the person
         self.end = None  # when it has waited for its turn long enough, on the monotonic clock
@@ -125,6 +127,7 @@ class Waiter:
         went by"""
         began = listed = None
         while self.is_there(refs):
+            self.require_pinned(refs.get(self.head_ref))
             try:
                 self.vet(refs)
                 break
@@ -132,20 +135,21 @@ class Waiter:
                 if not self.for_approval:
                     raise
                 began = began or time.monotonic()
-                self.state.enter(APPROVAL, lacking.message, lacking.approved_sha)
                 if lacking.digest != listed:
                     listed = lacking.digest
                     print(f"{lacking.message}\nWaiting for that approval; {self.branch} merges once it is there")
-                refs = self.next_change(lock, refs)
+                refs = self.next_change(lock, refs, lacking)
         if began:
             self.end += time.monotonic() - began
         return refs
 
-    def next_change(self, lock: Lock, refs):
+    def next_change(self, lock: Lock, refs, lacking: Unapproved):
         """The refs once one that decides whether the task may merge is no longer as given"""
         # Relative, so that a worktree removed and made again under the same name doesn't pass for the one this runs in
         marker = os.path.join(self.git.out("rev-parse", "--show-cdup"), ".git")
         while True:
+            # Again after each look, since another wait of this task may have kept the state until it ended
+            self.state.enter(APPROVAL, lacking.message, lacking.approved_sha)
             time.sleep(max(SHORTEST, self.settings.every))
             if not os.path.exists(marker):
                 raise Stop(FAILED, f"the worktree of {self.branch} is gone, so this wait can't go on", GONE)
@@ -154,15 +158,23 @@ class Waiter:
                 now = self.look(lock)
                 if self.vetted_by(now) == self.vetted_by(refs):
                     continue
-                self.require_pinned(now.get(self.head_ref))
                 self.git.fetch(*self.vetted_by(now))
                 if all(self.git.has(sha) for sha in self.vetted_by(now).values()):
                     return now
 
     def is_there(self, refs):
-        """Whether the task still has its branch and record. Only a wait that may stay for long asks: any other finds
-        out once it has the lock"""
-        return not self.for_approval or (self.head_ref in refs and self.work_ref in refs)
+        """Whether the task this wait began with still has its branch and record. That they are gone matters only to a
+        wait that may stay for long: any other finds out once it has the lock"""
+        return not self.is_replaced(refs) and (
+            not self.for_approval or (self.head_ref in refs and self.work_ref in refs))
+
+    def is_replaced(self, refs):
+        """Whether another task has the name now. Each update of a record has the one before as its parent, and only
+        plyline start makes one without"""
+        record = refs.get(self.work_ref)
+        # One that couldn't be fetched tells nothing, and nothing merges without reading it
+        return (record not in (None, self.began) and self.git.has(record)
+                and not self.git.is_ancestor(self.began, record))
 
     def wait(self):
         if not self.settings.checks:
@@ -207,7 +219,6 @@ class Waiter:
                     raise
                 time.sleep(self.settings.every)
                 continue
-            self.require_pinned(refs.get(self.head_ref))
             refs = self.approved(lock, refs)
             if not self.is_there(refs):
                 return self.over(refs)
@@ -234,6 +245,7 @@ class Waiter:
         self.state.head, self.state.task_gone = refs.get(self.head_ref), self.work_ref not in refs
         if self.work_ref in refs:
             self.git.fetch(self.work_ref)
+            self.began = refs[self.work_ref]
             base = self.record(refs).fields.get("base")
             if not base:
                 raise Stop(8, f"the record of {self.branch} names no integration branch")
@@ -295,6 +307,8 @@ class Waiter:
     def attempt(self, lock: Lock):
         """One try while holding the lock: an exit code, or None to queue again"""
         refs = self.read(lock)
+        if self.is_replaced(refs):
+            return self.over(refs)
         base_sha, head = refs[self.base_ref], refs.get(self.head_ref)
         if head is None:
             return self.gone(base_sha)
@@ -354,11 +368,17 @@ class Waiter:
         return landed
 
     def over(self, refs):
-        """The branch or the record went away: fine if another wait merged the task"""
+        """The task went away, or another one has its name: fine if another wait merged it before"""
+        replaced = self.is_replaced(refs)
+        # How this wait ends says nothing about the other task, which the state would show under the same name
+        self.state.task_gone = self.state.task_gone or replaced
         # With no remote, a branch deleted by hand leaves the worktree without a commit
-        if (self.head_ref not in refs and self.git.ok("rev-parse", "--verify", "-q", "HEAD")
+        if ((replaced or self.head_ref not in refs) and self.git.ok("rev-parse", "--verify", "-q", "HEAD")
                 and self.landed_elsewhere(refs[self.base_ref])):
             return 0
+        if replaced:
+            raise Stop(FAILED, f"{self.branch} was dropped, and another task has its name now: this wait merged"
+                               " nothing", REPLACED)
         if self.head_ref not in refs and self.work_ref not in refs:
             raise Stop(FAILED, f"{self.branch} was dropped: its branch and its record are gone from {self.git.remote}",
                        GONE)
@@ -437,8 +457,8 @@ def approval_steps(named):
             " skipped. Then run this in the background, and stop until it ends or they answer. It merges the task once"
             " their approval is recorded:",
             f"  {command(named, for_approval=True)}",
-            "If they say no, end that command before you change the task: it merges whatever the branch holds as soon as"
-            " nothing there needs an approval.",
+            "If they say no, end that command before you change the task: it merges whatever the branch holds as soon"
+            " as nothing there needs an approval.",
             "If you can't run it in the background, stop until they answer, and run it once they approved."]
 
 

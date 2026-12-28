@@ -128,7 +128,7 @@ class Reporter:
     """Keeps the state of one wait while its with block runs; how the block ends becomes how the wait ended.
 
     When two waits run for one task, the file stays with the first one until that ends. The second takes it over at its
-    next enter(), which the loop that waits for the lock calls on every look at the remote."""
+    next enter(), which the loops that wait for the lock and for an approval call on every look at the remote."""
 
     def __init__(self, git: Git, branch):
         self.git, self.branch = git, branch

@@ -89,7 +89,8 @@ While it stays:
 - `plyline list` and `plyline dashboard` keep showing that the task needs an approval, also when the command was stopped or killed. After the approval, a stopped one has to be run again.
 - It looks at the remote every `plyline.every` seconds, at least half a second apart, and keeps trying for as long as the remote is out of reach.
 - It goes by what the task's branch holds now. When a new commit changes the tests again, an approval of the earlier changes doesn't count, and the command ends with 11 until the new changes have a reason. A commit that leaves nothing to approve merges without one, so an agent whose changes you turned down ends the command before it reworks them.
-- It ends with 8 and says why when the task was dropped, or when its branch, record or worktree is gone. When another `wait` merged the task meanwhile, it ends with 0.
+- It keeps the settings it started with, `plyline.check` among them; a change applies once the command is run again.
+- It ends with 8 and says why when the task was dropped, even if another task has its name by then, or when its branch, record or worktree is gone. When another `wait` merged the task meanwhile, it ends with 0.
 
 A missing reason ends it with 11 at once, as without the option.
 

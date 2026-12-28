@@ -56,6 +56,34 @@ class ForApprovalCase(ListCase):
         self.assertIsNone(wait.poll())
         self.assertAsks()
 
+    def reason_for(self, worktree, head):
+        """The digests of the reason and of the approval this commit needs"""
+        here = Git(worktree)
+        found = risk.review(here, git(worktree, "merge-base", self.beta, head), head, risk.RISK_PATHS,
+                            settings.load(here).commands)
+        return found.reason_digest, found.approval_digest
+
+    def commit_aside(self, worktree, files):
+        """A commit on top of the task's that its branch doesn't hold yet"""
+        git(worktree, "switch", "-q", "--detach")
+        sha = write(worktree, files, "not on the branch yet")
+        git(worktree, "switch", "-q", "fewer")
+        return sha
+
+    def move(self, worktree, head, reason, approval):
+        """The task's branch, the reason on its record and its approval change in one moment, so that no look of the
+        wait finds only some of them changed"""
+        here = Git(worktree, "." if self.SELF else "origin")
+        here.fetch("refs/plyline/work/fewer")
+        record = here.note(f"Task fewer\n\nscope: scope of fewer\nbase: {BASE}\nstatus: started\n"
+                           f"risk: {reason} the others cover it", parent=self.sha("refs/plyline/work/fewer"))
+        moved = {"refs/heads/fewer": head, "refs/plyline/work/fewer": record, "refs/plyline/approved/fewer": approval}
+        if not self.SELF:
+            git(worktree, "push", "-q", "-f", "origin",
+                *(f"{sha}:refs/kept/{n}" for n, sha in enumerate(filter(None, moved.values()))))
+        lines = [f"update {ref} {sha}\n" if sha else f"delete {ref}\n" for ref, sha in moved.items()]
+        subprocess.run(["git", "update-ref", "--stdin"], cwd=self.store, check=True, input="".join(lines).encode())
+
     def base_sha(self):
         return self.sha(f"refs/heads/{BASE}")
 
@@ -188,22 +216,11 @@ class ForApprovalTest(ForApprovalCase):
         """All in one moment, so that no look sees the reason missing"""
         seeded = self.base_sha()
         worktree, wait, digest = self.staying()
-        began, before = self.states()["fewer"].since, git(worktree, "rev-parse", "HEAD")
-        git(worktree, "switch", "-q", "--detach")
-        later = write(worktree, FEWER_STILL, "fewer still")
-        self.assertNotEqual(later, before)
-        here = Git(worktree)
-        found = risk.review(here, git(worktree, "merge-base", self.beta, later), later, risk.RISK_PATHS,
-                            settings.load(here).commands)
-        record = here.note(f"Task fewer\n\nscope: scope of fewer\nbase: {BASE}\nstatus: started\n"
-                           f"risk: {found.reason_digest} the others cover it", parent=self.record(worktree))
-        given = here.note(f"approved {digest}")
-        moved = {"refs/heads/fewer": later, "refs/plyline/work/fewer": record, "refs/plyline/approved/fewer": given}
-        if not self.SELF:
-            git(worktree, "push", "-q", "origin", *(f"{sha}:refs/kept/{n}" for n, sha in enumerate(moved.values())))
-        subprocess.run(["git", "update-ref", "--stdin"], cwd=self.store, check=True,
-                       input="".join(f"update {ref} {sha}\n" for ref, sha in moved.items()).encode())
-        git(worktree, "switch", "-q", "fewer")
+        began = self.states()["fewer"].since
+        later = self.commit_aside(worktree, FEWER_STILL)
+        reason, approval = self.reason_for(worktree, later)
+        given = Git(worktree).note(f"approved {digest}")
+        self.move(worktree, later, reason, given)
         self.until(lambda: self.states()["fewer"].refused == given, "the wait never turned the approval down")
         state = self.states()["fewer"]
         self.assertEqual((state.phase, state.since, state.head), (wait_state.APPROVAL, began, later))
@@ -212,15 +229,64 @@ class ForApprovalTest(ForApprovalCase):
         self.assertEqual(self.base_sha(), seeded)
         if not self.SELF:
             git(worktree, "merge", "-q", "--ff-only", later)
-        self.approved(worktree, found.approval_digest)
+        self.approved(worktree, approval)
         out = self.ended(wait, 0, f"fewer merged into {BASE}")
         # What there is to approve changed, so it was listed again
         self.assertEqual(out.count("Tests removed:"), 2, out)
 
-    def record(self, worktree):
-        sha = self.sha("refs/plyline/work/fewer")
-        Git(worktree, "." if self.SELF else "origin").fetch("refs/plyline/work/fewer")
-        return sha
+    def test_a_commit_that_loses_tests_just_as_the_lock_is_taken_doesnt_merge(self):
+        seeded = self.base_sha()
+        worktree, wait, digest = self.staying()
+        later = self.commit_aside(worktree, FEWER_STILL)
+        if not self.SELF:
+            git(worktree, "push", "-q", "origin", f"{later}:refs/kept/later")
+        hook = self.store / ("hooks" if self.store == self.remote else ".git/hooks") / "post-receive"
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_bytes('#!/bin/sh\nwhile read old new ref; do\n  case "$ref" in refs/plyline/lock/*)\n'
+                         f'    git update-ref refs/heads/fewer {later} ;;\n  esac\ndone\n'.encode())
+        hook.chmod(0o755)
+        self.approved(worktree, digest)
+        self.ended(wait, 11, "sum.test.js")
+        self.assertEqual(self.base_sha(), seeded)
+        self.assertEqual(self.refs("refs/plyline/lock/"), {})
+
+    def test_a_commit_the_branch_goes_back_to_needs_the_approval_that_is_gone_by_then(self):
+        worktree, digest = self.lacks_approval()
+        first = git(worktree, "rev-parse", "HEAD")
+        later = self.commit_aside(worktree, FEWER_STILL)
+        self.approved(worktree, digest)
+        with LockHolder(self.store):
+            wait = self.background(worktree, "--for-approval")
+            self.until_phase("fewer", wait_state.WAITING)
+            self.move(worktree, later, self.reason_for(worktree, later)[0], self.sha("refs/plyline/approved/fewer"))
+            self.until_phase("fewer", wait_state.APPROVAL)
+            self.move(worktree, first, self.reason_for(worktree, first)[0], None)
+            self.until(lambda: self.states()["fewer"].head == first, "the wait never saw the branch go back")
+            state = self.states()["fewer"]
+            self.assertEqual((state.phase, state.refused), (wait_state.APPROVAL, None))
+        self.assertStillStays(wait)
+        self.approved(worktree, digest)
+        self.ended(wait, 0, f"fewer merged into {BASE}")
+
+    def test_it_pauses_between_looks_also_when_the_setting_asks_for_none(self):
+        git(self.main, "config", "plyline.every", "0")
+        worktree, _ = self.lacks_approval()
+        trace = self.tmp / "trace"
+        command, environ = plyline_command("wait", "--for-approval")
+        with open(self.tmp / "out", "wb") as out:
+            wait = subprocess.Popen(command, cwd=worktree, env={**environ, "GIT_TRACE": str(trace)}, stdout=out,
+                                    stderr=subprocess.STDOUT)
+            self.addCleanup(lambda: (wait.kill(), wait.wait()))
+            self.until_phase("fewer", wait_state.APPROVAL)
+            began, looks = time.monotonic(), trace.read_bytes().count(b"built-in: git ls-remote ")
+            time.sleep(SOME_LOOKS)
+            looks = trace.read_bytes().count(b"built-in: git ls-remote ") - looks
+            most = (time.monotonic() - began) / 0.5 + 1
+            # A killed wait could leave a git behind that still writes the trace while the folder is removed
+            self.assertExit(self.plyline(worktree, "drop"), 0)
+            wait.wait(timeout=LONG)
+        self.assertLessEqual(looks, most)
+        self.assertGreater(looks, 0)
 
 
 class TaskGoneTest(ForApprovalCase):
@@ -327,6 +393,20 @@ class InterruptedTest(ForApprovalCase):
         self.assertAsks()
         self.approved(worktree, digest)
         self.ended(again, 0, f"fewer merged into {BASE}")
+
+    def test_a_second_wait_takes_over_what_shows_once_the_first_is_killed(self):
+        worktree, first, digest = self.staying()
+        pid = self.states()["fewer"].pid
+        git(self.main, "config", "plyline.every", "3")
+        second = self.background(worktree, "--for-approval")
+        self.assertIn("removes more tests", second.stdout.readline())
+        first.kill()
+        first.wait()
+        state = self.until_phase("fewer", wait_state.APPROVAL, other_than=pid)
+        self.assertTrue(state.running)
+        self.approved(worktree, digest)
+        self.assertIs(self.on_dashboard("fewer").stage, Stage.QUEUED)
+        self.ended(second, 0, f"fewer merged into {BASE}")
 
     def test_an_approval_the_wait_hasnt_seen_yet_shows_as_queued(self):
         worktree, digest = self.lacks_approval()
