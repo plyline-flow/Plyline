@@ -1,5 +1,6 @@
 """Running git, and the few remote operations everything else is built from"""
 import enum
+import functools
 import os
 import re
 import subprocess
@@ -149,6 +150,11 @@ class Git:
 
     def config_all(self, key):
         return self.run("config", "--get-all", key, check=False).stdout.splitlines()
+
+    @functools.cached_property
+    def up_to_root(self):
+        """The way from the folder git runs in to the root of the worktree: ../ for each step, or nothing"""
+        return self.out("rev-parse", "--show-cdup")
 
     def common_dir(self):
         """The repo's .git, shared by all its worktrees"""
