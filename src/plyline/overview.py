@@ -34,6 +34,7 @@ class Task(NamedTuple):
     head: Optional[str]  # None when the branch is gone from the remote
     changed: int  # the later of the record's and the head's time, which plyline list counts idle time from
     approval: Optional[Approval]
+    record: Optional[str] = None  # the commit its record is at
 
 
 class Held(NamedTuple):
@@ -93,6 +94,18 @@ def read_times(git: Git, shas) -> Dict[str, int]:
     return {sha: int(time) for sha, time in read_commits(git, shas, "%ct").items()}
 
 
+def read_starts(git: Git, records) -> Dict[str, int]:
+    """{record: when its task began}, in one git command. Each version of a record has the one before as its parent"""
+    out = git.run(*LOG, "--format=%H%x00%P%x00%ct", *records).stdout
+    versions = {sha: (parent, int(time)) for sha, parent, time in zip(*[iter(out.split("\0"))] * 3)}
+
+    def start(sha):
+        while versions[sha][0]:
+            sha = versions[sha][0]
+        return versions[sha][1]
+    return {record: start(record) for record in records}
+
+
 def read_notes(git: Git, refs, known) -> Dict[str, str]:
     """The messages of the task records and locks. Only plyline writes those; a message a person wrote may hold bytes
     this system can't decode, which would end the whole read, so no other commit's message is read here"""
@@ -130,7 +143,7 @@ def read_task(refs, known, notes, branch) -> Optional[Task]:
     approval = refs.get(f"{APPROVALS}{branch}")
     return Task(branch, record.fields.get("base"), record.title, record.fields.get("scope", ""),
                 record.fields.get("status", ""), known[sha], head, changed,
-                Approval(approval, known.get(approval)) if approval else None)
+                Approval(approval, known.get(approval)) if approval else None, sha)
 
 
 def lock_holder(refs, notes, base) -> Optional[str]:

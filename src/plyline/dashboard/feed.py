@@ -10,10 +10,10 @@ from .. import overview, wait_state
 from ..git import GitError
 from ..overview import Delivery, Overview
 from ..settings import Settings
+from ..wait_status import of_these_tasks, one_line
 from .background_git import BackgroundGit
 from .board import Board, Event, branches, build, merge_events
 from .claude_source import ClaudeSource, Snapshot
-from .transcript import one_line
 
 LOCAL_EVERY = 2
 # plyline.every may be 0, and git would then run without a pause
@@ -99,7 +99,7 @@ class Feed:
             snapshot = self._agents(found)
             if found is None:
                 return
-            waits = wait_state.read(self._folders[0])
+            waits = of_these_tasks(self.git, found.tasks, wait_state.read(self._folders[0]))
             made = build(found, read_at, waits, snapshot, self.clock(), self.settings.stale, self.settings.turn)
             self._events = merge_events(self._events, made.events)
         except Exception as error:  # noqa: BLE001 - as above

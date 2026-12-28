@@ -1,7 +1,8 @@
 """How the dashboard names and colors things, the same on every page"""
 import time
 
-from .board import Board, EventKind, Stage, Step, TaskRow, duration
+from ..wait_status import duration
+from .board import Board, EventKind, Stage, Step, TaskRow
 from .claude_source import Agent, State
 from .drawing import BLUE, DIM, GREEN, PINK, RED, TEXT, YELLOW, bold, cell
 

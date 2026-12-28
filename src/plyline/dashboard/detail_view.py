@@ -1,7 +1,8 @@
 """The page about one task or agent. It has no frame around it, so that a path can be copied as it stands"""
 from typing import List, Optional, Sequence, Union
 
-from .board import Board, DoneRow, Event, Step, Steps, TaskRow, duration
+from ..wait_status import duration
+from .board import Board, DoneRow, Event, Step, Steps, TaskRow
 from .claude_source import Agent
 from .drawing import BLUE, DIM, FRAME, GREEN, TEXT, YELLOW, Line, bold, cell, cut, ends, fill, length, wrap
 from .words import (AGENTS, STAGES, STEPS, agent_key, agent_name, agent_note, agent_time, clock, event_line, name)

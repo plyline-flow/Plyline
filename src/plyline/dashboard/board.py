@@ -10,9 +10,10 @@ from typing import Dict, List, Optional, Tuple
 
 from .. import wait_state
 from ..overview import Base, Delivery, Held, Merge, Overview, Task
+from ..wait_status import (APPROVAL_STATUS, NEEDS_APPROVAL, Failure, asked_since, current_locks, duration, failure_of,
+                           has_failed, is_over, is_queued, one_line, short_reason)
 from .claude_source import Agent, Snapshot
 from .claude_source import State as AgentState
-from .transcript import one_line
 
 # How long an agent that ended, or that nobody can tell about, still shows when it belongs to no task
 JUST_ENDED = 10 * 60
@@ -26,11 +27,8 @@ KEEP_EVENTS = 200
 TASK, MERGE = "task:", "merge:"
 # A guess from the description, the only thing that tells a reviewer apart. Not "preview"
 REVIEW_WORDS = re.compile(r"(?<![a-z])(?:review|audit)|審查|檢視", re.IGNORECASE)
-# What plyline wait has the agent report after it ended with NEEDS_APPROVAL; agents add to it and vary the case
-APPROVAL_STATUS = "waiting: approval"
 # The status plyline start gives a task, which says nothing the stage doesn't
 FIRST_STATUS = "started"
-NEEDS_APPROVAL = 10
 
 
 class Stage(enum.Enum):
@@ -43,15 +41,6 @@ class Stage(enum.Enum):
     REVIEW = "review"
     CODING = "coding"
     IDLE = "idle"
-
-
-class Failure(enum.Enum):
-    CHECK = "check failed"
-    CONFLICT = "conflict"
-    TIMEOUT = "timed out"
-    REASON = "needs a reason"
-    INTERRUPTED = "interrupted"
-    OTHER = "failed"
 
 
 class Step(enum.Enum):
@@ -199,8 +188,8 @@ def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: 
     for agent in snapshot.agents:
         owned.setdefault(owners[agent.id], []).append(agent)
 
-    locks = _locks(overview, states, read_at)
-    queued = [task for task in overview.tasks if _is_queued(task, states.get(task.branch), locks.get(task.base))]
+    locks = current_locks(overview, states, read_at)
+    queued = [task for task in overview.tasks if is_queued(task, states.get(task.branch), locks.get(task.base))]
     rows = [_task_row(task, states.get(task.branch), locks.get(task.base), owned.get(_task_key(task.branch), []),
                       [other for other in queued if other.base == task.base], snapshot.problem, read_at, now, stale)
             for task in overview.tasks]
@@ -255,16 +244,6 @@ def merge_events(old, new, keep=KEEP_EVENTS) -> Tuple[Event, ...]:
     return tuple(ordered[max(0, len(ordered) - keep):])
 
 
-def duration(seconds) -> str:
-    seconds = max(0, int(seconds))
-    if seconds < 60:
-        return f"{seconds}s"
-    minutes, hours = seconds // 60, seconds // 3600
-    if hours >= 48:
-        return f"{hours // 24}d"
-    return f"{minutes}m" if minutes < 60 else f"{hours}h{minutes % 60:02d}m"
-
-
 def _task_key(branch):
     return f"{TASK}{branch}"
 
@@ -275,19 +254,6 @@ def _merge_key(merge: Merge):
 
 def _clean(text):
     return None if text is None else one_line(text)
-
-
-def _locks(overview: Overview, states, read_at) -> Dict[str, Held]:
-    """The locks in git, or this machine's checks where those know better: git showed no lock, or none it could read,
-    or the check began after git was read. Of several checks only the newest can have the lock"""
-    locks = {held.base: held for held in overview.locks}
-    told = {held.base for held in overview.locks if held.holder is not None}
-    checks = [(states[task.branch], task) for task in overview.tasks if task.base and task.branch in states]
-    for state, task in sorted(checks, key=lambda check: check[0].since):
-        if (state.running and state.phase == wait_state.CHECKING
-                and (task.base not in told or state.since > read_at)):
-            locks[task.base] = Held(task.base, task.branch, state.since, None)
-    return locks
 
 
 def _merges(overview: Overview) -> List[Merge]:
@@ -339,74 +305,6 @@ def _newest(agents: List[Agent]) -> Optional[Agent]:
     return max(agents, key=lambda agent: (agent.last_active or 0, agent.id), default=None)
 
 
-def _is_queued(task: Task, state: Optional[wait_state.State], held: Optional[Held]):
-    if state is None or not state.running:
-        return False
-    if held is None or held.holder != task.branch:
-        # Also when the file says it checks but git says another task has the lock: it lost that
-        return True
-    # A lock older than the wait is the one a killed wait of the same task left
-    return state.phase == wait_state.WAITING and held.acquired is not None and state.since > held.acquired
-
-
-def _locked_since(branch, held: Optional[Held], time):
-    """Whether the branch got the lock at that time or later, so that what was known about it before is over. Only the
-    lock tells when another machine waits, or a plyline that writes no state"""
-    return bool(held and held.holder == branch and held.acquired is not None and held.acquired >= time)
-
-
-def _is_over(state: wait_state.State, held: Optional[Held], read_at):
-    """Whether the task got the lock again after the wait ended"""
-    # The lock's time is in whole seconds. One from the second the wait ended in is a new one, as a wait that ends
-    # gives its own back, unless it was killed or git was read before that
-    gave_back = state.phase == wait_state.ENDED and state.since <= read_at
-    return _locked_since(state.branch, held, int(state.since) if gave_back else state.since)
-
-
-def _asked(task: Task, state: Optional[wait_state.State], held: Optional[Held], read_at):
-    """(since when the task waits for a person's approval, or None, and whether it got one). A new commit doesn't
-    end that: only an approval, another wait or a check does"""
-    approved = task.approval.time if task.approval else None
-    ended = state is not None and state.code == NEEDS_APPROVAL and not state.running
-    # Agents also ask after a wait that ended for another reason. The record's time is in whole seconds
-    said = (task.status.strip().lower().startswith(APPROVAL_STATUS)
-            and (state is None or (not state.running and task.recorded >= int(state.since))))
-    if said and not _locked_since(task.branch, held, task.recorded):
-        got = approved is not None and approved > task.recorded
-        since = state.since if ended else task.recorded
-    elif ended and not _is_over(state, held, read_at):
-        # The approval's time is in whole seconds too
-        got = approved is not None and approved >= int(state.since)
-        since = state.since
-    else:
-        return None, False
-    return (None, True) if got else (since, False)
-
-
-# How a wait's exit codes read, and the step that didn't get through. A conflict comes up when the check would begin
-FAILURES = {2: (Failure.CHECK, "check"), 4: (Failure.TIMEOUT, "lock"), 5: (Failure.CONFLICT, "check"),
-            11: (Failure.REASON, "lock")}
-
-
-def _failure(state: wait_state.State):
-    """(what kind, why, the step it failed at if that can be told) of a wait that ended without merging"""
-    if state.phase != wait_state.ENDED:
-        checking = state.phase == wait_state.CHECKING
-        doing = "during the check" if checking else "while waiting for the lock"
-        return Failure.INTERRUPTED, f"plyline wait was killed {doing}", "check" if checking else "lock"
-    stopped = state.code is not None and state.code > 128
-    kind, step = FAILURES.get(state.code, (Failure.INTERRUPTED if stopped else Failure.OTHER, None))
-    return kind, one_line(state.reason) or f"plyline wait ended with {state.code}", step
-
-
-def _failed(task: Task, state: Optional[wait_state.State], held: Optional[Held], read_at):
-    """Whether the last wait failed and nothing happened since. A new commit makes that old news, unless the wait
-    ended after the remote was read and knows the newer commit itself"""
-    return (state is not None and not state.running and state.code != NEEDS_APPROVAL
-            and not _is_over(state, held, read_at)
-            and (state.head in (None, task.head) or state.since > read_at))
-
-
 def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queued: List[Task], problem, read_at, now,
               stale) -> TaskRow:
     at_work = [agent for agent in agents if _works(agent, now)]
@@ -414,15 +312,15 @@ def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queu
     active = max([task.changed, *(agent.last_active for agent in agents if agent.last_active is not None)])
     failure = reason = failed_at = log = None
     since: Optional[float] = active
-    asked, approved = _asked(task, state, held, read_at)
+    asked, approved = asked_since(task, state, held, read_at)
     if asked is not None:
         stage, since = Stage.APPROVAL, asked
         said = state.reason if state and state.code == NEEDS_APPROVAL else task.status
         reason = one_line(said)
         if reason.lower() in ("", APPROVAL_STATUS):
             reason = "needs your approval"
-    elif _failed(task, state, held, read_at):
-        failure, reason, failed_at = _failure(state)
+    elif has_failed(task, state, held, read_at):
+        failure, reason, failed_at = failure_of(state)
         stage, since, log = Stage.FAILED, state.since, _clean(state.log)
     elif task in queued:
         stage, since = Stage.QUEUED, state.since
@@ -438,7 +336,7 @@ def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queu
     lead = _newest((reviewers if stage is Stage.REVIEW else at_work) or agents)
     known = any(agent.state is AgentState.RUNNING for agent in agents)
     if stage is Stage.APPROVAL:
-        note = f"{_short(task, reason)}; waited {duration(now - since)}"
+        note = f"{short_reason(task, reason)}; waited {duration(now - since)}"
     elif stage is Stage.FAILED:
         note = _failed_note(task, state, reason, lead if at_work else None, now)
     elif stage is Stage.QUEUED:
@@ -463,12 +361,6 @@ def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queu
         steps=_steps(stage, failed_at, agents, problem is None, now))
 
 
-def _short(task: Task, reason):
-    """The reason without what the row says anyway: its branch and, of an approval, that a person has to give it"""
-    text = reason[len(task.branch) + 1:] if reason.startswith(f"{task.branch} ") else reason
-    return text.partition(", so a person approves")[0].rstrip(" .:;") or reason
-
-
 def _doing(agent: Agent):
     return agent.action or f"{agent.kind or 'an agent'} is at work"
 
@@ -476,7 +368,7 @@ def _doing(agent: Agent):
 def _failed_note(task: Task, state: wait_state.State, reason, worker: Optional[Agent], now):
     ago = f"{duration(now - state.since)} ago"
     if state.phase == wait_state.ENDED:
-        note = f"{_short(task, reason)}; {ago}"
+        note = f"{short_reason(task, reason)}; {ago}"
     else:
         # Nobody saw when it was killed
         note = f"{reason}, {'which began' if state.phase == wait_state.CHECKING else 'since'} {ago}"
@@ -610,7 +502,7 @@ def _unread_approvals(overview: Overview, states, locks, read_at):
     for branch in overview.unread:
         state = states.get(branch)
         if (state and not state.running and state.code == NEEDS_APPROVAL
-                and not _is_over(state, locks.get(state.base), read_at)):
+                and not is_over(state, locks.get(state.base), read_at)):
             yield _approval(_task_key(branch), one_line(branch), _clean(state.base), one_line(branch),
                             one_line(state.reason) or "needs your approval")
 
@@ -651,7 +543,7 @@ def _lock_events(overview: Overview):
 
 def _wait_event(state: wait_state.State) -> Event:
     """A killed wait has the time its last phase began, since nobody saw when it was killed"""
-    reason = _failure(state)[1]
+    reason = failure_of(state)[1]
     return Event(f"wait:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.WAIT_ENDED,
                  _task_key(state.branch), one_line(state.branch), None, f"wait ended: {reason}")
 

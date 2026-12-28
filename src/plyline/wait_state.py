@@ -1,5 +1,5 @@
 """What plyline wait is doing for each task on this machine, one JSON file per task under .git/plyline/waits/, for
-plyline dashboard to show.
+plyline list and plyline dashboard to show.
 
 A side note only: nothing plyline does depends on these files, so a wait that can't write them goes on without. Whether
 a task merged and who holds the lock is in the refs. A wait that merges its task removes the file, and so do plyline
@@ -13,6 +13,7 @@ process may have it by then, and Windows has no signal 0 to ask with.
 import contextlib
 import hashlib
 import json
+import math
 import os
 import signal
 import sys
@@ -205,23 +206,36 @@ def _load(path):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         state = State(**{name: data[name] for name in TYPES})
-    except (OSError, ValueError, KeyError, TypeError):
+        # JSON as Python reads it can hold NaN, infinity and numbers no time can be told from
+        if not math.isfinite(state.since):
+            return None
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return None
     fits = all(isinstance(getattr(state, name), kind) for name, kind in TYPES.items())
     return state if fits and state.phase in PHASES else None
 
 
-def _is_locked(path):
+def _is_locked(path) -> Optional[bool]:
+    """Whether a wait has the lock, or None when that can't be told"""
     try:
         # Over NFS only a file opened for writing can be locked; nothing is written
-        handle = open(path, "r+b")
-    except OSError:
+        handle, may_write = open(path, "r+b"), True
+    except FileNotFoundError:
         return False
+    except OSError:
+        # Whoever may only read the repo can still try the lock on most file systems
+        try:
+            handle, may_write = open(path, "rb"), False
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return None
     with handle:
         try:
             gates.lock_file(handle)
-        except OSError:
-            return True
+        except OSError as error:
+            # What says that another process has it; with a file opened for reading it can also be NFS that refuses
+            return True if may_write or isinstance(error, (BlockingIOError, PermissionError)) else None
     return False
 
 
@@ -232,14 +246,18 @@ def _look(files: _Files):
         # A wait that ended or took over between the two reads would otherwise look killed
         again = _load(files.state)
         if again == state:
-            return state._replace(running=locked and state.phase != ENDED)
+            if state.phase == ENDED:
+                return state
+            # A guess would call a wait that runs killed
+            return None if locked is None else state._replace(running=locked)
         state = again
     return None
 
 
 def read(common_dir) -> List[State]:
     """The states waits on this machine left, by branch; the caller leaves out those whose task has no record any more.
-    Changes no file, and passes over those it can't read. common_dir is the repo's .git, as Git.common_dir() gives it"""
+    Changes no file, and passes over those it can't read and those of a wait that may or may not still run. common_dir
+    is the repo's .git, as Git.common_dir() gives it"""
     try:
         names = [path.stem for path in (Path(common_dir) / "plyline" / "waits").glob("*.json")]
     except OSError:

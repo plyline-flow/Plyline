@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from datetime import datetime
 
+from ..wait_status import one_line
 from .places import folders_used
 
 ACTION_WIDTH = 80
@@ -13,8 +14,6 @@ ACTION_WIDTH = 80
 _INTERRUPTIONS = ("[Request interrupted by user]", "[Request interrupted by user for tool use]")
 # T6 or T15b. The numbers of acceptance criteria and use cases, AC1 and UC1, don't match: they aren't tasks
 _TASK_NUMBER = re.compile(r"(?<![A-Za-z0-9-])[A-Z]\d+[a-z]?(?![A-Za-z0-9])")
-# Escape sequences go as a whole; dropping only the escape character would leave "[31m" behind
-_ESCAPE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?|\x1b[ -/]*[0-~]?")
 
 # One command that only prepares for the next, or a variable set in front of one. No text matches in two ways, so a long
 # command is never read over and over
@@ -23,16 +22,6 @@ _PREPARING = re.compile(rf"""\s*(?:
     (?:cd|ulimit|export|set|shopt)(?![^\s;&]) (?:{_QUOTED}|[^"'`\\;&|()\n])* (?:&&|;|\n|\Z)
     | [A-Za-z_][A-Za-z0-9_]*= (?:{_QUOTED}|[^"'`\\;&|()\s])* [ \t]*
       (?:&&|;|\n|\Z|(?<=[ \t])(?=[^\s|&])))""", re.VERBOSE)
-
-
-def one_line(value, width=None):
-    """The text as a terminal can safely show it, or "" for anything that isn't text"""
-    if not isinstance(value, str):
-        return ""
-    # Nothing past this is ever shown, and a command can hold a whole file
-    text = _ESCAPE.sub("", value[:1000])
-    text = " ".join("".join(char if char.isprintable() else " " if char.isspace() else "" for char in text).split())
-    return text[:width - 3] + "..." if width and len(text) > width else text
 
 
 def parse(text):
