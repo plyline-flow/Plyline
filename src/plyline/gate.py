@@ -26,7 +26,7 @@ class CheckResult(NamedTuple):
     status: Optional[int] = None
 
 
-def _lock_file(handle):
+def lock_file(handle):
     """An OS lock on an open file: the kernel lets it go when the process ends, however it ends"""
     if sys.platform == "win32":
         import msvcrt
@@ -72,7 +72,7 @@ class Gate:
         self._handle = open(self._lock_path, "a+")
         while True:
             try:
-                _lock_file(self._handle)
+                lock_file(self._handle)
                 break
             except OSError:
                 time.sleep(POLL)

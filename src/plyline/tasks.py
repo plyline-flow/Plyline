@@ -3,7 +3,7 @@ import time
 from pathlib import Path
 from typing import Dict, NamedTuple
 
-from . import agent_section
+from . import agent_section, wait_state
 from .errors import Stop
 from .git import Git, GitError, Push
 from .settings import Settings
@@ -143,6 +143,7 @@ def drop(git: Git, branch):
         if git.local:
             git.run("switch", "-q", branch)
         raise Stop(8, f"{branch} changed while dropping it, or {git.remote} can't be reached; try again")
+    wait_state.forget(git, branch)
     root = clear_carried(git)
     print(f"Dropped {branch}. From outside the worktree, run:")
     print(f"  git worktree remove {root.cwd}")

@@ -18,6 +18,7 @@ from .guard import invalid_checks
 from .lock import Lock
 from .settings import NO_CHECK, Settings
 from .tasks import WORK, Record, clear_carried, current_task
+from .wait_state import CHECKING, WAITING, Reporter
 
 # Seconds between looks at the remote after a push whose answer never came
 CONFIRM_TRIES = 5
@@ -51,6 +52,7 @@ class Waiter:
         self.landed: Optional[str] = None  # the task's commit this wait merged
         self.root = Path(root)
         self.branch = current_task(git)
+        self.state = Reporter(git, self.branch)
         self.base = self.base_ref = None
         self.head_ref = f"refs/heads/{self.branch}"
         self.work_ref = f"{WORK}{self.branch}"
@@ -63,6 +65,7 @@ class Waiter:
         refs = self.git.remote_refs(self.base_ref, self.head_ref, self.work_ref, self.approval_ref, lock.ref)
         if self.base_ref not in refs:
             raise Stop(8, f"{self.base} doesn't exist on {self.git.remote}")
+        self.state.head, self.state.task_gone = refs.get(self.head_ref), self.work_ref not in refs
         self.git.fetch(*[ref for ref in (self.base_ref, self.head_ref, self.work_ref, self.approval_ref) if ref in refs])
         return refs
 
@@ -128,6 +131,7 @@ class Waiter:
         waiting_said = False
         out_of_reach = None
         while time.monotonic() < end:
+            self.state.enter(WAITING)
             try:
                 refs = self.read(lock)
                 out_of_reach = None
@@ -147,6 +151,7 @@ class Waiter:
                 time.sleep(self.settings.every)
                 continue
             try:
+                self.state.enter(CHECKING)
                 code = self.attempt(lock)
             finally:
                 lock.release()
@@ -158,12 +163,14 @@ class Waiter:
         """Sets the base the task's record names; False when the task already merged. Without a record the branch
         isn't a task, and merging it would delete it from the remote"""
         refs = self.git.remote_refs(self.head_ref, self.work_ref)
+        self.state.head, self.state.task_gone = refs.get(self.head_ref), self.work_ref not in refs
         if self.work_ref in refs:
             self.git.fetch(self.work_ref)
             base = self.record(refs).fields.get("base")
             if not base:
                 raise Stop(8, f"the record of {self.branch} names no integration branch")
             self.base, self.base_ref = base, f"refs/heads/{base}"
+            self.state.base = base
             return True
         if self.head_ref not in refs:
             merged = self.merged_into()
@@ -247,6 +254,7 @@ class Waiter:
             print(f"{self.branch}: lost the lock while checking; queueing again")
             return None
         if not result.passed:
+            self.state.failed_log = result.log
             merges = "".join(f"\n{line}" for line in newer.report(self.git, self.base, base_sha, head))
             raise Stop(2, f"check failed: {result.command}\nOutput: {result.log}\n{gates.tail(result.log)}{merges}"
                           + self.bootstrap_hint(result, base_sha))
@@ -424,7 +432,8 @@ def run(git: Git, settings: Settings, named=None):
     waiter = None
     try:
         waiter = Waiter(git, settings, os.getcwd(), named)
-        code = waiter.wait()
+        with waiter.state:
+            code = waiter.wait()
     except Stop as stop:
         steps = stop.next_steps or next_steps(stop.code, waiter, named)
         raise Stop(stop.code, "\n".join([stop.message, *steps]))
