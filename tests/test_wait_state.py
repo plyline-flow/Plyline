@@ -2,12 +2,9 @@
 does the same without them"""
 import contextlib
 import json
-import os
-import signal
 import subprocess
 import sys
 import time
-import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -78,6 +75,11 @@ class StateCase(PlylineTest):
             process.communicate()
         self.addCleanup(end)
         return process
+
+    def leave_a_failure(self, branch):
+        """What a wait that failed leaves, without running one"""
+        with self.assertRaises(ValueError), wait_state.Reporter(Git(self.main), branch):
+            raise ValueError(f"{branch} failed")
 
     def assertEnded(self, branch, code, reason, worktree=None):
         state = self.states()[branch]
@@ -208,15 +210,23 @@ class GoneTaskTest(StateCase):
         self.assertEqual(wait.returncode, 2, out)
         self.assertEqual(self.files(), {})
 
-    @unittest.skipIf(sys.platform == "win32", "Windows has no SIGTERM to send: terminating a process there is a kill")
-    def test_a_wait_stopped_after_its_task_was_dropped_leaves_no_state(self):
+    def test_a_wait_terminated_after_its_task_was_dropped_leaves_no_state_to_a_new_task_of_that_name(self):
         self.hold_checks()
         worktree = self.start("again", B)
         wait = self.background(worktree)
         self.until_phase("again", wait_state.CHECKING)
         self.assertExit(self.plyline(worktree, "drop"), 0)
-        wait.send_signal(signal.SIGTERM)
-        self.assertEqual(wait.wait(timeout=LONG), 143)
+        wait.terminate()
+        wait.wait(timeout=LONG)
+        # Where that is a kill, a git the wait had started can outlive it a moment, and Windows removes no folder in use
+        time.sleep(1)
+        self.assertEqual(self.states(), {})
+        self.let_go()
+        git(self.main, "worktree", "remove", str(worktree))
+        git(self.main, "branch", "-D", "again")
+        worktree = self.start("again", B)
+        self.assertEqual(self.states(), {})
+        self.assertExit(self.plyline(worktree, "wait"), 0)
         self.assertEqual(self.files(), {})
 
     def test_a_name_started_again_after_another_clone_merged_the_failed_task_has_no_state(self):
@@ -263,27 +273,42 @@ class UnwritableStateTest(StateCase):
         (self.common / "plyline" / "waits").write_text("")
         self.assertSameWithoutState()
 
-    @unittest.skipIf(sys.platform == "win32", "a folder can't be made read-only on Windows this way")
-    def test_wait_and_drop_do_the_same_when_the_folder_is_read_only(self):
-        if os.geteuid() == 0:
-            self.skipTest("root writes into read-only folders too")
-        folder = self.common / "plyline" / "waits"
-        folder.mkdir(parents=True)
-        folder.chmod(0o500)
-        self.addCleanup(folder.chmod, 0o700)
+    def put_folders_in_place_of(self, kind):
+        """The wait then can't open, replace or remove these files, on any system and also as root"""
+        for branch in ("green", "red"):
+            self.leave_a_failure(branch)
+        for path in list((self.common / "plyline" / "waits").glob("*.json")):
+            path.unlink()
+            path.with_suffix(kind).mkdir()
+
+    def test_wait_and_drop_do_the_same_when_the_lock_file_cant_be_opened(self):
+        self.put_folders_in_place_of(".lock")
+        self.assertSameWithoutState()
+
+    def test_wait_and_drop_do_the_same_when_the_state_file_cant_be_replaced_or_removed(self):
+        self.put_folders_in_place_of(".json")
         self.assertSameWithoutState()
 
 
 class EndedFromOutsideTest(StateCase):
-    @unittest.skipIf(sys.platform == "win32", "Windows has no SIGTERM to send: terminating a process there is a kill")
-    def test_a_wait_stopped_by_sigterm_says_so(self):
+    def test_a_terminated_wait_says_so_or_where_that_is_a_kill_shows_as_not_running(self):
         self.hold_checks()
         worktree = self.start("stopped", B)
         wait = self.background(worktree)
         self.until_phase("stopped", wait_state.CHECKING)
-        wait.send_signal(signal.SIGTERM)
-        self.assertEqual(wait.wait(timeout=LONG), 143)
-        self.assertEnded("stopped", 143, "SIGTERM", worktree)
+        wait.terminate()
+        wait.wait(timeout=LONG)
+        # Windows lets a dead process's locks go a moment later
+        self.until(lambda: not self.states()["stopped"].running, "the terminated wait still counts as running")
+        state = self.states()["stopped"]
+        # Windows has no SIGTERM, so there the process ends without a chance to write anything
+        expected = ((wait_state.CHECKING, None, None) if sys.platform == "win32"
+                    else (wait_state.ENDED, 143, "stopped by SIGTERM"))
+        self.assertEqual((state.phase, state.code, state.reason), expected)
+        self.assertEqual((state.base, state.head), (BASE, git(worktree, "rev-parse", "HEAD")))
+        self.let_go()
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        self.assertEqual(self.files(), {})
 
     def test_a_killed_wait_shows_as_not_running_and_reading_that_changes_nothing(self):
         worktree = self.start("killed", B)
@@ -326,10 +351,6 @@ class TwoWaitsOfOneTaskTest(StateCase):
 
 class FilesTest(StateCase):
     """The files themselves, without a wait"""
-
-    def leave_a_failure(self, branch):
-        with self.assertRaises(ValueError), wait_state.Reporter(Git(self.main), branch):
-            raise ValueError(f"{branch} failed")
 
     def test_similar_branch_names_keep_apart_also_where_case_doesnt_count(self):
         names = ["feat/a", "feat-a", "Feat/A", "feat/a.json", "con", "功能/登入", "x" * 240]
