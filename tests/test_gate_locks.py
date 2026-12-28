@@ -331,10 +331,11 @@ class GateLocksTest(StateCase):
 
     def task_whose_submodule_update_was_cut_short(self):
         """The wait was told to stop when git had written part of the files of the submodule's new commit"""
-        config = self.tmp / "gitconfig"
+        config = self.tmp / ".gitconfig"
         for key, value in {"protocol.file.allow": "always", "filter.held.smudge": self.holding_command()}.items():
             git(self.tmp, "config", "--file", str(config), key, value)
-        environ = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)})
+        # git before 2.32 doesn't know GIT_CONFIG_GLOBAL and only looks in HOME
+        environ = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config), "HOME": str(self.tmp)})
         environ.start()
         self.addCleanup(environ.stop)
         library, other = self.tmp / "library", self.clone("other")
