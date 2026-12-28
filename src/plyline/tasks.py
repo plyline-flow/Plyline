@@ -189,11 +189,12 @@ def list_tasks(git: Git, settings: Settings):
     known = {}
     overview.bring(git, refs, [f"{prefix}{branch}" for branch in branches for prefix in (WORK, "refs/heads/")]
                    + [f"{LOCKS}{base}" for base in locked], known)
+    notes = overview.read_notes(git, refs, known)
     now = time.time()
     lines = []
     any_stalled = False
     for branch in branches:
-        task = overview.read_task(refs, known, branch)
+        task = overview.read_task(refs, known, notes, branch)
         if task is None:
             continue  # it moved between the listing and the fetch; the next list shows it
         idle = now - task.changed
@@ -204,7 +205,7 @@ def list_tasks(git: Git, settings: Settings):
         lines.append(f"{mark} {branch} -> {base} | {task.title} | {task.scope} | {task.status}"
                      f" | idle {idle_text(idle)}")
     for base in locked:
-        lines.append(f"[merging] {overview.lock_holder(refs, known, base) or '?'} into {base}")
+        lines.append(f"[merging] {overview.lock_holder(refs, notes, base) or '?'} into {base}")
     print("\n".join(lines) if lines else "nothing in progress")
     if any_stalled:
         print("Agents: a task marked [stalled ...] is still taken: never take it over on your own. Tell the person who"

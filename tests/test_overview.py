@@ -1,5 +1,8 @@
 """overview: the tasks, locks and finished merges as data, read from the refs without changing anything"""
+import contextlib
+import io
 import re
+import subprocess
 import sys
 import time
 
@@ -7,7 +10,7 @@ from support import BASE, EMPTY_TREE, SRC, LockHolder, PlylineTest, git, write
 
 sys.path.insert(0, str(SRC))
 
-from plyline import overview, settings  # noqa: E402
+from plyline import overview, settings, tasks  # noqa: E402
 from plyline.git import Git, GitError  # noqa: E402
 from plyline.lock import Lock  # noqa: E402
 from plyline.overview import Delivery  # noqa: E402
@@ -190,6 +193,60 @@ class OverviewTest(PlylineTest):
         self.finish("three", "Three")
         self.assertEqual(self.titles(), ["Three"])
 
+    def revert(self, name):
+        """A task that takes back what the finished task of that name brought"""
+        self.assertExit(self.plyline(self.main, "start", "undo", f"Revert {name}", "undo"), 0)
+        worktree = self.main.with_name(f"{self.main.name}-worktrees") / "undo"
+        git(worktree, "config", "user.name", "undo")
+        git(worktree, "config", "user.email", "undo@example.invalid")
+        write(worktree, {f"feature_{name}.py": None}, f"Revert {name}")
+        self.push(worktree)
+        self.later()
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+
+    def later(self):
+        """Past the second of the last commit: git keeps no finer time, and real tasks lie further apart"""
+        time.sleep(1.1)
+
+    def test_a_task_that_reverts_work_the_target_had_before_the_fork_shows(self):
+        write(self.main, {"feature_p.py": "def main(): pass\n"}, "P")
+        self.push_main()
+        git(self.store, "update-ref", f"refs/heads/{BASE}", self.sha("refs/heads/main"))
+        self.revert("p")
+        self.assertEqual(self.titles(), ["Revert p"])
+
+    def test_a_task_that_reverts_what_a_merge_commit_delivered_shows(self):
+        self.finish("one", "One")
+        self.deliver_merged()
+        self.revert("one")
+        self.assertEqual(self.titles(), ["Revert one"])
+
+    def test_a_task_that_reverts_what_a_squash_delivered_shows(self):
+        self.finish("one", "One")
+        self.deliver_squashed()
+        self.revert("one")
+        self.assertEqual(self.titles(), ["Revert one"])
+
+    def commit_with_undecodable_message(self, parent):
+        """Bytes that are neither UTF-8 nor cp1252, so no system reads them"""
+        tree = git(self.store, "rev-parse", f"{parent}^{{tree}}")
+        parent = git(self.store, "rev-parse", parent)
+        who = f"someone <someone@example.invalid> {int(time.time())} +0000"
+        text = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\n".encode() + b"caf\x81\xff\n"
+        return subprocess.run(["git", "hash-object", "-t", "commit", "--literally", "-w", "--stdin"], cwd=self.store,
+                              input=text, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+
+    def test_a_commit_message_that_cant_be_decoded_stops_neither_list_nor_the_overview(self):
+        self.finish("one", "One")
+        self.start("feat/search")
+        for branch in ("feat/search", BASE):
+            commit = self.commit_with_undecodable_message(branch)
+            git(self.store, "update-ref", f"refs/heads/{branch}", commit)
+        self.assertExit(self.plyline(self.main, "list"), 0, f"[in progress] feat/search -> {BASE} | Task feat/search")
+        found = self.read()
+        self.assertEqual([task.branch for task in found.tasks], ["feat/search"])
+        self.assertEqual([merge.title for merge in found.bases[0].merges], ["One"])
+
     def test_a_target_can_be_named(self):
         self.finish("one", "One")
         self.new_branch("release", BASE)
@@ -272,6 +329,18 @@ class OverviewTest(PlylineTest):
 class OverviewInOneRepoTest(OverviewTest):
     SELF = True
 
+    def test_a_tag_named_like_the_checked_out_branch_doesnt_change_the_target(self):
+        git(self.main, "tag", "main")
+        base = self.base()
+        self.assertEqual((base.target, base.delivery), ("main", Delivery.KNOWN))
+
+
+class Offline(Git):
+    """Reads the remote's refs, but gets none of their commits"""
+
+    def fetch(self, *refs):
+        return False
+
 
 class OverviewWithRemoteTest(PlylineTest):
     """What only happens with a remote in between"""
@@ -295,13 +364,17 @@ class OverviewWithRemoteTest(PlylineTest):
         worktree = self.start("one", {"feature_one.py": "def main(): pass\n"})
         self.assertExit(self.plyline(worktree, "wait"), 0)
 
-        class Offline(Git):
-            def fetch(self, *refs):
-                return False
-
         offline = Offline(reader, "origin")
         base, = overview.read(offline, settings.load(offline)).bases
         self.assertEqual((base.sha, base.delivery), (self.sha(f"refs/heads/{BASE}"), Delivery.UNREAD))
+
+    def test_a_lock_that_cant_be_fetched_shows_without_its_holder(self):
+        offline = Offline(self.clone("reader"), "origin")
+        with LockHolder(self.store, renew=False), contextlib.redirect_stdout(io.StringIO()) as listed:
+            tasks.list_tasks(offline, settings.load(offline))
+            found = overview.read(offline, settings.load(offline))
+        self.assertEqual(listed.getvalue(), f"[merging] ? into {BASE}\n")
+        self.assertEqual(found.locks, [overview.Held(BASE, None, None, None)])
 
     def test_a_remote_out_of_reach_raises_so_the_caller_keeps_what_it_had(self):
         self.remote.rename(self.tmp / "away.git")

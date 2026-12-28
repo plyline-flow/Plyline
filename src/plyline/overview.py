@@ -18,11 +18,6 @@ LOOK_BACK = 1000
 LOG = ("log", "-z", "--no-show-signature")
 
 
-class Commit(NamedTuple):
-    time: int
-    message: str
-
-
 class Approval(NamedTuple):
     """The newest approval of the branch. It may be of earlier changes, or of an earlier task with the same name"""
     sha: str
@@ -84,24 +79,35 @@ class Overview(NamedTuple):
     bases: List[Base]
 
 
-def read_commits(git: Git, shas) -> Dict[str, Commit]:
-    """Those of the commits this repo has, in one git command: one or more for each adds up on Windows"""
+def read_commits(git: Git, shas, field):
+    """{sha: field} for those of the commits this repo has, in one git command: one or more for each adds up on
+    Windows"""
     if not shas:
         return {}
-    out = git.run(*LOG, "--no-walk=unsorted", "--ignore-missing", "--format=%H%x00%ct%x00%B", *shas).stdout
-    parts = out.split("\0")
-    return {sha: Commit(int(time), message.strip()) for sha, time, message in zip(*[iter(parts)] * 3)}
+    out = git.run(*LOG, "--no-walk=unsorted", "--ignore-missing", f"--format=%H%x00{field}", *shas).stdout
+    return dict(zip(*[iter(out.split("\0"))] * 2))
+
+
+def read_times(git: Git, shas) -> Dict[str, int]:
+    return {sha: int(time) for sha, time in read_commits(git, shas, "%ct").items()}
+
+
+def read_notes(git: Git, refs, known) -> Dict[str, str]:
+    """The messages of the task records and locks. Only plyline writes those; a message a person wrote may hold bytes
+    this system can't decode, which would end the whole read, so no other commit's message is read here"""
+    shas = [sha for ref, sha in refs.items() if ref.startswith((WORK, LOCKS)) and sha in known]
+    return {sha: message.strip() for sha, message in read_commits(git, shas, "%B").items()}
 
 
 def bring(git: Git, refs, names, known):
-    """Adds the commits the named refs are at to known, fetching only the refs whose commit this repo lacks, all in
-    one fetch: one per ref takes a second or more each on a hosted remote"""
+    """Adds the commits the named refs are at to known, as {sha: time}. Fetches only the refs whose commit this repo
+    lacks, all in one fetch: one per ref takes a second or more each on a hosted remote"""
     wanted = [name for name in names if name in refs and refs[name] not in known]
-    known.update(read_commits(git, [refs[name] for name in wanted]))
+    known.update(read_times(git, [refs[name] for name in wanted]))
     missing = [name for name in wanted if refs[name] not in known]
     if missing:
         git.fetch(*missing)
-        known.update(read_commits(git, [refs[name] for name in missing]))
+        known.update(read_times(git, [refs[name] for name in missing]))
 
 
 def task_branches(refs):
@@ -112,35 +118,33 @@ def locked_bases(refs):
     return [ref[len(LOCKS):] for ref in sorted(refs) if ref.startswith(LOCKS)]
 
 
-def read_task(refs, known, branch) -> Optional[Task]:
+def read_task(refs, known, notes, branch) -> Optional[Task]:
     """None when the record isn't here: it moved between the look at the refs and the fetch"""
-    recorded = known.get(refs[f"{WORK}{branch}"])
-    if recorded is None:
+    sha = refs[f"{WORK}{branch}"]
+    if sha not in known:
         return None
-    record = Record.parse(recorded.message)
+    record = Record.parse(notes[sha])
     head = refs.get(f"{HEADS}{branch}")
-    changed = max(commit.time for commit in (recorded, known.get(head)) if commit)
+    changed = max(known[commit] for commit in (sha, head) if commit in known)
     approval = refs.get(f"{APPROVALS}{branch}")
-    approved = known.get(approval)
     return Task(branch, record.fields.get("base"), record.title, record.fields.get("scope", ""),
-                record.fields.get("status", ""), recorded.time, head, changed,
-                Approval(approval, approved.time if approved else None) if approval else None)
+                record.fields.get("status", ""), known[sha], head, changed,
+                Approval(approval, known.get(approval)) if approval else None)
 
 
-def lock_holder(refs, known, base) -> Optional[str]:
-    lock = known.get(refs[f"{LOCKS}{base}"])
-    words = lock.message.split() if lock else []
+def lock_holder(refs, notes, base) -> Optional[str]:
+    words = notes.get(refs[f"{LOCKS}{base}"], "").split()
     return words[1] if len(words) > 1 else None
 
 
-def read_lock(git: Git, refs, known, base) -> Held:
+def read_lock(git: Git, refs, known, notes, base) -> Held:
     sha = refs[f"{LOCKS}{base}"]
     if sha not in known:
         return Held(base, None, None, None)
     # Each renewal has the one before as its parent, and whoever takes the lock, also from a holder that is gone,
     # starts without one
     times = git.out("log", "--no-show-signature", "--format=%ct", sha).split()
-    return Held(base, lock_holder(refs, known, base), int(times[-1]), int(times[0]))
+    return Held(base, lock_holder(refs, notes, base), int(times[-1]), int(times[0]))
 
 
 def delivery_target(git: Git) -> Optional[str]:
@@ -148,8 +152,9 @@ def delivery_target(git: Git) -> Optional[str]:
     if not git.local:
         return deliver.default_target(git)
     # In a worktree HEAD names the task's branch; the HEAD in the shared .git is the one of the person's own checkout
-    head = git.run(f"--git-dir={git.common_dir()}", "symbolic-ref", "-q", "--short", "HEAD", check=False)
-    return head.stdout.strip() or None
+    head = git.run(f"--git-dir={git.common_dir()}", "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
+    # Not --short, which answers heads/<name> when a tag has the same name
+    return head[len(HEADS):] if head.startswith(HEADS) else None
 
 
 def undelivered(git: Git, base_sha, target_sha=None):
@@ -157,26 +162,41 @@ def undelivered(git: Git, base_sha, target_sha=None):
     older ones were left out. Without a target, all of them count.
 
     The target has a commit when the commit is its ancestor. A squash, or a target with a history of its own, holds
-    only the same files, so a base commit whose tree is also that of a commit of the target counts as delivered, along
-    with all before it. That misses a squash onto a target that has changes the base lacks: no tree of the base is
-    equal to the result, and its merges stay undelivered until a later delivery that git can tell."""
+    only the same files, so a base commit also counts as delivered, along with all before it, when a commit of the
+    target that isn't older has the same tree. An older one with that tree only shows that the task went back to what
+    the target had, such as by a revert, which is still to be delivered.
+
+    What can't be told is listed though it was delivered, since a task nobody gets to see is worse: a squash onto a
+    target that has changes the base lacks, a squash whose clock is behind that of the wait, and a task merged after
+    the squash that changes nothing. They go with a later delivery that git can tell. Only a target whose clock ran
+    ahead of the wait's can still hide a revert."""
     exclude = [f"^{target_sha}"] if target_sha else []
-    out = git.run(*LOG, "--first-parent", f"--max-count={LOOK_BACK + 1}",
-                  "--format=%H%x00%P%x00%T%x00%ct%x00%B", base_sha, *exclude).stdout
-    commits = list(zip(*[iter(out.split("\0"))] * 5))
-    trees = set()
-    if target_sha:
-        trees.update(git.out("log", "--no-show-signature", "--first-parent", f"--max-count={LOOK_BACK}", "--format=%T",
-                             target_sha).split())
+    line = [*LOG, "--first-parent", base_sha, *exclude]
+    out = git.run(*line, f"--max-count={LOOK_BACK + 1}", "--format=%H%x00%P%x00%T%x00%ct").stdout
+    commits = list(zip(*[iter(out.split("\0"))] * 4))
+    # Read apart, and only of merges that name a check: see read_notes
+    messages = dict(zip(*[iter(git.run(*line, f"--max-count={LOOK_BACK}", "--merges", "--basic-regexp",
+                                       "--grep=^check: ", "--format=%H%x00%B").stdout.split("\0"))] * 2))
+    delivered = tree_times(git, target_sha) if target_sha else {}
     merges = []
-    for commit, parents, tree, time, message in commits[:LOOK_BACK]:
-        if tree in trees:
+    for commit, parents, tree, time in commits[:LOOK_BACK]:
+        if delivered.get(tree, -1) >= int(time):
             return merges, False
-        subject, _, body = message.strip().partition("\n")
+        subject, _, body = messages.get(commit, "").strip().partition("\n")
         merged = deliver.wait_merge(subject, deliver.fields(body), parents.split())
         if merged:
             merges.append(Merge(commit, merged[1], merged[2], deliver.merge_title(body, merged[1]), int(time)))
     return merges, len(commits) > LOOK_BACK
+
+
+def tree_times(git: Git, sha) -> Dict[str, int]:
+    """When the branch last got each of the trees on its first-parent line"""
+    found: Dict[str, int] = {}
+    for line in git.out("log", "--no-show-signature", "--first-parent", f"--max-count={LOOK_BACK}", "--format=%T %ct",
+                        sha).splitlines():
+        tree, time = line.split()
+        found[tree] = max(int(time), found.get(tree, 0))
+    return found
 
 
 def read_base(git: Git, refs, known, name, target) -> Base:
@@ -204,17 +224,18 @@ def read(git: Git, settings: Settings, bases=None, into=None) -> Overview:
     # In one look, or a task that merges in between would show both as a task and as merged, or as neither
     refs = git.remote_refs(f"{WORK}*", f"{LOCKS}*", f"{APPROVALS}*", f"{HEADS}*")
     branches, locked = task_branches(refs), locked_bases(refs)
-    known: Dict[str, Commit] = {}
+    known: Dict[str, int] = {}
     names = [f"{prefix}{branch}" for branch in branches for prefix in (WORK, HEADS, APPROVALS)]
     names += [f"{LOCKS}{base}" for base in locked]
     likely = bases if bases is not None else [settings.base, *locked]
     bring(git, refs, names + [f"{HEADS}{name}" for name in [*likely, *([target] if target else [])]], known)
-    read_tasks = {branch: read_task(refs, known, branch) for branch in branches}
+    notes = read_notes(git, refs, known)
+    read_tasks = {branch: read_task(refs, known, notes, branch) for branch in branches}
     tasks = [task for task in read_tasks.values() if task]
     if bases is None:
         bases = [*likely, *(task.base for task in tasks if task.base)]
         # Only the records name these, so a base no other task or lock had takes a fetch of its own the first time
         bring(git, refs, [f"{HEADS}{name}" for name in bases], known)
     return Overview(tasks, [branch for branch, task in read_tasks.items() if task is None],
-                    [read_lock(git, refs, known, base) for base in locked],
+                    [read_lock(git, refs, known, notes, base) for base in locked],
                     [read_base(git, refs, known, name, target) for name in dict.fromkeys(bases)])
