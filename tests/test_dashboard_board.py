@@ -29,8 +29,8 @@ def task(branch="feat/login", base=BASE, title="Login", status="", head="aaa", c
     return Task(branch, base, title, "src/", status, changed if recorded is None else recorded, head, changed, approval)
 
 
-def merge(branch="feat/login", commit="m1", at=ago(HOUR), title="Login", into=BASE):
-    return Merge(commit, branch, into, title, at)
+def merge(branch="feat/login", commit="m1", at=ago(HOUR), title="Login", into=BASE, unchecked=False):
+    return Merge(commit, branch, into, title, at, unchecked)
 
 
 def base(*merges, name=BASE, target="main", delivery=Delivery.KNOWN, more=False):
@@ -108,6 +108,57 @@ class ApprovalTest(BoardTest):
         self.assertStage(Stage.IDLE, [task(status="waiting: approval", recorded=ago(MINUTE),
                                            approval=Approval("p1", ago(30)))])
 
+    def test_a_status_set_after_the_wait_failed_asks_too(self):
+        for code in (8, 11):
+            with self.subTest(code):
+                found = build([task(status="waiting: approval", recorded=ago(MINUTE))], [wait(code=code)])
+                self.assertIs(found.tasks[0].stage, Stage.APPROVAL)
+                self.assertEqual([item.branch for item in found.attention], ["feat/login"])
+        self.assertStage(Stage.APPROVAL, [task(status="waiting: approval", recorded=ago(MINUTE))],
+                         [wait(code=8, since=ago(MINUTE) + 0.4)])
+
+    def test_a_status_older_than_the_last_wait_no_longer_asks(self):
+        old = dict(status="waiting: approval", recorded=ago(HOUR))
+        self.assertStage(Stage.FAILED, [task(**old)], [wait(code=2)])
+        self.assertStage(Stage.IDLE, [task(head="bbb", **old)], [wait(code=2)])
+
+    def test_an_approval_after_the_status_clears_it_whatever_the_wait_ended_with(self):
+        given = task(status="waiting: approval", recorded=ago(2 * MINUTE), approval=Approval("p1", ago(MINUTE)))
+        self.assertStage(Stage.IDLE, [given], [wait(code=10)])
+        self.assertStage(Stage.FAILED, [given], [wait(code=11)])
+
+    def test_a_new_commit_does_not_clear_it(self):
+        self.assertStage(Stage.APPROVAL, [task(head="bbb")], [wait(code=10)])
+        self.assertStage(Stage.APPROVAL, [task(head="bbb", status="waiting: approval", recorded=ago(MINUTE))],
+                         [wait(code=11)])
+
+    def test_a_check_that_began_later_clears_it(self):
+        lock = [held(acquired=ago(30))]
+        for given in (([task()], [wait(code=10)]), ([task(status="waiting: approval")], []),
+                      ([task(status="waiting: approval", recorded=ago(MINUTE))], [wait(code=11)])):
+            with self.subTest(given):
+                found = build(*given, locks=lock)
+                self.assertIs(found.tasks[0].stage, Stage.CHECKING)
+                self.assertEqual(found.attention, ())
+
+    def test_a_lock_from_before_it_asked_does_not_clear_it(self):
+        self.assertStage(Stage.APPROVAL, [task()], [wait(code=10)], locks=[held(acquired=ago(HOUR))])
+
+    def test_the_status_may_say_more_and_in_any_case(self):
+        for text in ("Waiting: approval", "waiting: approval of the removed tests", " WAITING: APPROVAL"):
+            with self.subTest(text):
+                self.assertStage(Stage.APPROVAL, [task(status=text)])
+        self.assertStage(Stage.IDLE, [task(status="still waiting: approval")])
+
+    def test_a_task_whose_record_moved_still_asks(self):
+        found = build(waits=[wait(code=10, reason="feat/login adds markers")], unread=["feat/login"])
+        [item] = found.attention
+        self.assertEqual((item.key, item.branch, item.base), ("task:feat/login", "feat/login", BASE))
+        self.assertIn("adds markers", item.text)
+        self.assertEqual(build(waits=[wait(code=2)], unread=["feat/login"]).attention, ())
+        self.assertEqual(build(waits=[wait(code=10)], unread=["feat/login"],
+                               locks=[held(acquired=ago(30))]).attention, ())
+
 
 class DeliverTest(BoardTest):
     """AC4: once every task is merged, the person is asked to look at them"""
@@ -118,6 +169,12 @@ class DeliverTest(BoardTest):
         self.assertIn("2 tasks", item.text)
         self.assertIn("main", item.text)
         self.assertIn("conversation", item.next_step)
+
+    def test_merges_without_a_check_are_counted_apart(self):
+        found = build(bases=[base(merge(), merge("feat/a", "m2", unchecked=True), merge("feat/b", "m3"))])
+        self.assertIn("3 tasks", found.attention[0].text)
+        self.assertIn("1 of them without a check", found.attention[0].text)
+        self.assertNotIn("without", build(bases=[base(merge())]).attention[0].text)
 
     def test_a_task_in_progress_on_the_base_holds_it_back(self):
         self.assertEqual(build([task("feat/search")], bases=[base(merge())]).attention, ())
@@ -174,6 +231,25 @@ class FailureTest(BoardTest):
 
     def test_waiting_again_clears_it(self):
         self.assertStage(Stage.CHECKING, [task()], [wait(CHECKING, running=True)])
+
+    def test_a_check_that_began_later_clears_it(self):
+        """Another machine or an older plyline leaves this machine's state as it was"""
+        for state in (wait(code=2), wait(CHECKING)):
+            with self.subTest(state.phase):
+                row = self.assertStage(Stage.CHECKING, [task()], [state], locks=[held(acquired=ago(30))])
+                self.assertEqual((row.failure, row.reason), (None, None))
+
+    def test_a_check_that_began_in_the_same_second_clears_it(self):
+        """git keeps whole seconds, so the lock looks a moment older than the state"""
+        lock = [held(acquired=ago(30))]
+        self.assertStage(Stage.CHECKING, [task()], [wait(code=8, since=ago(30) + 0.4)], locks=lock)
+        self.assertStage(Stage.CHECKING, [task(status="waiting: approval", recorded=ago(30))], locks=lock)
+        # Read before the wait ended, the lock is still the one that wait had
+        self.assertStage(Stage.FAILED, [task()], [wait(code=2, since=ago(30) + 0.4)], locks=lock, read_at=ago(30))
+
+    def test_a_killed_check_whose_lock_is_still_there_counts_as_failed(self):
+        self.assertStage(Stage.FAILED, [task()], [wait(CHECKING, since=ago(200) + 0.4)],
+                         locks=[held(acquired=ago(200))])
 
     def test_a_state_without_a_task_shows_nowhere(self):
         found = build(waits=[wait(code=2)])
@@ -238,6 +314,25 @@ class LockTest(BoardTest):
         self.assertIs(found.tasks[0].stage, Stage.CHECKING)
         self.assertEqual((found.locks[0].holder, found.locks[0].held), ("feat/login", 4))
 
+    def test_a_lock_handed_over_since_the_remote_was_read_shows_with_its_new_holder(self):
+        found = build([task(), task("feat/search")],
+                      [wait(code=2, since=ago(5)), wait(CHECKING, branch="feat/search", since=ago(4), running=True)],
+                      locks=[held(acquired=ago(300))], read_at=ago(9))
+        self.assertEqual({row.branch: row.stage for row in found.tasks},
+                         {"feat/login": Stage.FAILED, "feat/search": Stage.CHECKING})
+        self.assertEqual((found.locks[0].holder, found.locks[0].held), ("feat/search", 4))
+
+    def test_a_wait_behind_the_lock_its_last_run_left_is_queued(self):
+        found = build([task()], [wait(WAITING, since=ago(30), running=True)],
+                      locks=[held(acquired=ago(200), renewed=ago(90))])
+        self.assertIs(found.tasks[0].stage, Stage.QUEUED)
+        self.assertIn("own", found.tasks[0].note)
+        self.assertEqual((found.locks[0].holder, found.locks[0].waiting), ("feat/login", ("feat/login",)))
+
+    def test_a_wait_that_got_the_lock_since_its_state_was_written_checks(self):
+        self.assertStage(Stage.CHECKING, [task()], [wait(WAITING, since=ago(30), running=True)],
+                         locks=[held(acquired=ago(3))])
+
     def test_a_lock_on_another_base_says_nothing_about_the_task(self):
         found = build([task(), task("feat/search", base="next")], locks=[held("feat/search", name="next")],
                       bases=[base(), base(name="next")])
@@ -248,6 +343,9 @@ class LockTest(BoardTest):
 
     def test_a_holder_that_stopped_renewing_may_be_gone(self):
         self.assertTrue(build([task()], locks=[held(renewed=ago(TURN + 1))]).locks[0].maybe_gone)
+
+    def test_a_remote_out_of_reach_does_not_make_the_holder_look_gone(self):
+        self.assertFalse(build([task()], locks=[held(renewed=ago(HOUR + 10))], read_at=ago(HOUR)).locks[0].maybe_gone)
 
     def test_a_lock_that_cannot_be_read_is_not_free(self):
         [lock] = build([task()], locks=[Held(BASE, None, None, None)]).locks
@@ -285,8 +383,16 @@ class AgentStageTest(BoardTest):
         self.assertIs(found.tasks[0].stage, Stage.IDLE)
         self.assertEqual(found.running, 0)
 
-    def test_an_agent_nobody_can_tell_about_counts_as_neither_running_nor_finished(self):
-        found = build([task()], agents=[agent(state=AgentState.UNKNOWN)])
+    def test_an_agent_nobody_can_tell_about_counts_as_running_while_it_does_things(self):
+        found = build([task()], agents=[agent(state=AgentState.UNKNOWN, active=ago(2 * MINUTE))])
+        row = found.tasks[0]
+        self.assertEqual((row.stage, row.unsure, found.running), (Stage.CODING, True, 1))
+        self.assertIs(steps(row)["code"], Step.ACTIVE)
+        self.assertStage(Stage.REVIEW, [task()], agents=[agent(state=AgentState.UNKNOWN, description="Review it")])
+        self.assertFalse(self.row([task()], agents=[agent(), agent("a2", state=AgentState.UNKNOWN)]).unsure)
+
+    def test_a_quiet_agent_nobody_can_tell_about_counts_as_neither_running_nor_finished(self):
+        found = build([task()], agents=[agent(state=AgentState.UNKNOWN, active=ago(2 * MINUTE + 1))])
         self.assertIs(found.tasks[0].stage, Stage.IDLE)
         self.assertTrue(found.tasks[0].unsure)
         self.assertIn("can't tell", found.tasks[0].note)
@@ -377,9 +483,18 @@ class DoneTest(BoardTest):
         bases = [base(merge(at=ago(MINUTE)))]
         found = build(bases=bases, agents=[agent("before"), agent("after", started=ago(30))])
         self.assertEqual([one.id for one in found.unmatched], ["before", "after"])
-        self.assertEqual([one.id for one in found.done[0].agents], ["before"])
+        self.assertEqual([one.id for one in found.done[0].agents], ["before", "after"])
         again = build([task()], bases=bases, agents=[agent("before"), agent("after", started=ago(30))])
         self.assertEqual([one.id for one in again.unmatched], ["before"])
+
+    def test_agents_after_the_last_merge_go_with_it_when_no_task_is_left(self):
+        late = agent("late", state=AgentState.FINISHED, started=ago(30 * MINUTE), description="Review it")
+        done = build(bases=[base(merge(at=ago(HOUR)))], agents=[late]).done[0]
+        self.assertEqual([one.id for one in done.agents], ["late"])
+        self.assertEqual((done.started, done.elapsed), (None, None))
+        self.assertIs(steps(done)["review"], Step.NOT_SEEN)
+        self.assertEqual(build(bases=[base(merge(at=ago(HOUR)))], agents=[late], unread=["feat/login"]).done[0].agents,
+                         ())
 
     def test_the_agents_to_look_for_include_those_of_merged_tasks(self):
         overview = Overview([task("feat/a")], ["feat/moved"], [], [base(merge("feat/b"), merge("feat/a", "m2"))])
@@ -471,6 +586,21 @@ class EventTest(BoardTest):
         self.assertEqual([event.time for event in board.merge_events(failed, fixed, keep=1)], [ago(100)])
         self.assertEqual(board.merge_events(failed, fixed, keep=0), ())
 
+    def test_an_agent_that_ended_its_turn_during_the_check_goes_with_the_merge(self):
+        """The merge has the time its check began, so the agent's turn can end after it"""
+        begun = [merge(at=ago(600))]
+        during = build([task()], [wait(CHECKING, since=ago(601), running=True)],
+                       [agent(state=AgentState.FINISHED, started=ago(900), active=ago(500))],
+                       [held(acquired=ago(601))], now=ago(400), read_at=ago(400)).events
+        after = build(bases=[base(*begun)], agents=[agent(state=AgentState.FINISHED, started=ago(900),
+                                                          active=ago(30))])
+        together = board.merge_events(during, after.events)
+        self.assertEqual([event.kind.name for event in together],
+                         ["AGENT_STARTED", "LOCK_TAKEN", "MERGED", "AGENT_FINISHED", "AGENT_FINISHED"])
+        self.assertEqual({event.owner for event in together}, {after.done[0].key})
+        gone = board.merge_events(during, build(bases=[base(*begun)]).events)
+        self.assertEqual({event.owner for event in gone}, {after.done[0].key})
+
     def test_what_happened_to_a_task_stays_with_it_once_it_merged(self):
         before = build([task()], locks=[held(acquired=ago(300))]).events
         after = build([task(title="Again")], [wait(code=2, since=ago(10))], bases=[base(merge(at=ago(60)))])
@@ -515,6 +645,87 @@ class StepTest(BoardTest):
         self.assertEqual(steps(plain), {"code": Step.DONE, "review": Step.NOT_SEEN, "lock": Step.DONE,
                                         "check": Step.DONE, "base": Step.DONE})
         self.assertIs(steps(reviewed)["review"], Step.DONE)
+
+    def test_a_merge_that_ran_no_check_does_not_claim_one(self):
+        [done] = build(bases=[base(merge(unchecked=True))]).done
+        self.assertIs(steps(done)["check"], Step.SKIPPED)
+
+
+class NoteTest(BoardTest):
+    """The one line about a task: what matters most comes first, as a narrow screen cuts the end"""
+
+    def assertNote(self, expected, *args, **options):
+        self.assertEqual(self.row(*args, **options).note, expected)
+
+    def test_approval(self):
+        said = ("feat/login removes more tests than it adds (removed 1, added 0), so a person approves it before it"
+                " merges.")
+        self.assertNote("removes more tests than it adds (removed 1, added 0); waited 5m", [task()],
+                        [wait(code=10, reason=said)])
+        self.assertNote("needs your approval; waited 1m", [task(status="waiting: approval", recorded=ago(MINUTE))],
+                        [wait(code=11, reason="feat/login changes files whose reason goes on record:")])
+        self.assertNote("needs your approval; waited 5m", [task()], [wait(code=10, reason="")])
+
+    def test_failed(self):
+        failed = [wait(code=2, reason="check failed: make test")]
+        self.assertNote("check failed: make test; 5m ago", [task()], failed)
+        self.assertNote("check failed: make test; 5m ago; implementer: Edit: login.py", [task()], failed, [agent()])
+        self.assertNote("check failed: make test; 5m ago; an agent is at work", [task()], failed,
+                        [agent(kind="", action="")])
+        self.assertNote("conflicts with plyline/beta; 5m ago", [task()],
+                        [wait(code=5, reason="feat/login conflicts with plyline/beta")])
+        self.assertNote("plyline wait ended with 8; 5m ago", [task()], [wait(code=8)])
+        self.assertNote("plyline wait was killed during the check, which began 5m ago", [task()], [wait(CHECKING)])
+        self.assertNote("plyline wait was killed while waiting for the lock, since 5m ago", [task()], [wait(WAITING)])
+
+    def test_checking(self):
+        behind = [wait(WAITING, branch="feat/search", running=True), wait(WAITING, branch="feat/x", running=True)]
+        lone = build([task()], locks=[held()]).tasks[0]
+        self.assertEqual(lone.note, "checking for 3m")
+        for waits, said in ((behind[:1], "1 task waiting behind it"), (behind, "2 tasks waiting behind it")):
+            found = build([task(), task("feat/search"), task("feat/x")], waits, locks=[held()])
+            self.assertEqual(found.tasks[0].note, f"checking for 3m; {said}")
+
+    def test_queued(self):
+        waiting = [wait(WAITING, since=ago(2 * MINUTE), running=True)]
+        self.assertNote("waited 2m, behind feat/search (checking 4m)", [task()], waiting,
+                        locks=[held("feat/search", acquired=ago(4 * MINUTE))])
+        self.assertNote("waited 2m for the lock", [task()], waiting)
+        self.assertNote("waited 2m for the lock", [task()], waiting, locks=[Held(BASE, None, None, None)])
+        self.assertNote("waited 2m for the lock its own last wait left", [task()], waiting,
+                        locks=[held(acquired=ago(4 * MINUTE))])
+        self.assertNote("lost the lock, behind feat/search (checking 4m)", [task()], [wait(CHECKING, running=True)],
+                        locks=[held("feat/search", acquired=ago(4 * MINUTE))])
+
+    def test_coding_and_review(self):
+        for text in ("Build it", "Review it"):
+            self.assertNote("Edit: login.py", [task()], agents=[agent(description=text, active=ago(MINUTE))])
+            self.assertNote("Edit: login.py; nothing new for 3m", [task()],
+                            agents=[agent(description=text, active=ago(3 * MINUTE))])
+        self.assertNote("implementer is at work", [task()], agents=[agent(action="")])
+        self.assertNote("implementer is at work", [task()], agents=[agent(action="", active=None)])
+
+    def test_stalled_and_idle(self):
+        for quiet, said in ((HOUR, "idle for 1h00m"), (3 * HOUR, "no activity for 3h00m")):
+            def note(expected, status="started", agents=(), **options):
+                with self.subTest(expected):
+                    self.assertNote(said + expected, [task(status=status, changed=ago(quiet), **options)],
+                                    agents=agents)
+            note(": porting the parser", "porting the parser")
+            note(": porting the parser", "porting the parser", [agent(state=AgentState.FINISHED, active=ago(quiet))])
+            note("; its last agent finished", agents=[agent(state=AgentState.FINISHED, active=ago(quiet))])
+            note("; its last agent was cut off, as its session ended", "",
+                 [agent(state=AgentState.SESSION_GONE, active=ago(quiet))])
+            note("; can't tell whether its agent still runs",
+                 agents=[agent(state=AgentState.UNKNOWN, active=ago(quiet))])
+            note("; no agent seen")
+            note("; approved, plyline wait has to run again", "waiting: approval",
+                 approval=Approval("p1", ago(quiet) + 5))
+
+    def test_the_details_hold_the_status_the_head_and_the_log(self):
+        row = self.row([task(status="porting the parser")], [wait(code=2, log="/tmp/check.log")])
+        self.assertEqual((row.status, row.head, row.log), ("porting the parser", "aaa", "/tmp/check.log"))
+        self.assertIsNone(self.row([task(head=None)]).head)
 
 
 class TextTest(BoardTest):
