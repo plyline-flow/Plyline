@@ -4,10 +4,10 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from ..overview import Delivery
 from ..wait_status import duration
-from .board import MERGE, BaseRow, Board, DoneRow, LockRow, LockStatus, Stage, Step, TaskRow
+from .board import MERGE, Attention, BaseRow, Board, DoneRow, LockRow, LockStatus, Stage, Step, TaskRow
 from .claude_source import Agent
-from .drawing import (ALARM, DIM, RED, SELECTED, TEXT, YELLOW, Line, bold, cell, cut, fill, frame, length,
-                      on, rule, sweep, wrap)
+from .drawing import (ALARM, DIM, GOLD, RED, SELECTED, TEXT, YELLOW, Line, bold, cell, cut, fill, frame, length,
+                      light_frame, on, rule, sweep, wrap)
 from .feed import Look
 from .top_view import Setting, footer, header, notices
 from .words import (AGENTS, ALARMS, CHECK, MERGED, STAGES, agent_key, agent_name, agent_note, agent_time, event_line,
@@ -22,6 +22,8 @@ NARROWEST_LEFT, NARROWEST_RIGHT = 100, 72
 # The tasks get this much before the events get more than they need, and beyond both the two grow alike
 LEFT, RIGHT = 120, 90
 FEWEST_TASKS = 3
+# How often the frame lights up while the light is on it. More than three times a second can set off a seizure
+FLASHES = 3
 
 
 @dataclass
@@ -47,8 +49,9 @@ class Page:
 Row = Tuple[Line, Optional[str]]  # a line, and the key it selects
 
 
-def draw(look: Look, setting: Setting, choice: Choice, width, height, now, lights: Dict[str, float]) -> Page:
-    """lights has how far the light got on each task that just merged, by its key"""
+def draw(look: Look, setting: Setting, choice: Choice, width, height, now, lights: Dict[str, float], combo) -> Page:
+    """lights has how far the light got on each thing that just came up, by its key; combo is how many tasks merged
+    in a row"""
     board = look.board
     beside = width >= NARROWEST_LEFT + 1 + NARROWEST_RIGHT
     left = max(min(LEFT, width - NARROWEST_RIGHT - 1), width * LEFT // (LEFT + 1 + RIGHT)) if beside else width
@@ -74,7 +77,7 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now, light
 
     # Whoever pressed d wants to see something open, also where the tasks fill the window
     done_least = 1 if not choice.all_done or not done_rows else min(done_size, 3 + len(notes) + min(3, len(done_rows)))
-    asked = attention_box(board, left, max(asked_least, room - locks_size - done_least - min(tasks_size, 6)))
+    asked = attention_box(board, left, max(asked_least, room - locks_size - done_least - min(tasks_size, 6)), lights)
     asked_size = len(asked)
     spare = room - asked_size - locks_size - tasks_size
     if spare < done_size:
@@ -95,9 +98,9 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now, light
     rows += tasks_box(board, tasks, bool(task_keys), choice, left, tasks_size, now)
     if done_size > 1:
         rows += done_box(board, [(line, None) for line in notes] + done_rows + plain(more), choice, left, done_size,
-                         lights)
+                         lights, combo)
     elif done_size:
-        rows.append((fill(done_summary(board), left), None))
+        rows.append((fill(done_summary(board, combo), left), None))
     if shows_events and not right:
         rows += plain(events_box(board, choice.seen, left, events_size, now, lights))
     rows += plain([fill([], left)] * (room - len(rows)))
@@ -167,7 +170,7 @@ def beyond(count, room, top):
 
 # What needs the person
 
-def attention_box(board: Board, width, most) -> List[Line]:
+def attention_box(board: Board, width, most, lights) -> List[Line]:
     """In at most this many lines. A person can act without the whole reason, but not without the next step"""
     count = len(board.attention)
     if not count:
@@ -175,14 +178,21 @@ def attention_box(board: Board, width, most) -> List[Line]:
     tries = [(count, count, False), *((count, reasons, True) for reasons in range(count, -1, -1)),
              *((shown, 0, True) for shown in range(count - 1, 0, -1))]
     for shown, reasons, brief in tries:
-        lines = attention_lines(board, width - 4, shown, reasons, brief)
+        lines = attention_lines(board, width - 4, shown, reasons, brief, lights)
         if len(lines) <= most - 2:
             break
-    return frame([(f"Needs you {count}", bold(YELLOW))], lines, width, YELLOW,
-                 below=f"+{count - shown} more" if shown < count else "")
+    box = frame([(f"Needs you {count}", bold(YELLOW))], lines, width, YELLOW,
+                below=f"+{count - shown} more" if shown < count else "")
+    asked = [lights[item.key] for item in board.attention if item.branch and item.key in lights]
+    return light_frame(box, YELLOW) if asked and is_lit(min(asked)) else box
 
 
-def attention_lines(board: Board, width, shown, reasons, brief) -> List[Line]:
+def is_lit(part):
+    """Whether a light that goes on and off is on, this far through; it begins and ends with it on"""
+    return int(part * (2 * FLASHES - 1)) % 2 == 0
+
+
+def attention_lines(board: Board, width, shown, reasons, brief, lights) -> List[Line]:
     """The first items, of which only the first `reasons` may take more than one line. Items that need the same next
     step name it once, after the last one"""
     lines: List[Line] = []
@@ -191,18 +201,30 @@ def attention_lines(board: Board, width, shown, reasons, brief) -> List[Line]:
     # A task's note says the same as the item in fewer words, and since when
     notes = {row.key: row.note for row in board.tasks}
     for at, item in enumerate(items):
-        title = item.title or item.branch or item.base
-        what = notes.get(item.key, item.text)
-        line = [(title, bold(YELLOW)), (f"  {what}", YELLOW)]
-        if length(line) <= width or at >= reasons:
-            lines.append(fill(line, width))
+        if item.branch:
+            title, what, color = item.title or item.branch, notes.get(item.key, item.text), YELLOW
         else:
-            lines.append([(cut(title, width), bold(YELLOW))])
+            title, what, color = *cleared(item, board), MERGED
+        line = [(title, bold(color)), (f"  {what}" if what else "", YELLOW)]
+        whole = length(line) <= width or at >= reasons
+        head = fill(line if whole else line[:1], width)
+        lines.append(sweep(head, lights[item.key]) if not item.branch and item.key in lights else head)
+        if not whole:
             lines += [[("  ", TEXT), (text, YELLOW)] for text in wrap(what, width - 2)]
         if at + 1 == len(items) or items[at + 1].next_step != item.next_step:
             step = "Ask your agent to deliver it" if brief and item.branch is None else item.next_step
             lines += [[(" " * indent, TEXT), (text, TEXT)] for text in wrap(step, width - indent)]
     return lines
+
+
+def cleared(item: Attention, board: Board):
+    """(what to celebrate about a base that can be delivered, what else to know about it)"""
+    base = next(base for base in board.bases if base.name == item.base)
+    count = f"{'at least ' if base.more else ''}{plural(base.merged, 'task')}"
+    known = [base.name] if len(board.bases) > 1 else []
+    if base.unchecked:
+        known.append(f"{base.unchecked} of them without a check")
+    return f"★ STAGE CLEAR  {count} merged ★", "; ".join(known)
 
 
 # The merge locks
@@ -337,8 +359,9 @@ def base_note(base: BaseRow, width) -> List[Line]:
     return [[(text, color)] for text in wrap(f"{base.name}: {base.note}", width)]
 
 
-def done_title(board: Board) -> Line:
-    return [(f"Done {len(board.done)}{'+' if board.done_more else ''}", bold(MERGED))]
+def done_title(board: Board, combo) -> Line:
+    title = [(f"Done {len(board.done)}{'+' if board.done_more else ''}", bold(MERGED))]
+    return [*title, ("  ", TEXT), (f"x{combo} COMBO", bold(GOLD))] if combo > 1 else title
 
 
 def not_delivered(board: Board):
@@ -346,9 +369,9 @@ def not_delivered(board: Board):
     return f"not in {targets.pop()} yet" if len(targets) == 1 and board.done else ""
 
 
-def done_summary(board: Board) -> Line:
+def done_summary(board: Board, combo) -> Line:
     where = not_delivered(board)
-    line: Line = [(" ", TEXT), *done_title(board), (f"  {where}" if where else "", DIM)]
+    line: Line = [(" ", TEXT), *done_title(board, combo), (f"  {where}" if where else "", DIM)]
     if board.done:
         return [*line, ("   d shows them", DIM)]
     return [*line, (f"  {'; '.join(base.note for base in board.bases)}" if board.bases else "", DIM)]
@@ -370,12 +393,12 @@ def done_line(row: DoneRow, several, unchecked, width, now) -> Line:
             (f"{cell(where, room - title_width - 2)}  ", DIM), *end]
 
 
-def done_box(board: Board, rows: List[Row], choice: Choice, width, size, lights) -> List[Row]:
+def done_box(board: Board, rows: List[Row], choice: Choice, width, size, lights, combo) -> List[Row]:
     choice.done_top, shown, left_out = visible(rows, size - 2, choice.done_top, choice.key)
     lines = [select(line, width - 4) if key and key == choice.key else line for line, key in shown]
     lines = [sweep(fill(line, width - 4), lights[key]) if key in lights else line
              for line, (_, key) in zip(lines, shown)]
-    boxed = frame(done_title(board), lines, width, right=not_delivered(board), below=left_out)
+    boxed = frame(done_title(board, combo), lines, width, right=not_delivered(board), below=left_out)
     return list(zip(boxed, [None, *(key for _, key in shown), None]))
 
 

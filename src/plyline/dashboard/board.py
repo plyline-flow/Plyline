@@ -23,8 +23,8 @@ PROBABLY_RUNS = 2 * 60
 # How long an agent may take over one action before the note says so
 QUIET = 60
 KEEP_EVENTS = 200
-# What the keys of the two kinds of rows begin with
-TASK, MERGE = "task:", "merge:"
+# What the keys of the two kinds of rows, and of a base in Attention, begin with
+TASK, MERGE, BASE = "task:", "merge:", "base:"
 # A guess from the description, the only thing that tells a reviewer apart. Not "preview"
 REVIEW_WORDS = re.compile(r"(?<![a-z])(?:review|audit)|審查|檢視", re.IGNORECASE)
 # The status plyline start gives a task, which says nothing the stage doesn't
@@ -104,6 +104,7 @@ class BaseRow:
     delivery: Delivery
     merged: int  # how many tasks are listed as done; only with Delivery.KNOWN are they all undelivered
     more: bool  # whether older ones were left out
+    unchecked: int  # how many of them merged without a check
     note: str
 
 
@@ -154,6 +155,7 @@ class Event:
     branch: Optional[str]
     agent: Optional[str]  # an agent's id
     text: str
+    failure: Optional[Failure] = None  # only of a wait that ended
 
 
 @dataclass(frozen=True)
@@ -212,7 +214,7 @@ def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: 
         locks=tuple(_lock_row(name, locks.get(name), queued, read_at, now, turn)
                     for name in dict.fromkeys([*(base.name for base in shown), *locks])),
         bases=tuple(BaseRow(one_line(base.name), _clean(base.target), base.delivery, len(base.merges), base.more,
-                            _base_note(base)) for base in shown),
+                            _unchecked(base), _base_note(base)) for base in shown),
         tasks=tuple(rows), done=tuple(done), done_more=any(base.more for base in shown),
         unmatched=tuple(unmatched), events=merge_events((), events, keep=len(events)),
         running=sum(_works(agent, now) and not agent.elsewhere for agent in snapshot.agents),
@@ -473,6 +475,10 @@ def _count(base: Base):
     return f"{'at least ' if base.more else ''}{_tasks(len(base.merges))}"
 
 
+def _unchecked(base: Base):
+    return sum(merge.unchecked for merge in base.merges)
+
+
 def _base_note(base: Base):
     name, target = one_line(base.name), _clean(base.target)
     if base.delivery is Delivery.KNOWN:
@@ -509,8 +515,8 @@ def _unread_approvals(overview: Overview, states, locks, read_at):
 
 def _delivery(base: Base) -> Attention:
     name, target = one_line(base.name), _clean(base.target)
-    unchecked = sum(merge.unchecked for merge in base.merges)
-    return Attention(f"base:{base.name}", None, name, f"{name} is ready for you",
+    unchecked = _unchecked(base)
+    return Attention(f"{BASE}{base.name}", None, name, f"{name} is ready for you",
                      f"{_count(base)} merged into {name}, not in {target} yet"
                      + (f"; {unchecked} of them without a check" if unchecked else ""),
                      f"Try them, then ask your agent in the conversation to deliver {name} to {target}")
@@ -543,9 +549,9 @@ def _lock_events(overview: Overview):
 
 def _wait_event(state: wait_state.State) -> Event:
     """A killed wait has the time its last phase began, since nobody saw when it was killed"""
-    reason = failure_of(state)[1]
+    failure, reason, _ = failure_of(state)
     return Event(f"wait:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.WAIT_ENDED,
-                 _task_key(state.branch), one_line(state.branch), None, f"wait ended: {reason}")
+                 _task_key(state.branch), one_line(state.branch), None, f"wait ended: {reason}", failure)
 
 
 def _merge_event(merge: Merge) -> Event:

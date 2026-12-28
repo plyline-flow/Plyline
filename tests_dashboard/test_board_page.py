@@ -65,7 +65,7 @@ class NeedsYouTest(PageTest):
         """AC4"""
         for size in ((100, 30), (80, 24)):
             text = "\n".join(await self.seen(size, bases=[base(merge(), merge("docs/a", "m2", unchecked=True))]))
-            self.assertIn("plyline/beta is ready for you", text)
+            self.assertIn("★ STAGE CLEAR  2 tasks merged ★", text)
             whole = " ".join(text.replace("│", " ").split())
             self.assertIn("1 of them without a check", whole)
             self.assertIn("ask your agent in the conversation to deliver plyline/beta to main", whole)
