@@ -150,6 +150,13 @@ class OverviewTest(PlylineTest):
         self.assertEqual(base.merges, [overview.Merge(second, "feat/x", BASE, "Second", self.commit_time(second)),
                                        overview.Merge(first, "feat/x", BASE, "First", self.commit_time(first))])
 
+    def test_a_merge_that_ran_no_check_is_told_apart(self):
+        self.finish("feat/x", "Checked")
+        git(self.main, "config", "--replace-all", "plyline.check", "none")
+        self.finish("feat/y", "Unchecked")
+        self.assertEqual([(merge.title, merge.unchecked) for merge in self.base().merges],
+                         [("Unchecked", True), ("Checked", False)])
+
     def test_a_dropped_task_and_a_commit_made_around_plyline_dont_count_as_finished(self):
         self.finish("kept", "Kept")
         self.assertExit(self.plyline(self.start("given-up", {"a.txt": "a\n"}), "drop"), 0)

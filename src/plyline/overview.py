@@ -6,7 +6,7 @@ from typing import Dict, List, NamedTuple, Optional
 from . import deliver
 from .approval import APPROVALS
 from .git import Git
-from .settings import Settings
+from .settings import NO_CHECK, Settings
 from .tasks import LOCKS, WORK, Record
 
 HEADS = "refs/heads/"
@@ -50,7 +50,8 @@ class Merge(NamedTuple):
     branch: str
     into: str  # another branch than the base when the base grew out of that one
     title: str
-    time: int
+    time: int  # when its check began, minutes before it landed: the check runs on the commit that then lands
+    unchecked: bool = False  # whether plyline.check was none, so that nothing tested it
 
 
 class Delivery(enum.Enum):
@@ -183,9 +184,11 @@ def undelivered(git: Git, base_sha, target_sha=None):
         if delivered.get(tree, -1) >= int(time):
             return merges, False
         subject, _, body = messages.get(commit, "").strip().partition("\n")
-        merged = deliver.wait_merge(subject, deliver.fields(body), parents.split())
+        found = deliver.fields(body)
+        merged = deliver.wait_merge(subject, found, parents.split())
         if merged:
-            merges.append(Merge(commit, merged[1], merged[2], deliver.merge_title(body, merged[1]), int(time)))
+            merges.append(Merge(commit, merged[1], merged[2], deliver.merge_title(body, merged[1]), int(time),
+                                found["check"] == [NO_CHECK]))
     return merges, len(commits) > LOOK_BACK
 
 
