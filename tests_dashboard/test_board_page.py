@@ -51,8 +51,7 @@ class NeedsYouTest(PageTest):
             await pilot.pause()
             self.assertIn("! 1 needs you", watch.lines[1])
             self.assertRegex(watch.lines[2], r"approval +\[Login\]")
-            self.assertIn("removes more tests than it adds; waited 5m", watch.lines[3])
-            self.assertIn(APPROVE, watch.lines[4])
+            self.assertIn(f"removes more tests than it adds; waited 5m.  {APPROVE}", watch.lines[3])
             await watch.show(pilot, look([task()], [checking()], locks=[held()]))
             self.assertNotIn("needs you", watch.text)
             self.assertNotIn(APPROVE, watch.text)
@@ -419,7 +418,7 @@ class SizeTest(PageTest):
                             self.assertSound(lines, (60, height))
                             self.assertIn("q quit", lines[-1])
                             text = "\n".join(lines)
-                            self.assertRegex(text, "Approve or reject it .*your agent +║")
+                            self.assertRegex(text, f"{APPROVE} +║")
                             self.assertTrue(any(line.startswith("║ >") for line in lines))
 
     async def test_a_window_that_is_too_small_says_which_size_it_takes(self):

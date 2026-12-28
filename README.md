@@ -129,7 +129,7 @@ plyline wait                                       # done: merge once the checks
 
 ### Watch the tasks
 
-`plyline dashboard` shows it all on one page in your terminal: what waits for you, who is merging, what each Claude Code subagent does, and what is done but not in `main` yet. It only looks and changes nothing.
+`plyline dashboard` shows it all on one page in your terminal: what waits for you, who is merging, what each Claude Code subagent does, and what is done but not in `main` yet. When a task waits for your approval, you can read its changes there and approve them. It changes nothing else.
 
 <p align="center">
   <img src="docs/dashboard.png" width="840" alt="The dashboard in a terminal. Needs you: a task that loses 2 tests waits for approval. Merge lock: one task is being checked and one waits behind it. In progress: six tasks with their stage, agent and a note. Done: four merged tasks, not in main yet. Events: what happened, newest first.">

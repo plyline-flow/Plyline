@@ -12,20 +12,24 @@ from textual.strip import Strip
 from textual.widget import Widget
 from rich.segment import Segment
 from rich.style import Style
+from rich.text import Text
 
-from . import board_view, detail_view, lists, top_view
-from .board import TASK, EventKind
+from . import approval_view, board_view, detail_view, lists, top_view
+from .board import TASK, EventKind, Stage, TaskRow
 from .board_view import Choice
-from .drawing import BACKGROUND, DIM, encodable, fill
+from .drawing import BACKGROUND, DIM, TEXT, bold, encodable, fill
 from .feed import Feed, Look
 from .news import Fresh, News
+from .reviewing import Reviewing
 from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer
+from .verbatim import plain
 from .words import agent_key, listed, unseen
 
 # How often to look for news, and how often to draw the passing time
 LOOK_EVERY, DRAW_EVERY = 0.25, 1
 # How long the light stays on what just came up, and how often to draw while it does
 LIGHT, LIGHT_EVERY = 2, 1 / 12
+TOP = 0, 0, 1
 SCROLL_KEYS = [("Up/Down", "scroll"), ("Esc", "back"), ("q", "quit")]
 
 
@@ -64,6 +68,7 @@ class Dashboard(App):
         Binding("pageup", "page(-1)"), Binding("pagedown", "page(1)"),
         Binding("enter", "open"), Binding("escape", "leave"), Binding("d", "all_done"),
         Binding("e", "all_events"),
+        Binding("a", "ask"), Binding("y", "confirm"), Binding("n", "decline"),
         # Before Textual's own, which only tells about another key
         Binding("q,ctrl+c", "quit", priority=True),
     ]
@@ -78,11 +83,14 @@ class Dashboard(App):
         self.page = None  # the main page as last drawn; None while another one shows
         self.detail = None  # the key the detail page is about
         self.detail_top = self.detail_most = 0
-        self.detail_first = (0, 0, 1)  # what stood at the top at the size below: the part, the line in it, of how many
+        self.detail_first = TOP  # what stood at the top at the size below: the part, the line in it, of how many
         # What the person chose, they chose at this size. Another size may show less of it, but doesn't change it, so
         # that all is as before once the window is as large again
         self.chosen_at = None
         self.drawn = None  # the choice, the size and the first line of the detail page, as last shown
+        self.reviewing = Reviewing(feed.approver)
+        self.offers = ()  # of the keys about an approval, those the page shows as last drawn
+        self.leaving = None  # the branches whose approval has to be through before it closes
         self.news = News()
         self.lit = {}  # {key: when it showed} of what the light is still on
         self.lighting = None  # the timer that draws it
@@ -109,9 +117,19 @@ class Dashboard(App):
         if self.stopped_by is not None:
             self.exit()
             return
-        look = self.feed.look
-        if look is self.shown:
+        if self.leaving and not self.feed.approver.sending():
+            farewell, self.leaving = self.farewell(), None
+            self.exit(message=farewell)
             return
+        look = self.feed.look
+        if look is not self.shown:
+            self.take(look)
+            self.review()
+            self.draw()
+        elif self.review():
+            self.draw()
+
+    def take(self, look: Look):
         before, self.shown = self.shown, look
         if look.board:
             if before.board is None:
@@ -119,7 +137,20 @@ class Dashboard(App):
             else:
                 self.follow(before.board, look.board)
             self.announce(self.news.read(look.board, before.read_at))
-        self.draw()
+
+    def review(self):
+        """Has the open page show what its task asks the person to approve. Returns whether that is something new"""
+        row = detail_view.find(self.shown.board, self.detail) if self.detail and self.shown.board else None
+        # From the key, as what a row shows leaves out characters a branch may have
+        branch = row.key[len(TASK):] if isinstance(row, TaskRow) and row.stage is Stage.APPROVAL else None
+        before = self.reviewing.page and self.reviewing.page.asked
+        if not self.reviewing.follow(branch, self.shown.read_at):
+            return False
+        page = self.reviewing.page
+        if page and page.asked is not before:
+            self.settle()
+            self.detail_top, self.detail_first = 0, TOP
+        return True
 
     def event_keys(self):
         return {event.key for event in self.shown.board.events} if self.shown.board else set()
@@ -194,7 +225,14 @@ class Dashboard(App):
             self.canvas.show(self.lines(width, height, self.clock()))
 
     def lines(self, width, height, now):
-        self.page = None
+        lines = self.page_lines(width, height, now)
+        if self.leaving:
+            waits = f" Closes once the approval of {', '.join(map(plain, self.leaving))} is through"
+            lines[-1] = fill([(waits, bold(TEXT))], width)
+        return lines
+
+    def page_lines(self, width, height, now):
+        self.page, self.offers = None, ()
         if width < MIN_WIDTH or height < MIN_HEIGHT:
             return top_view.too_small(width, height)
         if self.shown.board is None:
@@ -215,10 +253,13 @@ class Dashboard(App):
         new = unseen(listed(self.shown.board, self.choice.all_events), self.choice.seen)
         top = [top_view.header(self.shown, self.setting, width, now, new),
                *top_view.notices(self.shown, self.setting, width, height, now), []]
-        parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now, self.lights(now))
+        page, asking = self.reviewing.page, self.reviewing.asking
+        parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now, self.lights(now),
+                                 self.reviewing.parts(width))
         body = [line for part in parts for line in part]
         places = [(at, line, len(part)) for at, part in enumerate(parts) for line in range(len(part))]
-        room = height - len(top) - 1
+        below = approval_view.bottom(page, asking, width, height)
+        room = height - len(top) - len(below) - 1
         self.detail_most = max(0, len(body) - room)
         if self.chosen_at == (width, height):
             first = self.detail_top = min(self.detail_top, self.detail_most)
@@ -233,9 +274,12 @@ class Dashboard(App):
         body = body[first:first + room]
         body += [[]] * (room - len(body))
         beyond = lists.beyond(self.detail_most + room, room, first)
-        keys = SCROLL_KEYS if self.detail_most else SCROLL_KEYS[1:]
+        offered = () if self.leaving else approval_view.keys(page, asking)
+        self.offers = tuple(key for key, _ in offered)
+        # The answers alone, so that nothing else reads like one
+        keys = offered if asking else [*(SCROLL_KEYS[:1] if self.detail_most else ()), *offered, *SCROLL_KEYS[1:]]
         end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", DIM)]
-        return [fill(line, width) for line in (*top, *body, end)]
+        return [fill(line, width) for line in (*top, *body, *below, end)]
 
     async def on_event(self, event):
         # Before the key does anything, as it may lead to a page without the events
@@ -267,14 +311,45 @@ class Dashboard(App):
         self.draw()
 
     def action_open(self):
-        if self.page and self.choice.key:
+        if self.page and self.choice.key and not self.leaving:
             self.detail, self.detail_top = self.choice.key, 0
+            self.review()
             self.draw()
 
     def action_leave(self):
-        if self.detail:
+        if self.reviewing.asking:
+            self.reviewing.cancel()
+        elif self.detail and not self.leaving:
             self.choice.key, self.detail = self.detail, None
+            self.review()
+        self.draw()
+
+    def action_ask(self):
+        if "a" in self.offers:
+            self.reviewing.ask()
             self.draw()
+
+    def action_confirm(self):
+        if "y" in self.offers:
+            self.reviewing.confirm()
+            self.review()
+            self.draw()
+
+    def action_decline(self):
+        self.reviewing.cancel()
+        self.draw()
+
+    async def action_quit(self):
+        """An approval that is being recorded gets through first, as nobody could tell otherwise how it went"""
+        self.leaving = self.leaving or self.feed.approver.sending()
+        if self.leaving:
+            self.draw()
+        else:
+            self.exit()
+
+    def farewell(self):
+        text = "\n".join(f"{plain(branch)}: {self.feed.approver.outcome(branch)}" for branch in self.leaving)
+        return Text(encodable(text, self.encoding))
 
     def action_all_done(self):
         if self.page and "d" in self.page.offers:

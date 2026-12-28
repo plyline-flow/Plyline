@@ -83,7 +83,7 @@ class ApprovalTest(BoardTest):
         [item] = found.attention
         self.assertEqual((item.key, item.branch), (found.tasks[0].key, "feat/login"))
         self.assertIn("removes more tests", item.text)
-        self.assertIn("conversation", item.next_step)
+        self.assertEqual(item.next_step, board.READ_AND_APPROVE)
 
     def test_an_approval_after_the_wait_ended_clears_it(self):
         found = build([task(approval=Approval("p1", ago(4 * MINUTE)))], [wait(code=10)])

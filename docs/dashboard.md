@@ -31,9 +31,10 @@ It ends with 0 when you close it. It ends with 8 when Textual isn't installed, a
 | Page Up and Page Down | The same, half a window at a time; while `e` lists all events, scroll those |
 | Enter | Open the selected row's details |
 | Esc | Go back to the main page |
+| `a`, then `y` | On the page of a task that waits for your approval, approve it; Esc or `n` instead of `y` cancels |
 | `d` | List all done tasks, or only as many as there is room for |
 | `e` | List all events, or only the important ones again |
-| `q` or Ctrl-C | Close the dashboard |
+| `q` or Ctrl-C | Close the dashboard, once an approval you just gave is recorded |
 
 The mouse works too: a click selects a row, a second click opens it, and the wheel moves like Up and Down, or scrolls the events when it is over a list of them that has more.
 
@@ -43,7 +44,7 @@ The first line names the integration branch and where it is delivered to, the re
 
 The page has four boxes, dressed up as a quest log:
 
-- Quest log, In progress lists the tasks. Those that need you are pinned to the top, and the title counts them, as in `! 1 needs you`. A gold `!` marks a task that waits for your approval. A gold `?` marks an integration branch on which every task has merged, so that it is ready for you to try and deliver: it shows as `? QUEST COMPLETE  8 tasks merged` until it is delivered or a new task starts on it. The next step stands with each. You take it in the conversation with your agent, since the dashboard has no key for it.
+- Quest log, In progress lists the tasks. Those that need you are pinned to the top, and the title counts them, as in `! 1 needs you`. A gold `!` marks a task that waits for your approval. A gold `?` marks an integration branch on which every task has merged, so that it is ready for you to try and deliver: it shows as `? QUEST COMPLETE  8 tasks merged` until it is delivered or a new task starts on it. The next step stands with each: press Enter to read and approve a task, and ask your agent in the conversation to deliver. When the task's record can't be read, it has no page to open, so you approve it in the conversation too.
 - Merge lock shows which task is being checked on each integration branch, for how long, and who comes after it. `may be gone` means that the holder has stopped renewing the lock for longer than `plyline.turn`.
 - Loot, Done lists the tasks that have merged into the integration branch and aren't in the branch it is delivered to yet. They leave the list once they are delivered. A dropped task doesn't show here. From the second merge in a row on, the title counts them, as in `x2 COMBO`.
 - Combat log, Events lists what happened, newest first: merges, failed tasks, tasks that need your approval, stalled tasks, and agents that were stopped or cut off. `e` adds the rest, such as agents that started or finished and who got the merge lock, and gives the box most of the window. Its lower edge counts those that don't fit, as in `12 older`. A merge reads `You receive loot: [Login page]`. `*` at the start of a line marks what is new since you last pressed a key or clicked. Events that only `e` shows don't count as new in the title until you list them.
@@ -104,9 +105,23 @@ Enter opens a page about the selected task. It begins with the title, the stage,
 
 An agent is `running`, `finished`, `stopped` when you or its session stopped it, `cut off` when its session ended before it was done, or `unknown`. A stopped agent shows as `running` again once a message wakes it up.
 
+## Approving a task
+
+The page of a task that waits for your approval begins with what you would allow. It has the same lists as [`plyline approve`](commands.md#reasons-and-approvals): how many tests are lost, the agent's reason, the tests removed, the markers added and the hollow tests. Below them is the whole change to the test files, however long, as `git diff` shows it. The task's steps, agents and events follow after that.
+
+Once all of it is there, the last line offers `a approve`. Press `a`, and the dashboard asks whether to approve these changes for this branch. `y` approves, Esc or `n` cancels, and nothing is written before `y`. On the main page and on any other task's page, `a` does nothing.
+
+After `y`, the dashboard reads the task once more. If the commit, the reason, the tests or the diff is no longer what you read, it approves nothing, shows the new content from the top and asks you to read it again. Otherwise it records the approval in `refs/plyline/approved/<branch>` as your own, like `plyline approve` at a terminal. It never overwrites an approval somebody else recorded meanwhile.
+
+The task then leaves the approval stage. If its agent runs `plyline wait --for-approval`, the task goes on by itself. If not, its note says `approved, plyline wait has to run again`, and you ask the agent to do that.
+
+When something goes wrong, such as a remote that can't be reached, a task that was dropped or one that somebody else approved first, the page says so. When a push gets no answer within 30 seconds, the dashboard looks at the remote to find out whether the approval got there. If you press `q` while an approval is being recorded, it closes once that is through and prints how it went.
+
+The diff can hold anything an agent wrote. Characters that a terminal would act on or not show, such as escape sequences, a carriage return or marks that turn the reading direction, appear as `<ESC>`, `<CR>` or `<U+202E>` on red. A tab becomes spaces. A line that is too long goes on below, after `|`.
+
 ## Window size
 
-Every page fills the window and follows it while you drag it to another size. The selected row and what stands at the top of a page you scrolled stay where they are, as far as the new size has room for them, and are back once the window is as large as before.
+Every page fills the window and follows it while you drag it to another size. The selected row and what stands at the top of a page you scrolled stay where they are, as far as the new size has room for them, and are back once the window is as large as before. The question whether to approve stays too. In a window that is too small to show it, `y` does nothing.
 
 - From 173 columns on, Events has a column of its own on the right. In a narrower window it is below the other boxes.
 - The tasks get the height first: one line each, then two. Notes that take more than one line come next, those of tasks that need you first. After them come up to five events, and Done gets what is left, with at least three rows or else one line. When there is no room for Events, the first line of the page counts what you haven't seen, as in `3 new`. In progress scrolls when its tasks don't fit, and what needs you stays at the top.
@@ -115,9 +130,9 @@ Every page fills the window and follows it while you drag it to another size. Th
 
 ## What it reads
 
-The dashboard only looks. It doesn't change refs, settings, worktrees, the remote or Claude Code's records. Like `plyline list`, it does fetch the git objects it needs into the repo's `.git`.
+The dashboard writes only the approvals you give. It doesn't change any other ref, the settings, worktrees or Claude Code's records. Like `plyline list`, it does fetch the git objects it needs into the repo's `.git`.
 
-To show the agents, it reads the records Claude Code keeps on your machine, in `~/.claude` or the folder `CLAUDE_CONFIG_DIR` names: which sessions run, and what their subagents did last. It sends none of that anywhere. Its only network traffic is git reading your remote.
+To show the agents, it reads the records Claude Code keeps on your machine, in `~/.claude` or the folder `CLAUDE_CONFIG_DIR` names: which sessions run, and what their subagents did last. It sends none of that anywhere. Its only network traffic is git reading your remote and pushing the approvals you give.
 
 It looks at your machine every 2 seconds and at the remote every `plyline.every` seconds, 10 by default. With `plyline.remote` set to `.`, it looks at both every 2 seconds.
 

@@ -29,6 +29,7 @@ TASK, MERGE, BASE = "task:", "merge:", "base:"
 REVIEW_WORDS = re.compile(r"(?<![a-z])(?:review|audit)|審查|檢視", re.IGNORECASE)
 # The status plyline start gives a task, which says nothing the stage doesn't
 FIRST_STATUS = "started"
+READ_AND_APPROVE = "Enter to read and approve"
 
 
 class Stage(enum.Enum):
@@ -76,7 +77,7 @@ class EventKind(enum.Enum):
 
 @dataclass(frozen=True)
 class Attention:
-    """Something only the person can do, in a conversation with an agent: the dashboard changes nothing"""
+    """Something only the person can do, on the page about the task or in a conversation with an agent"""
     key: str  # the key of the task, or of the base whose tasks can be delivered
     branch: Optional[str]  # None when it is about a whole base
     base: str
@@ -207,11 +208,13 @@ def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: 
     visible = [agent for agent in snapshot.agents if owners[agent.id] or agent in unmatched]
     ended = [states[task.branch] for task in overview.tasks
              if task.branch in states and not states[task.branch].running]
+    asking = [states[task.branch] for task in overview.tasks if task.branch in states
+              and states[task.branch].running and lacks_approval(states[task.branch])]
     events = [*(event for agent in visible for event in _agent_events(agent, owners[agent.id])),
-              *_lock_events(overview), *map(_wait_event, ended), *map(_merge_event, merges),
+              *_lock_events(overview), *map(_wait_event, ended), *map(_asking_event, asking), *map(_merge_event, merges),
               *(_stalled_event(row, stale) for row in rows if row.stage is Stage.STALLED)]
     return Board(
-        attention=(*(_approval(row.key, row.branch, row.base, row.title, row.reason) for row in rows
+        attention=(*(_approval(row.key, row.branch, row.base, row.title, row.reason, READ_AND_APPROVE) for row in rows
                      if row.stage is Stage.APPROVAL),
                    *_unread_approvals(overview, states, locks, read_at),
                    *(_delivery(base) for base in shown if _can_be_delivered(base, overview))),
@@ -505,9 +508,8 @@ def _can_be_delivered(base: Base, overview: Overview):
     return base.delivery is Delivery.KNOWN and bool(base.merges) and not busy
 
 
-def _approval(key, branch, base, title, reason) -> Attention:
-    return Attention(key, branch, base or "?", title, reason,
-                     "Approve or reject it in the conversation with your agent")
+def _approval(key, branch, base, title, reason, next_step) -> Attention:
+    return Attention(key, branch, base or "?", title, reason, next_step)
 
 
 def _unread_approvals(overview: Overview, states, locks, read_at):
@@ -516,7 +518,9 @@ def _unread_approvals(overview: Overview, states, locks, read_at):
         state = states.get(branch)
         if lacks_approval(state) and not is_over(state, locks.get(state.base), read_at):
             yield _approval(_task_key(branch), one_line(branch), _clean(state.base), one_line(branch),
-                            one_line(state.reason) or "needs your approval")
+                            one_line(state.reason) or "needs your approval",
+                            # Without a row there is no page to open
+                            "Approve or reject it in the conversation with your agent")
 
 
 def _delivery(base: Base) -> Attention:
@@ -557,10 +561,14 @@ def _wait_event(state: wait_state.State) -> Event:
     """A killed wait has the time its last phase began, since nobody saw when it was killed"""
     failure, reason, _ = failure_of(state)
     if state.code == wait_status.NEEDS_APPROVAL:
-        return Event(f"wait:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.NEEDS_APPROVAL,
-                     _task_key(state.branch), one_line(state.branch), None, "needs your approval", failure)
+        return replace(_asking_event(state), failure=failure)
     return Event(f"wait:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.WAIT_ENDED,
                  _task_key(state.branch), one_line(state.branch), None, f"wait ended: {reason}", failure)
+
+
+def _asking_event(state: wait_state.State) -> Event:
+    return Event(f"wait:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.NEEDS_APPROVAL,
+                 _task_key(state.branch), one_line(state.branch), None, "needs your approval")
 
 
 def _merge_event(merge: Merge) -> Event:

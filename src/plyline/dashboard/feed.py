@@ -11,6 +11,7 @@ from ..git import GitError
 from ..overview import Delivery, Overview
 from ..settings import Settings
 from ..wait_status import one_line, with_history
+from .approver import Approver
 from .background_git import BackgroundGit
 from .board import Board, Event, branches, build, merge_events
 from .checks import Checks
@@ -58,7 +59,9 @@ class Feed:
         self._events: Tuple[Event, ...] = ()
         self._histories: Dict[str, overview.History] = {}
         self._checks = Checks(git)
-        self._stopping, self._news = threading.Event(), threading.Event()
+        self._stopping, self._news, self._due = threading.Event(), threading.Event(), threading.Event()
+        # With a git of its own, so that no slow read of the remote is ended together with an approval
+        self.approver = Approver(BackgroundGit(git.cwd, git.remote), self._due.set)
 
     def start(self):
         for watch in (self._watch_remote, self._watch_local):
@@ -68,13 +71,20 @@ class Feed:
     def stop(self):
         self._stopping.set()
         self._news.set()
+        self._due.set()
         self.git.close()
+        self.approver.stop()
 
     def _watch_remote(self):
-        while not self._stopping.is_set():
+        while True:
+            # Before the read, as an approval that comes while it goes on may be missing from it, and before the look
+            # at whether to stop, which would otherwise be forgotten here
+            self._due.clear()
+            if self._stopping.is_set():
+                return
             self.read_remote()
             self._news.set()
-            self._stopping.wait(self.remote_every)
+            self._due.wait(self.remote_every)
 
     def _watch_local(self):
         while not self._stopping.is_set():
