@@ -40,13 +40,21 @@ The mouse works too: a click selects a row, a second click opens it, and the whe
 
 The first line names the integration branch and where it is delivered to, the repo, how many agents run, and how long ago the remote was read. When the remote can't be read, a line starting with `!` says why and since when, and the page keeps showing what it last knew.
 
-- Needs you lists what only you can do. Either a task waits for your approval, or every task on an integration branch has merged and it is ready for you to try and deliver. You answer in the conversation with your agent, since the dashboard has no key for it.
+- Needs you lists what only you can do. Either a task waits for your approval, or every task on an integration branch has merged and it is ready for you to try and deliver, which shows as `★ STAGE CLEAR  8 tasks merged ★` until it is delivered or a new task starts on it. You answer in the conversation with your agent, since the dashboard has no key for it.
 - Merge lock shows which task is being checked on each integration branch, for how long, and who waits behind it. `may be gone` means that the holder has stopped renewing the lock for longer than `plyline.turn`.
 - In progress has one line per task: its stage, title, agent, a note on what it is doing or what went wrong, and the time since its first agent started. The line at the bottom of the box repeats the selected row's note with its branch. Agents that belong to no task here, such as one that explores the code, follow under `Other agents`.
-- Done lists the tasks that have merged into the integration branch and aren't in the branch it is delivered to yet. They leave the list once they are delivered. A dropped task doesn't show here.
+- Done lists the tasks that have merged into the integration branch and aren't in the branch it is delivered to yet. They leave the list once they are delivered. A dropped task doesn't show here. From the second merge in a row on, the title counts them, as in `x2 COMBO`.
 - Events lists what happened, newest first. `*` at the start of a line marks what is new since you last pressed a key or clicked. A merge stands between two `★` in orange, and `✓` marks an agent that finished. In a terminal whose encoding lacks these signs they show as `*` and `+`.
 
-When a task merges while the dashboard is open, a light passes over its event and its line in Done for 2 seconds. Merges from before you opened it don't light up, and nothing does when `NO_COLOR` is set.
+While the dashboard is open, it points out what is new:
+
+- When a task comes to need your approval, the terminal bell rings and the frame of Needs you flashes yellow for 2 seconds.
+- When a task merges, a light passes over its event and its line in Done for 2 seconds.
+- When `STAGE CLEAR` appears, the bell rings and the light passes over it once.
+
+However much comes up in one update, the bell rings once. What was already there when you opened the dashboard neither rings nor lights up. With `NO_COLOR` set the bell still rings and nothing lights up. Whether you hear the bell is up to your terminal's settings.
+
+The combo counts the merges since you opened the dashboard, on all integration branches together. A failed check, a conflict or a timeout ends it, and the next merge starts a new one. Waiting for an approval or a reason, dropping a task or stopping a wait doesn't end it.
 
 ### Stages
 
@@ -107,7 +115,7 @@ It looks at your machine every 2 seconds and at the remote every `plyline.every`
 ## Limits
 
 - It shows only Claude Code's subagents. A task that a main Claude Code session or another tool such as Codex works on shows without an agent, so it reads `idle` while the agent codes. Its commits, status and merges show as usual.
-- What a `plyline wait` is doing, and how it ended, shows only when it ran in this clone or one of its worktrees, with a Plyline version that has the dashboard. For a task from another clone or machine you see who has the merge lock, but not who waits for it or why a check failed. A task whose agent reports `waiting: approval`, as `plyline wait` tells it to, shows as `approval` from anywhere.
+- What a `plyline wait` is doing, and how it ended, shows only when it ran in this clone or one of its worktrees, with a Plyline version that has the dashboard. For a task from another clone or machine you see who has the merge lock, but not who waits for it or why a check failed, and its failures don't end a combo. A task whose agent reports `waiting: approval`, as `plyline wait` tells it to, shows as `approval` from anywhere.
 - On Windows, the dashboard can't tell whether an agent still runs. An agent that hasn't finished and wasn't stopped counts as at work for 2 minutes after its last action, with a `?` next to it.
 - After you close a Claude Code session, agents that were still at work can show as `unknown` for up to 2 minutes before they show as `cut off`.
 - Merge times are approximate and start with `~`. Git records when the check of a merge began, and the merge lands when the check ends.
