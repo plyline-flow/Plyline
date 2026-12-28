@@ -2,7 +2,7 @@
 from typing import List, NamedTuple, Tuple
 
 from ..wait_status import duration
-from .drawing import BLUE, DIM, RED, TEXT, YELLOW, Line, bold, cut, ends, fill, length, wrap
+from .drawing import DIM, GOLD, RED, TEXT, Line, bold, cut, ends, fill, length, wrap
 from .feed import Look
 from .words import clock, plural
 
@@ -27,11 +27,11 @@ def header(look: Look, setting: Setting, width, now, new=0) -> Line:
     # (what goes first when there isn't room for all, the part)
     parts = []
     if new:
-        parts.append((3, (f"{new} new", bold(YELLOW))))
+        parts.append((3, (f"{new} new", bold(TEXT))))
     if board and board.problem:
-        parts.append((4, ("can't read agents", YELLOW)))
+        parts.append((4, ("can't read agents", GOLD)))
     elif board:
-        parts.append((0, (f"{plural(board.running, 'agent')} running", BLUE if board.running else DIM)))
+        parts.append((0, (f"{plural(board.running, 'agent')} running", DIM)))
     if look.read_at is not None:
         parts.append((1, (f"updated {duration(now - look.read_at)} ago", bold(RED) if look.trouble else DIM)))
     parts.append((2, (clock(now, now).strip(), DIM)))
@@ -65,7 +65,7 @@ def notices(look: Look, setting: Setting, width, height, now) -> List[Line]:
         found.append((f"Can't put this machine's side together: {look.local_trouble}. Trying again", RED))
     if look.missing:
         found.append((f"{', '.join(look.missing)} doesn't exist on {setting.remote}. Push it, or name another branch"
-                      " with --base", YELLOW))
+                      " with --base", GOLD))
     if height < ROOMY:
         found = found[:2]  # with more, the smallest window has no room for the tasks
     return [fill([(" ! ", bold(color)), (cut(text, width - 4), color)], width)
@@ -105,7 +105,8 @@ def too_small(width, height) -> List[Line]:
 
 
 def footer(keys, width) -> Line:
-    line: Line = [(" ", DIM)]
+    """The first keys go where there isn't room for all, as the arrows are what anybody tries"""
+    line: Line = []
     for key, does in keys:
-        line += [(key, bold(TEXT)), (f" {does}   ", DIM)]
-    return fill(line, width)
+        line += [("   " if line else " ", DIM), (key, bold(TEXT)), (f" {does}", DIM)]
+    return footer(keys[1:], width) if len(keys) > 1 and length(line) > width else fill(line, width)

@@ -8,7 +8,7 @@ from unittest import mock
 from scene import (APPROVE, BASE, HOUR, MINUTE, NOW, Delivery, Watch, ago, agent, base, checking, ended, held, look,
                    merge, press, task)
 from plyline.dashboard.board import KEEP_EVENTS, merge_events
-from plyline.dashboard.drawing import BACKGROUND, GOLD, ORANGE, YELLOW
+from plyline.dashboard.drawing import BACKGROUND, GOLD, ORANGE, TEXT
 from rich.cells import cell_len
 from test_looks import look_of, pieces
 from test_resizing import resize
@@ -43,31 +43,26 @@ class GameTest(unittest.IsolatedAsyncioTestCase):
         watch.now = moment
         watch.app.draw()
 
-    def box(self, watch):
-        """The lines Needs you takes"""
-        self.assertIn("Needs you", watch.lines[1])
-        return range(1, next(y for y, line in enumerate(watch.lines) if line.startswith(("╰", "+-")) and y > 1) + 1)
-
-    def framed(self, watch):
-        """Whether the frame of Needs you is lit, which it is on every side or on none"""
-        edges = 0, watch.app.page.rows_width
-        lit = [piece for y in self.box(watch) for piece in pieces(watch.app, y)
-               if piece[0] == edges[0] or piece[0] + cell_len(piece[1]) == edges[1]]
-        found = {background == YELLOW for *_, background in lit}
-        self.assertEqual(len(found), 1, lit)
+    def framed(self, watch, name="Login"):
+        """Whether the row that asks is lit, which it is from one end to the other or not at all"""
+        row = next(y for y, line in enumerate(watch.lines) if f"[{name}]" in line)
+        inside = [piece for piece in pieces(watch.app, row)
+                  if 2 <= piece[0] < watch.app.page.rows_width - 2 and piece[1].strip() != "approval"]
+        found = {background == GOLD for *_, background in inside}
+        self.assertEqual(len(found), 1, inside)
         return found.pop()
 
     def lit(self, watch, y):
         """The columns the light on something merged covers"""
-        return [at for at, _, _, _, background in pieces(watch.app, y) if background in (GOLD, ORANGE)]
+        return [at for at, text, _, _, background in pieces(watch.app, y)
+                if background in (GOLD, ORANGE) and text.strip() != "approval"]
 
     def banners(self, watch):
-        return [y for y, line in enumerate(watch.lines) if "STAGE CLEAR" in line]
+        return [y for y, line in enumerate(watch.lines) if "QUEST COMPLETE" in line]
 
     def moving(self, watch):
         """Whether anything on the screen is lit"""
-        return any(background in (GOLD, ORANGE, YELLOW) for y in range(watch.app.canvas.size.height)
-                   for *_, background in pieces(watch.app, y))
+        return any(self.lit(watch, y) for y in range(watch.app.canvas.size.height))
 
 
 class ApprovalTest(GameTest):
@@ -111,7 +106,8 @@ class ApprovalTest(GameTest):
                     seen.append(self.framed(watch))
                     self.assertEqual(watch.lines[1:], still)
                     # What to read is never lit, so it stays as easy to read
-                    self.assertEqual(look_of(watch.app, APPROVE)[1], False)
+                    y = next(y for y, line in enumerate(watch.lines) if APPROVE in line)
+                    self.assertEqual(self.lit(watch, y), [])
                 self.assertEqual({seen[0], seen[-1]}, {True})
                 self.assertIn(False, seen)
                 # Three times in the two seconds: more often than three a second can harm people
@@ -123,13 +119,29 @@ class ApprovalTest(GameTest):
     async def test_what_the_flash_covers_can_be_read(self):
         tasks = [task(f"feat/t{n}", f"Task {n}") for n in range(12)]
         watch = Watch(look(tasks))
-        async with watch.app.run_test(size=(80, 20)) as pilot:
+        async with watch.app.run_test(size=(80, 16)) as pilot:
             await pilot.pause()
             await watch.show(pilot, look(tasks, [asking(f"feat/t{n}") for n in range(12)]))
-            self.assertRegex(watch.lines[max(self.box(watch))], r"\+\d+ more")
-            for y in self.box(watch):
-                self.assertEqual({color for *_, color, _, background in pieces(watch.app, y) if background == YELLOW},
+            self.assertRegex(watch.text, r"\+\d+ more need you")
+            for y in range(2, 6):
+                self.assertTrue(self.lit(watch, y))
+                self.assertEqual({color for *_, color, _, background in pieces(watch.app, y) if background == GOLD},
                                  {BACKGROUND})
+
+    async def test_each_row_flashes_for_its_own_two_seconds(self):
+        tasks = [task("feat/a", "First"), task("feat/b", "Second")]
+        watch = Watch(look(tasks))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await watch.show(pilot, look(tasks, [asking("feat/a")]))
+            watch.now = NOW + 1.5
+            await watch.show(pilot, look(tasks, [asking("feat/a"), asking("feat/b")]))
+            seen = []
+            for moment in (1.55, 1.75, 1.95, 2.05, 2.35, 3.45, 3.55):
+                self.at(watch, NOW + moment)
+                seen.append((self.framed(watch, "First"), self.framed(watch, "Second")))
+            self.assertEqual(seen, [(False, True), (True, True), (True, False), (False, False), (False, True),
+                                    (False, True), (False, False)])
 
     async def test_what_already_waited_at_the_start_neither_rings_nor_flashes(self):
         tasks = [task(), task("feat/cart", "Cart")]
@@ -139,7 +151,7 @@ class ApprovalTest(GameTest):
             await watch.show(pilot, look(tasks, [asking()]))
             self.assertEqual((self.rings(), self.framed(watch)), (0, False))
             await watch.show(pilot, look(tasks, [asking(), asking("feat/cart")]))
-            self.assertEqual((self.rings(), self.framed(watch)), (1, True))
+            self.assertEqual((self.rings(), self.framed(watch), self.framed(watch, "Cart")), (1, False, True))
 
     async def test_a_record_that_cannot_be_read_for_a_moment_does_not_make_it_ring_again(self):
         """Only its status says that it waits, as when its plyline wait ran on another machine"""
@@ -151,7 +163,7 @@ class ApprovalTest(GameTest):
                 await watch.show(pilot, waits)
                 self.assertEqual(self.rings(), 0 if first.board.unread else 1)
                 await watch.show(pilot, look(unread=["feat/login"]))
-                self.assertIn("Nothing needs you", watch.text)
+                self.assertNotIn("needs you", watch.text)
                 await watch.show(pilot, waits)
                 self.assertEqual(self.rings(), 0)
 
@@ -175,24 +187,23 @@ class StageClearTest(GameTest):
                     await watch.show(pilot, look(bases=[base(*merges(8))]))
                     self.assertEqual(self.rings(), 1)
                     [y] = self.banners(watch)
-                    self.assertIn("★ STAGE CLEAR  8 tasks merged ★", watch.lines[y])
-                    self.assertIn("deliver", watch.lines[y + 1])
+                    self.assertIn("? QUEST COMPLETE  8 tasks merged", watch.lines[y])
+                    self.assertIn("deliver", " ".join(watch.lines[y + 1:y + 3]))
                     still, seen = watch.lines[1:], []
                     for passed in (0.2, 0.6, 1, 1.4, 1.8):
                         self.at(watch, NOW + passed)
                         self.assertEqual(watch.lines[1:], still)
-                        self.assertFalse(self.framed(watch))
                         seen.append(self.lit(watch, y)[0])
                     self.assertEqual(seen, sorted(set(seen)))
                     for moment in (NOW + 2, NOW + HOUR):
                         self.at(watch, moment)
                         self.assertFalse(self.moving(watch))
                         self.assertEqual(self.banners(watch), [y])
-                    self.assertEqual(look_of(watch.app, "★ STAGE CLEAR  8 tasks merged ★"), (ORANGE, True))
+                    self.assertEqual(look_of(watch.app, "QUEST COMPLETE  8 tasks merged"), (GOLD, True))
                     watch.now = NOW
                     await watch.show(pilot, look(bases=[base()]))
                     self.assertEqual((self.banners(watch), self.rings()), ([], 0))
-                    self.assertIn("Nothing needs you", watch.text)
+                    self.assertNotIn("needs you", watch.text)
 
     async def test_a_new_task_takes_the_banner_away_and_its_merge_brings_it_back(self):
         watch = Watch(look([task("feat/t1", "Task 1")], bases=[base(*merges(1))]))
@@ -203,7 +214,7 @@ class StageClearTest(GameTest):
             await watch.show(pilot, look([task("feat/t2", "Task 2")], bases=[base(*merges(2))]))
             self.assertEqual((self.banners(watch), self.rings()), ([], 0))
             await watch.show(pilot, look(bases=[base(*merges(3))]))
-            self.assertIn("★ STAGE CLEAR  3 tasks merged ★", watch.text)
+            self.assertIn("? QUEST COMPLETE  3 tasks merged", watch.text)
             self.assertEqual(self.rings(), 1)
 
     async def test_a_task_that_came_and_merged_between_two_reads_clears_the_stage_again(self):
@@ -223,7 +234,7 @@ class StageClearTest(GameTest):
             await pilot.pause()
             await watch.show(pilot, look(bases=[base(*merges(2))]))
             self.assertEqual((len(self.banners(watch)), self.rings(), self.moving(watch)), (1, 0, False))
-            self.assertIn(TRY, watch.text)
+            self.assertIn(TRY, " ".join(watch.text.replace("║", " ").split()))
 
     async def test_a_base_that_cannot_be_read_for_a_moment_does_not_make_it_ring_again(self):
         unread, clear = look(bases=[base(delivery=Delivery.UNREAD)]), look(bases=[base(*merges(2))])
@@ -235,6 +246,35 @@ class StageClearTest(GameTest):
                     await watch.show(pilot, given)
                 self.assertEqual((len(self.banners(watch)), self.rings(), self.moving(watch)), (1, 0, False))
 
+    async def test_another_task_that_cannot_be_read_for_a_moment_does_not_make_it_ring_again(self):
+        """It may be of any base, so none counts as ready to deliver until it can"""
+        other = task("feat/n", "Next", base="next")
+        both = [base(*merges(2)), base(name="next")]
+        clear, unread = look([other], bases=both), look(unread=["feat/n"], bases=both)
+        for first, rings in ((clear, 0), (look([other, task("feat/t1", "Task 1")], bases=[base(*merges(1)), both[1]]),
+                                          1)):
+            watch = Watch(first)
+            async with watch.app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                await watch.show(pilot, clear)
+                self.assertEqual(self.rings(), rings)
+                watch.now += 5
+                for given in (unread, clear, unread, clear):
+                    await watch.show(pilot, given)
+                    self.assertEqual(len(self.banners(watch)), given is clear)
+                self.assertEqual((self.rings(), self.moving(watch)), (0, False))
+
+    async def test_a_new_task_that_could_not_be_read_at_first_lets_its_merge_ring(self):
+        clear = look(bases=[base(*merges(2))])
+        watch = Watch(clear)
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await watch.show(pilot, look(unread=["feat/t2"], bases=[base(*merges(2))]))
+            await watch.show(pilot, look([task("feat/t2", "Task 2")], bases=[base(*merges(2))]))
+            self.assertEqual(self.rings(), 0)
+            await watch.show(pilot, look(bases=[base(*merges(3))]))
+            self.assertEqual(self.rings(), 1)
+
     async def test_an_approval_and_a_cleared_stage_at_once_ring_once(self):
         tasks = [task("feat/t1", "Task 1"), task("feat/n", "Next", base="next")]
         watch = Watch(look(tasks, bases=[base(*merges(1)), base(name="next")]))
@@ -243,7 +283,7 @@ class StageClearTest(GameTest):
             await watch.show(pilot, look(tasks[1:], [asking("feat/n")], bases=[base(*merges(2)), base(name="next")]))
             self.assertEqual(self.rings(), 1)
             self.at(watch, NOW + 0.2)
-            self.assertTrue(self.framed(watch))
+            self.assertTrue(self.framed(watch, "Next"))
             self.assertTrue(self.lit(watch, self.banners(watch)[0]))
 
     async def test_each_base_that_can_be_delivered_has_its_own_banner(self):
@@ -251,18 +291,18 @@ class StageClearTest(GameTest):
         watch = Watch(look(bases=both))
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            self.assertRegex(watch.text, rf"★ STAGE CLEAR  2 tasks merged ★  {BASE} ")
-            self.assertRegex(watch.text, r"★ STAGE CLEAR  1 task merged ★  next ")
-            self.assertIn("Needs you 2", watch.lines[1])
+            self.assertRegex(watch.text, rf"\? QUEST COMPLETE  2 tasks merged  {BASE} ")
+            self.assertRegex(watch.text, r"\? QUEST COMPLETE  1 task merged  next ")
+            self.assertIn("! 2 need you", watch.lines[1])
             await resize(pilot, (60, 14))
-            self.assertRegex(watch.text, r"★ STAGE CLEAR  1 task merged ★  next |\+1 more")
+            self.assertRegex(watch.text, r"\? QUEST COMPLETE  1 task merged  next ")
 
     async def test_merges_left_out_of_the_count_and_those_without_a_check_are_told(self):
         given = base(merge(), merge("docs/a", "m2", unchecked=True))._replace(more=True)
         watch = Watch(look(bases=[given]))
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            self.assertIn("★ STAGE CLEAR  at least 2 tasks merged ★  1 of them without a check", watch.text)
+            self.assertIn("? QUEST COMPLETE  at least 2 tasks merged  1 of them without a check", watch.text)
 
 
 class ComboTest(GameTest):
@@ -275,7 +315,7 @@ class ComboTest(GameTest):
         return look(self.tasks[len(done):], waits, bases=[base(*reversed(made))])
 
     def combo(self, watch):
-        found = re.search(r"Done \d+(?:  x(\d+) COMBO)?", watch.text)
+        found = re.search(r"Done \d+(?:   x(\d+) COMBO)?", watch.text)
         return int(found[1] or 1) if found else None
 
     async def combos(self, *steps, first=None, size=(100, 30)):
@@ -355,10 +395,10 @@ class ComboTest(GameTest):
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             await watch.show(pilot, self.found([1, 2]))
-            self.assertRegex(watch.text, r"╭─ Done 2  x2 COMBO ─+ not in main yet ─╮")
-            self.assertEqual(look_of(watch.app, "x2 COMBO"), (GOLD, True))
+            self.assertRegex(watch.text, r"╔═ Loot   Done 2   x2 COMBO ═+ not in main yet ═╗")
+            self.assertEqual(look_of(watch.app, "x2 COMBO"), (TEXT, True))
             await resize(pilot, (60, 16))
-            self.assertRegex(watch.text, r"\n Done 2  x2 COMBO  not in main yet")
+            self.assertRegex(watch.text, r"\n Done 2   x2 COMBO  not in main yet")
 
 
 class EverywhereTest(GameTest):
@@ -378,17 +418,17 @@ class EverywhereTest(GameTest):
                 strips = list(watch.app.canvas.strips[1:])
                 self.at(watch, NOW + 0.5)
                 self.assertEqual(watch.app.canvas.strips[1:], strips)
-                self.assertIn("★ STAGE CLEAR  2 tasks merged ★", watch.text)
+                self.assertIn("? QUEST COMPLETE  2 tasks merged", watch.text)
                 self.assertIn("x2 COMBO", watch.text)
 
     async def test_a_terminal_without_the_star_gets_ascii(self):
-        for encoding, sign in (("ascii", "*"), ("cp1252", "*"), ("cp950", "★")):
+        for encoding in ("ascii", "cp1252", "cp950"):
             watch = Watch(look(**self.before), encoding=encoding)
             async with watch.app.run_test(size=(100, 30)) as pilot:
                 await pilot.pause()
                 await watch.show(pilot, look(**self.after))
                 self.at(watch, NOW + 0.5)
-                self.assertIn(f"{sign} STAGE CLEAR  2 tasks merged {sign}", watch.text)
+                self.assertIn("? QUEST COMPLETE  2 tasks merged", watch.text)
                 self.assertEqual({cell_len(line) for line in watch.lines}, {100})
 
     async def test_the_smallest_window_keeps_its_tasks_and_keys(self):
@@ -402,8 +442,8 @@ class EverywhereTest(GameTest):
                         self.at(watch, NOW + passed)
                         self.assertEqual((len(watch.lines), {cell_len(line) for line in watch.lines}),
                                          (size[1], {size[0]}))
-                        self.assertRegex(watch.selected[0], "> approval +Next")
-                        self.assertIn("Needs you 2", watch.lines[1])
+                        self.assertRegex(watch.selected[0], r">!  approval +\[Next\]")
+                        self.assertIn("! 2 need you", watch.lines[1])
                         self.assertIn(APPROVE, watch.text)
                         self.assertIn("Enter details", watch.lines[-1])
                         self.assertIn("q quit", watch.lines[-1])

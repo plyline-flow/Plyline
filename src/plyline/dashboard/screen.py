@@ -13,14 +13,14 @@ from textual.widget import Widget
 from rich.segment import Segment
 from rich.style import Style
 
-from . import board_view, detail_view, top_view
+from . import board_view, detail_view, lists, top_view
 from .board import TASK, EventKind
 from .board_view import Choice
-from .drawing import BACKGROUND, encodable, fill
+from .drawing import BACKGROUND, DIM, encodable, fill
 from .feed import Feed, Look
 from .news import Fresh, News
 from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer
-from .words import agent_key, unseen
+from .words import agent_key, listed, unseen
 
 # How often to look for news, and how often to draw the passing time
 LOOK_EVERY, DRAW_EVERY = 0.25, 1
@@ -63,6 +63,7 @@ class Dashboard(App):
         Binding("up,k", "move(-1)"), Binding("down,j", "move(1)"),
         Binding("pageup", "page(-1)"), Binding("pagedown", "page(1)"),
         Binding("enter", "open"), Binding("escape", "leave"), Binding("d", "all_done"),
+        Binding("e", "all_events"),
         # Before Textual's own, which only tells about another key
         Binding("q,ctrl+c", "quit", priority=True),
     ]
@@ -123,10 +124,13 @@ class Dashboard(App):
         return {event.key for event in self.shown.board.events} if self.shown.board else set()
 
     def saw(self):
-        """The events on the screen are no longer new. Those there was no room for are"""
+        """The events on the screen are no longer new. Those there was no room for are, and those that show only when
+        asked for"""
         self.settle()
         if self.page and self.page.shows_events:
-            self.choice.seen = self.event_keys()
+            # Without those that are gone, which would add up while the dashboard stays open
+            self.choice.seen = self.event_keys() & self.choice.seen | {
+                event.key for event in listed(self.shown.board, self.choice.all_events)}
         elif self.detail and self.shown.board:
             self.choice.seen = self.choice.seen | {
                 event.key for event in detail_view.own_events(self.shown.board, self.detail)}
@@ -201,7 +205,8 @@ class Dashboard(App):
         return self.page.lines
 
     def detail_lines(self, width, height, now):
-        top = [top_view.header(self.shown, self.setting, width, now, unseen(self.shown.board, self.choice.seen)),
+        new = unseen(listed(self.shown.board, self.choice.all_events), self.choice.seen)
+        top = [top_view.header(self.shown, self.setting, width, now, new),
                *top_view.notices(self.shown, self.setting, width, height, now), []]
         parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now, self.lights(now))
         body = [line for part in parts for line in part]
@@ -220,9 +225,9 @@ class Dashboard(App):
         self.drawn = self.choice, (width, height), first
         body = body[first:first + room]
         body += [[]] * (room - len(body))
-        beyond = board_view.beyond(self.detail_most + room, room, first)
+        beyond = lists.beyond(self.detail_most + room, room, first)
         keys = SCROLL_KEYS if self.detail_most else SCROLL_KEYS[1:]
-        end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", board_view.DIM)]
+        end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", DIM)]
         return [fill(line, width) for line in (*top, *body, end)]
 
     async def on_event(self, event):
@@ -258,6 +263,11 @@ class Dashboard(App):
     def action_all_done(self):
         if not self.detail:
             self.choice.all_done = not self.choice.all_done
+            self.draw()
+
+    def action_all_events(self):
+        if not self.detail:
+            self.choice.all_events = not self.choice.all_events
             self.draw()
 
     def on_click(self, event: events.Click):

@@ -13,6 +13,7 @@ from ..settings import Settings
 from ..wait_status import one_line, with_history
 from .background_git import BackgroundGit
 from .board import Board, Event, branches, build, merge_events
+from .checks import Checks
 from .claude_source import ClaudeSource, Snapshot
 
 LOCAL_EVERY = 2
@@ -56,6 +57,7 @@ class Feed:
         self._folders = self._claude = None
         self._events: Tuple[Event, ...] = ()
         self._histories: Dict[str, overview.History] = {}
+        self._checks = Checks(git)
         self._stopping, self._news = threading.Event(), threading.Event()
 
     def start(self):
@@ -102,8 +104,10 @@ class Feed:
                 return
             left = wait_state.read(self._folders[0])
             tasks, waits = with_history(self.git, found.tasks, left, self._histories)
+            # Asked for only while something can be checked, as each base costs a git command once it moved
+            typical = {base.name: self._checks.typical(base.name, base.sha) for base in found.bases if found.tasks}
             made = build(found._replace(tasks=tasks), read_at, waits, snapshot, self.clock(), self.settings.stale,
-                         self.settings.turn)
+                         self.settings.turn, typical)
             self._events = merge_events(self._events, made.events)
         except Exception as error:  # noqa: BLE001 - as above
             self.look = replace(self.look, local_trouble=_why(error))

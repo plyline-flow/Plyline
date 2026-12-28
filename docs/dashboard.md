@@ -31,7 +31,8 @@ It ends with 0 when you close it. It ends with 8 when Textual isn't installed, a
 | Page Up and Page Down | The same, half a window at a time |
 | Enter | Open the selected row's details |
 | Esc | Go back to the main page |
-| `d` | List all done tasks, or only the newest three again |
+| `d` | List all done tasks, or only as many as there is room for |
+| `e` | List all events, or only the important ones again |
 | `q` or Ctrl-C | Close the dashboard |
 
 The mouse works too: a click selects a row, a second click opens it, and the wheel moves like Up and Down.
@@ -40,27 +41,34 @@ The mouse works too: a click selects a row, a second click opens it, and the whe
 
 The first line names the integration branch and where it is delivered to, the repo, how many agents run, and how long ago the remote was read. When the remote can't be read, a line starting with `!` says why and since when, and the page keeps showing what it last knew.
 
-- Needs you lists what only you can do. Either a task waits for your approval, or every task on an integration branch has merged and it is ready for you to try and deliver, which shows as `★ STAGE CLEAR  8 tasks merged ★` until it is delivered or a new task starts on it. You answer in the conversation with your agent, since the dashboard has no key for it.
-- Merge lock shows which task is being checked on each integration branch, for how long, and who waits behind it. `may be gone` means that the holder has stopped renewing the lock for longer than `plyline.turn`.
-- In progress has one line per task: its stage, title, agent, a note on what it is doing or what went wrong, and the time since its first agent started. The line at the bottom of the box repeats the selected row's note with its branch. Agents that belong to no task here, such as one that explores the code, follow under `Other agents`.
-- Done lists the tasks that have merged into the integration branch and aren't in the branch it is delivered to yet. They leave the list once they are delivered. A dropped task doesn't show here. From the second merge in a row on, the title counts them, as in `x2 COMBO`.
-- Events lists what happened, newest first. `*` at the start of a line marks what is new since you last pressed a key or clicked. A merge stands between two `★` in orange, and `✓` marks an agent that finished. In a terminal whose encoding lacks these signs they show as `*` and `+`.
+The page has four boxes, dressed up as a quest log:
+
+- Quest log, In progress lists the tasks. Those that need you are pinned to the top, and the title counts them, as in `! 1 needs you`. A gold `!` marks a task that waits for your approval. A gold `?` marks an integration branch on which every task has merged, so that it is ready for you to try and deliver: it shows as `? QUEST COMPLETE  8 tasks merged` until it is delivered or a new task starts on it. The next step stands with each. You take it in the conversation with your agent, since the dashboard has no key for it.
+- Merge lock shows which task is being checked on each integration branch, for how long, and who comes after it. `may be gone` means that the holder has stopped renewing the lock for longer than `plyline.turn`.
+- Loot, Done lists the tasks that have merged into the integration branch and aren't in the branch it is delivered to yet. They leave the list once they are delivered. A dropped task doesn't show here. From the second merge in a row on, the title counts them, as in `x2 COMBO`.
+- Combat log, Events lists what happened, newest first: merges, failed checks, tasks that need your approval, stalled tasks, and agents that were stopped or cut off. `e` adds the rest, such as agents that started or finished and who got the merge lock. A merge reads `You receive loot: [Login page]`. `*` at the start of a line marks what is new since you last pressed a key or clicked. Events that only `e` shows don't count as new in the title until you list them.
+
+A task takes two lines where there is room for all of them that way. The first has its stage, title, agent and the time since its first agent started. The second has a note on what it is doing or what went wrong, on five cells: coding, review, queued, checking and merged. The cells a task is past are dimly lit in the color of its stage and the one it is at is brighter. A cell stays dark when the task has yet to get there, when no review was seen, and when the dashboard can't tell. An approval waits in the third cell, and a failure marks the cell it happened in.
+
+While a check runs, its cell fills up and the note says how long checks usually take, as in `checking for 40s of ~1m`. That is the median of the last five merges this clone pushed to the integration branch. Without one, the cell is full and the note has only the time so far.
+
+In a lower window each task takes one line without cells, and the line at the bottom of the box repeats the selected row's note with its branch. Agents that belong to no task here, such as one that explores the code, follow under `Other agents`.
 
 While the dashboard is open, it points out what is new:
 
-- When a task comes to need your approval, the terminal bell rings and the frame of Needs you flashes yellow for 2 seconds.
+- When a task comes to need your approval, the terminal bell rings and its row flashes gold for 2 seconds.
 - When a task merges, a light passes over its event and its line in Done for 2 seconds.
-- When `STAGE CLEAR` appears, the bell rings and the light passes over it once.
+- When `QUEST COMPLETE` appears, the bell rings and the light passes over it once.
 
-However much comes up in one update, the bell rings once. What was already there when you opened the dashboard neither rings nor lights up. With `NO_COLOR` set the bell still rings and nothing lights up. Whether you hear the bell is up to your terminal's settings.
+However much comes up in one update, the bell rings once. What was already there when you opened the dashboard neither rings nor lights up. With `NO_COLOR` set the bell still rings and nothing lights up, and the cells don't show. Whether you hear the bell is up to your terminal's settings.
 
-The combo counts the merges since you opened the dashboard, on all integration branches together. A failed check, a conflict or a timeout ends it, and the next merge starts a new one. Waiting for an approval or a reason, dropping a task or stopping a wait doesn't end it.
+The combo counts the merges since you opened the dashboard, on all integration branches together. A failed check, a conflict or a timeout ends it, and the next merge starts a new one. Waiting for an approval or a reason, dropping a task or stopping a wait doesn't end it. When another task fails while a check runs, the merge of that check can go uncounted, since git has only the time its check began.
 
 ### Stages
 
-Tasks are listed in this order, so the ones to look at come first. Failed and stalled ones have a red background.
+Tasks are listed in this order, so the ones to look at come first. The name of the stage stands on a block of its color.
 
-The colors follow the rarity colors of items in games, and get rarer the closer a task is to done. Yellow and red stand apart from them, for what needs a look.
+The colors follow the rarity colors of items in games, and get rarer the closer a task is to done. Gold and red stand apart from them. Gold is only for what needs you.
 
 | Stage | Color |
 |---|---|
@@ -68,9 +76,9 @@ The colors follow the rarity colors of items in games, and get rarer the closer 
 | `review` | White |
 | `queued` | Blue |
 | `checking` | Purple |
-| Done | Orange |
+| Done | Orange, on the title of the task |
 | `idle` | A darker gray |
-| `approval` | Yellow |
+| `approval` | Gold |
 | `failed`, `stalled` | Red |
 
 | Stage | Meaning |
@@ -88,7 +96,7 @@ The colors follow the rarity colors of items in games, and get rarer the closer 
 
 <img src="dashboard-task.png" width="840" alt="The page about one task, whose check failed. Boxes show its steps: code is active, review and lock are done, check failed and plyline/beta is pending. Below them are the reason, the path of the log, the branch, commit, status and scope, then its two agents, a reviewer that finished and an implementer that is running, and the task's events.">
 
-Enter opens a page about the selected task, with its steps on the way to the integration branch, the reason and the log's path when a check failed, its agents and its events. The steps are code, review, lock, check and the integration branch. A step that is done has its stage's color, the one the task is at has it in bold, and those still to come are dark. Besides `done`, `active`, `failed` and `pending`, a step can say:
+Enter opens a page about the selected task. It begins with the title, the stage, the branch, the agent and the time since the first agent started. Below that are its steps on the way to the integration branch, the reason and the log's path when a check failed, its agents and its events. The steps are code, review, lock, check and the integration branch. A step that is done has its stage's color, the one the task is at has it in bold, and those still to come are dark. Besides `done`, `active`, `failed` and `pending`, a step can say:
 
 - `not seen`: the task is past it and nothing shows that it happened, such as a review no agent did.
 - `skipped`: the task merged [without checks](commands.md#merging-without-checks).
@@ -101,7 +109,7 @@ An agent is `running`, `finished`, `stopped` when you or its session stopped it,
 Every page fills the window and follows it while you drag it to another size. The selected row and what stands at the top of a page you scrolled stay where they are, as far as the new size has room for them, and are back once the window is as large as before.
 
 - From 173 columns on, Events has a column of its own on the right. In a narrower window it is below the other boxes.
-- When the window isn't tall enough, Done shrinks to one line first. Then Events goes, and the first line of the page counts what you haven't seen, as in `3 new`. In progress scrolls when its tasks don't fit.
+- The tasks get the height first: one line each, then two. After them come up to five events, and Done gets what is left, with at least three rows or else one line. When there is no room for Events, the first line of the page counts what you haven't seen, as in `3 new`. In progress scrolls when its tasks don't fit, and what needs you stays at the top.
 - The smallest size is 60 columns by 14 lines. In a smaller window the dashboard only says so.
 
 ## What it reads

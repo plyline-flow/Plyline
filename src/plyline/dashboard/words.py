@@ -1,26 +1,30 @@
 """How the dashboard names and colors things, the same on every page"""
 import time
 
-from ..wait_status import duration
-from .board import Board, EventKind, Stage, Step, TaskRow
+from ..wait_status import Failure, duration
+from .board import Board, Event, EventKind, Stage, Step, TaskRow
 from .claude_source import Agent, State
-from .drawing import (BLUE, DIM, GRAY, GREEN, ORANGE, PURPLE, RED, TEXT, YELLOW, bold, cell, cut, fill, length,
-                      sweep)
+from .drawing import (BACKGROUND, BLUE, DIM, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, TEXT, Line, bold, cell, cut,
+                      fill, length, sweep)
 
 CODE, REVIEW, LOCK, CHECK, MERGED = STEPS = GRAY, TEXT, BLUE, PURPLE, ORANGE  # in the order of a row's steps
-STAGES = {Stage.APPROVAL: YELLOW, Stage.FAILED: RED, Stage.STALLED: RED, Stage.CHECKING: CHECK, Stage.QUEUED: LOCK,
+STAGES = {Stage.APPROVAL: GOLD, Stage.FAILED: RED, Stage.STALLED: RED, Stage.CHECKING: CHECK, Stage.QUEUED: LOCK,
           Stage.REVIEW: REVIEW, Stage.CODING: CODE, Stage.IDLE: DIM}
-AGENTS = {State.RUNNING: ("running", BLUE), State.FINISHED: ("finished", DIM), State.STOPPED: ("stopped", RED),
+# The blocks behind these two are darker than their colors, so that most rows of a busy list stay calm
+CODING, IDLE = "#59636c", "#3a434b"
+BLOCKS = {CODE: (TEXT, CODING), DIM: (TEXT, IDLE)}
+BLOCK_WIDTH = 10
+AHEAD = "#1b2026"  # behind the steps a task has yet to reach, and those nobody can tell about
+AGENTS = {State.RUNNING: ("running", CODE), State.FINISHED: ("finished", DIM), State.STOPPED: ("stopped", RED),
           State.SESSION_GONE: ("cut off", RED), State.UNKNOWN: ("unknown", DIM)}
-EVENTS = {EventKind.MERGED: bold(MERGED), EventKind.WAIT_ENDED: YELLOW, EventKind.STALLED: RED,
-          EventKind.AGENT_STOPPED: RED, EventKind.SESSION_ENDED: RED}
-SIGNS = {EventKind.MERGED: ("★", bold(MERGED)), EventKind.AGENT_FINISHED: ("✓", GREEN)}
-ALARMS = (Stage.FAILED, Stage.STALLED)
+# Those that show without being asked for, along with a check that failed
+NEWS = (EventKind.MERGED, EventKind.NEEDS_APPROVAL, EventKind.STALLED, EventKind.AGENT_STOPPED,
+        EventKind.SESSION_ENDED)
 
 
 def step_style(step: Step, color):
     """How a step whose own color this is shows its state"""
-    return {Step.DONE: color, Step.ACTIVE: bold(color), Step.FAILED: RED, Step.SKIPPED: YELLOW}.get(step, DIM)
+    return {Step.DONE: color, Step.ACTIVE: bold(color), Step.FAILED: RED, Step.SKIPPED: TEXT}.get(step, DIM)
 
 
 def plural(count, noun):
@@ -32,14 +36,31 @@ def name(row):
     return row.title or row.branch
 
 
+def link(text, width=None):
+    """A task's name as everything writes it, in at most this many columns"""
+    return f"[{text if width is None else cut(text, width - 2)}]"
+
+
+def block(text, color):
+    """A state on a block of its color"""
+    ink, behind = BLOCKS.get(color, (BACKGROUND, color))
+    return cell(f" {text}", BLOCK_WIDTH), f"{bold(ink)} on {behind}"
+
+
 def names(board: Board):
     """{key: name} of everything an event or a lock can be about"""
     return {row.key: name(row) for row in (*board.tasks, *board.done)}
 
 
-def unseen(board: Board, seen):
-    """How many events are new to the person"""
-    return sum(event.key not in seen for event in board.events)
+def listed(board: Board, every):
+    """The events the main page lists: every one, or only those that matter to somebody who just looks in"""
+    return [event for event in board.events
+            if every or event.kind in NEWS or event.failure is Failure.CHECK]
+
+
+def unseen(events, seen):
+    """How many of them are new to the person"""
+    return sum(event.key not in seen for event in events)
 
 
 def agent_key(agent: Agent):
@@ -79,17 +100,21 @@ def clock(moment, now, about=False):
     return ("~" if about else " ") + time.strftime("%H:%M" if same_day else "%m-%d", then)
 
 
-def event_line(event, now, new, width, light=None, owner=None, owner_width=0):
-    """The owner, in this many columns, only where events of several tasks stand together. light is how far the one
-    that passes over a new merge got"""
-    line = [("* " if new else "  ", bold(YELLOW)),
-            (f"{clock(event.time, now, event.kind is EventKind.MERGED)}  ", DIM)]
-    if owner_width:
-        line.append((f"{cell(owner or '-', owner_width)}  ", TEXT if new else DIM))
-    # A column of its own, so that all the texts begin in the same one
-    sign, style = SIGNS.get(event.kind, (" ", DIM))
-    after = f" {sign}" if event.kind is EventKind.MERGED else ""
-    line.append((f"{sign} ", style))
-    line.append((cut(event.text, width - length(line) - len(after)), EVENTS.get(event.kind, TEXT if new else DIM)))
-    line = fill([*line, (after, style)], width)
+def event_line(event: Event, now, new, width, owner, several, light=None, own_page=False) -> Line:
+    """owner is the name of the task it is about, if any, which goes without saying on that task's own page; several is
+    whether tasks merge into more than one branch; light is how far the one that passes over a new merge got"""
+    line: Line = [("* " if new else "  ", bold(TEXT)),
+                  (f"{clock(event.time, now, event.kind is EventKind.MERGED)}  ", DIM)]
+    if event.kind is EventKind.MERGED:
+        before, after = "You receive loot: ", f"  {event.text}" if several else ""
+    else:
+        before, after = "", f" {'failed its check' if event.failure is Failure.CHECK else event.text}"
+        owner = None if own_page else owner
+    # Where not all of it fits the name gives way first, though not beyond a third of the line
+    room = max(16, width // 3, width - length([*line, (before + after, "")]))
+    line += [(before + (link(owner, room) if owner else ""), DIM)]
+    if event.kind is EventKind.AGENT_FINISHED:
+        line += [(" " if owner else "", DIM), ("✓", GREEN)]
+    line.append((after if owner or event.kind is EventKind.AGENT_FINISHED else after[1:], DIM))
+    line = fill(line, width)
     return line if light is None else sweep(line, light)
