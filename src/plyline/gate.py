@@ -2,8 +2,10 @@
 
 It stays between merges so that files git ignores, such as installed dependencies and build caches, are still there.
 """
+import contextlib
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -15,6 +17,8 @@ from .git import Git, GitError
 
 TAIL_LINES = 20
 POLL = 0.2
+# Seconds the git of a wait that was stopped gets to finish in the gate
+LEAVE_LIMIT = 60
 GUARD = Path(__file__).with_name("guard.py")
 
 
@@ -36,6 +40,42 @@ def lock_file(handle):
     else:
         import fcntl
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_file(handle):
+    """Lets the lock go also for a daemon that inherited the handle. On Windows none does, and closing it is enough"""
+    if sys.platform != "win32":
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _within_limit(act):
+    """Tries act until it works, since it raises OSError while a git of an earlier wait is in the way"""
+    deadline = time.monotonic() + LEAVE_LIMIT
+    while True:
+        try:
+            return act()
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(POLL)
+
+
+def _delete_read_only(delete, path, _):
+    os.chmod(path, stat.S_IWRITE)
+    delete(path)
+
+
+def _delete_folder(path):
+    if sys.platform == "win32":
+        # Windows refuses to delete read-only files, such as git's objects, and those a process still uses
+        _within_limit(lambda: shutil.rmtree(path, onerror=_delete_read_only))
+    else:
+        shutil.rmtree(path)
+
+
+def _locks_in(folder):
+    return sorted(path for path in folder.rglob("*.lock") if path.is_file())
 
 
 def _start(command, cwd, env, log):
@@ -63,6 +103,7 @@ class Gate:
         self.path = git.worktrees_dir() / "_gate" / safe
         self.logs = Path(git.common_dir()) / "plyline" / "logs"
         self._lock_path = Path(git.common_dir()) / "plyline" / f"gate-{safe}.lock"
+        self._mark = Path(git.common_dir()) / "plyline" / f"git-{safe}.lock"
         self._no_hooks = Path(git.common_dir()) / "plyline" / "no-hooks"
         self._handle = None
 
@@ -81,6 +122,76 @@ class Gate:
     def __exit__(self, *_):
         self._handle.close()
 
+    @contextlib.contextmanager
+    def _git_to_itself(self):
+        """Yields the lock that each git in the gate has to inherit, once none of an earlier wait is at work there.
+
+        A git can outlive a wait that was killed, and what git started can outlive a git that was stopped; both then
+        still hold the lock. The lock's file is also the mark that the gate wasn't left clean, see _mark_clean"""
+        unclean = self._mark.exists()
+        with self._take_git_lock() if unclean else self._new_git_lock() as handle:
+            if unclean:
+                self._delete_if_broken(handle)
+            try:
+                yield handle
+            except Exception:
+                _unlock_file(handle)
+                raise
+            _unlock_file(handle)
+
+    def _mark_clean(self):
+        """Without the mark, the next wait removes no lock it finds in the gate, since a git elsewhere in the clone,
+        such as git gc, may hold it. So the mark stays unless the merge conflicted or passed its checks: whatever else
+        ended the wait may have killed a git, its own or the checks'"""
+        with contextlib.suppress(OSError):
+            self._mark.unlink()
+
+    def _new_git_lock(self):
+        handle = open(self._mark, "a+")
+        lock_file(handle)
+        return handle
+
+    def _take_git_lock(self):
+        """The lock an earlier wait left, or a new one when only a daemon still holds that"""
+        handle = open(self._mark, "a+")
+        with contextlib.suppress(OSError):
+            _within_limit(lambda: lock_file(handle))
+            return handle
+        handle.close()
+        folder = self._git_dir()
+        # git worktree add removes what it made so far when it is stopped, but not the git it started to fill the gate
+        blocking = _locks_in(folder) if folder else [self._mark]
+        if blocking:
+            raise self._in_use(blocking)
+        # git at work has nearly always locked something, so what is still there is taken for a daemon that git or a
+        # hook started
+        self._mark.unlink()
+        return self._new_git_lock()
+
+    def _gate_git(self, cwd, handle):
+        # The file system monitor is a daemon that would inherit the lock and outlive the wait. Empty, since git before
+        # 2.36 takes "false" for the name of a program
+        return Git(cwd, self.git.remote, options=("-c", "core.fsmonitor="),
+                   inherited=() if sys.platform == "win32" else (handle.fileno(),))
+
+    def _git_dir(self):
+        """The gate's own git directory, or None when there is no gate or it is of no use"""
+        if not self._belongs_to_repo():
+            return None
+        return Path(Git(self.path, self.git.remote).out("rev-parse", "--absolute-git-dir"))
+
+    def _delete_if_broken(self, handle):
+        """Deletes the gate if git was killed in it or its index or HEAD can't be read; it is then made anew"""
+        folder = self._git_dir()
+        if folder and (_locks_in(folder) or not self._gate_git(self.path, handle).ok("reset", "-q", "--hard")):
+            self._delete()
+
+    def _in_use(self, files):
+        listed = "".join(f"\n  {path}" for path in files)
+        return GitError(f"something that an earlier wait started, such as git, may still run in {self.path}, since these"
+                        f" files are still there or in use:{listed}\nOnce you made sure that nothing runs in that"
+                        " folder, delete them and wait again")
+
     def _belongs_to_repo(self):
         """Whether the folder holds a worktree of this repo: a repo that was deleted or moved leaves its gate behind,
         and the next repo in its place finds it"""
@@ -90,22 +201,31 @@ class Gate:
                                                     check=False)
         return found.returncode == 0 and os.path.samefile(found.stdout.strip(), self.git.common_dir())
 
-    def _remove_left_over(self):
+    def _delete(self):
         if not self.path.is_dir():
             return
         try:
-            shutil.rmtree(self.path)
+            _delete_folder(self.path)
         except OSError as error:
-            raise GitError(f"{self.path} is left over from another repo and can't be removed: {error}\n"
+            raise GitError(f"{self.path} is broken or left over from another repo and can't be removed: {error}\n"
                            "The gate holds nothing but files of past checks; delete it by hand") from error
 
     def merge(self, base_sha, head_sha, message):
         """The merge commit of head into base_sha, or None when they conflict, with the files that conflict"""
+        with self._git_to_itself() as handle:
+            merged, conflicts = self._merge(base_sha, head_sha, message, handle)
+        if merged is None:
+            self._mark_clean()
+        return merged, conflicts
+
+    def _merge(self, base_sha, head_sha, message, handle):
+        gate = self._gate_git(self.path, handle)
         if not self._belongs_to_repo():
-            self._remove_left_over()
+            self._delete()
             self.git.run("worktree", "prune")
-            self.git.run("worktree", "add", "-q", "--detach", str(self.path), base_sha)
-        gate = Git(self.path, self.git.remote)
+            # Forced twice, since git keeps a worktree it was stopped from making marked as locked
+            self._gate_git(self.git.cwd, handle).run("worktree", "add", "-q", "-f", "-f", "--detach", str(self.path),
+                                                     base_sha)
         gate.run("merge", "--abort", check=False)
         gate.run("checkout", "-q", "--detach", "--force", base_sha)
         # -x is left out on purpose: ignored files are the dependencies and caches worth keeping
@@ -142,6 +262,7 @@ class Gate:
                     _stop(guard)
             if guard.returncode != 0:
                 return CheckResult(False, command=command, log=log_path, status=guard.returncode)
+        self._mark_clean()
         return CheckResult(True)
 
 

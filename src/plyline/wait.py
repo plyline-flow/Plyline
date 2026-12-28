@@ -244,7 +244,7 @@ class Waiter:
                 print(f"Warning: plyline.check is none, so nothing tests {self.branch} {head[:7]} merged with"
                       f" {self.base} {base_sha[:7]}; the merge records that it ran no check")
                 self.unchecked = True
-                result = gates.CheckResult(True)
+                result = gate.check([], {}, lock.lost, self.branch)
             else:
                 env = {"PLYLINE_BASE": self.base, "PLYLINE_BRANCH": self.branch, "PLYLINE_BASE_SHA": base_sha,
                        "PLYLINE_HEAD_SHA": head, "PLYLINE_ROOT": str(self.root)}

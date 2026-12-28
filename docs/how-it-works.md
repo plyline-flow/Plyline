@@ -40,6 +40,17 @@ A wait that loses the lock while checking, because its renewals didn't reach the
 
 Checks run in a worktree kept for each integration branch on the machine that runs `wait`, `<repo>-worktrees/_gate/<base>`. Before each merge it is reset to the integration branch and cleaned of untracked files, but not of files git ignores, so installed dependencies and build caches survive between merges. A gate worktree that belongs to another repo, left behind when a clone was deleted or moved and another took its place, is deleted and made again. The merge runs with an empty hooks folder, so none of the repo's git hooks run, such as commit-msg, pre-merge-commit or prepare-commit-msg: the merge message is Plyline's own, the checks are what test the merge, and the merge buttons of hosted remotes skip local hooks too. An OS file lock keeps two waits on one machine out of it at the same time, and the system lets that lock go however the process ends. Each check runs under a small guard process that holds the other end of a pipe from `wait`. The system closes that pipe however `wait` ends, even by a kill it can't catch, and the guard then stops the check and everything it started, so no check outlives its wait or runs on in the gate while the next merge is checked there. On Linux and macOS the check gets a process group of its own; on Windows the guard puts itself and the check in a job object the system ends along with the guard.
 
+A git that is killed in the gate, along with its wait or by itself, leaves lock files such as `index.lock` and files it had only half written. When the last wait didn't end with passed checks or a conflict, the next one looks for lock files in the gate worktree's own git directory, those of its submodules included, and for an index or `HEAD` git can't read. If it finds any, it deletes the gate and makes it again, so that check has to install its dependencies again. Otherwise the gate stays as it is, with everything git ignores.
+
+Git, or something it started, can outlive a wait that was stopped. The next wait gives that up to a minute to end. If it still runs then:
+
+- With lock files left, or with the gate only half made, `wait` ends with 8 and lists the files to delete once you made sure that nothing runs in the gate anymore.
+- Otherwise it is taken for a daemon, such as one a `post-checkout` hook started, and `wait` goes on. The waits after it don't wait for that daemon again.
+
+Git's file system monitor is turned off in the gate, since it is such a daemon. On Windows `wait` can't tell that something still runs, but only that a file is in use; it tries for up to a minute to delete the gate, and then ends with 8.
+
+If the gate has a problem that `wait` doesn't see, delete its whole folder while no `wait` runs. The next one makes it again.
+
 ## Design choices
 
 **Register the task before writing code.** The records are the work in progress. Their titles, scopes and statuses show who is doing what, so there is no separate board to keep up, and an agent can see that a feature is taken before it starts on it.
