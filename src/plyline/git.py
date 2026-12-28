@@ -12,6 +12,10 @@ from .errors import Stop
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 # rev-parse --path-format needs it; an older git prints the option back instead of failing, which garbles the path
 OLDEST = (2, 31)
+# On macOS git would spell a name it is given in composed characters, and not find one that isn't
+AS_NAMED = ("-c", "core.precomposeunicode=false")
+# How many bytes git itself looks at for a NUL, which makes a file binary
+PART = 8000
 # Seconds a git that is told to stop gets for removing its lock files, before it is killed
 END_LIMIT = 5
 
@@ -113,6 +117,15 @@ class Git:
 
     def has(self, sha):
         return self.ok("cat-file", "-e", f"{sha}^{{commit}}")
+
+    def parts(self, blob):
+        """A blob's bytes in parts, for one that may not fit into memory; none when there is no such blob"""
+        # It is in this repo by now, so nothing here can hang on a network, which BackgroundGit guards against in run
+        with subprocess.Popen(["git", *self.options, *AS_NAMED, "cat-file", "blob", blob], cwd=self.cwd,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              pass_fds=self.inherited) as process:
+            while part := process.stdout.read(PART):
+                yield part
 
     def push(self, *refspecs, leases=()):
         """One atomic push; each lease is (ref, expected sha), None meaning the ref must not exist yet"""

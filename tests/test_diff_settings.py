@@ -4,6 +4,8 @@ import os
 import re
 import subprocess
 import sys
+import tracemalloc
+import unicodedata
 from pathlib import Path
 from unittest import mock
 
@@ -13,7 +15,7 @@ sys.path.insert(0, str(SRC))
 
 from plyline import risk, settings  # noqa: E402
 from plyline.dashboard.background_git import BackgroundGit  # noqa: E402
-from plyline.git import Git  # noqa: E402
+from plyline.git import Git, GitError  # noqa: E402
 
 DROP_THREE = TESTS.replace("    def test_three(self):\n        self.assertEqual(1, 1)\n\n", "")
 DROP_TWO_AND_THREE = DROP_THREE.replace("    def test_two(self):\n        self.assertEqual(1, 1)\n\n", "")
@@ -133,6 +135,13 @@ class DiffSettingsTest(PlylineTest):
         self.assertPersonNeeded(self.change({"zero.test.js": f"// \0\n{one}\n\n{two}\n"}), "zero.test.js: c",
                                 {"zero.test.js": f"// \0\n{one}\n"})
 
+    def test_code_the_repo_has_marked_as_binary_before_the_task_merges_and_is_delivered_whatever_its_bytes(self):
+        self.seed({".gitattributes": "*.min.js binary\n", "tests/a.min.js": b"var a='caf\xe9',b=1;c()\n"})
+        seeded = git(self.main, "rev-parse", "HEAD")
+        worktree = self.change({"tests/a.min.js": b"var z='na\xefve';y(z,2)\n"})
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        self.assertExit(self.plyline(self.main, "deliver", "--into", "main", "--since", seeded), 0, "Task lost")
+
     def test_a_risky_path_needs_a_reason_from_a_subfolder_too(self):
         git(self.main, "config", "plyline.riskPath", "lib.py")
         worktree = self.change({"lib.py": "def f(): return 1  # same\n"})
@@ -149,9 +158,9 @@ class SameReviewTest(PlylineTest):
     """The review of a change under one setting after another, as the commands and the dashboard read it"""
     SELF = True
 
-    def review(self, old, new, folder=".", reader=Git):
+    def review(self, old, new, folder=".", reader=Git, checks=()):
         there = reader(self.main / folder)
-        return risk.review(there, old, new, settings.load(there).risk_paths, [])
+        return risk.review(there, old, new, settings.load(there).risk_paths, checks)
 
     def changed(self, before, after):
         return commit_bytes(self.main, before, "before"), commit_bytes(self.main, after, "after")
@@ -183,13 +192,22 @@ class SameReviewTest(PlylineTest):
                     finally:
                         git(self.main, "config", "--unset", key)
 
+    def test_no_attribute_changes_a_review_or_its_digests(self):
+        old, new = self.changed({"test_lib.py": TESTS, ".github/ci.yml": "a: 1\nb: 2\n"},
+                                {"test_lib.py": DROP_THREE, ".github/ci.yml": "a: 2\nb: 2\n"})
+        plain = self.review(old, new)
+        info = self.main / ".git" / "info" / "attributes"
+        info.parent.mkdir(exist_ok=True)
+        for attributes in ("-diff", "binary", "diff", "diff=shown"):
+            with self.subTest(attributes):
+                info.write_bytes(f"* {attributes}\n".encode())
+                self.assertEqual(self.review(old, new), plain)
+
     def commit_tree(self, files, parent="HEAD"):
         """A commit of files whose names this machine's file system may not take or may not tell apart"""
-        entries = b""
-        for name, text in files.items():
-            blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.main, input=text.encode(),
-                                  capture_output=True, check=True).stdout.strip()
-            entries += b"100644 " + blob + b"\t" + name.encode() + b"\0"
+        blobs = {text: subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.main, input=text.encode(),
+                                      capture_output=True, check=True).stdout.strip() for text in set(files.values())}
+        entries = b"".join(b"100644 " + blobs[text] + b"\t" + name.encode() + b"\0" for name, text in files.items())
         index = {"GIT_INDEX_FILE": str(self.tmp / f"index-{len(list(self.tmp.iterdir()))}")}
         subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=self.main, input=entries, check=True,
                        env={**os.environ, **index})
@@ -275,7 +293,8 @@ class SameReviewTest(PlylineTest):
 
     def test_a_nul_hides_no_line_that_a_test_file_loses(self):
         code, data = "f()\nassert(g())\n", "a\nb\n"
-        for name, before, after in (("tests/sum.js", f"// \0\n{code}", "// \0\nf()\n"), ("tests/data.txt", data, "\0\nb\n")):
+        for name, before, after in (("tests/sum.js", f"// \0\n{code}", "// \0\nf()\n"),
+                                    ("tests/data.txt", data, "\0\nb\n")):
             with self.subTest(name):
                 old, new = self.changed({name: before}, {name: after})
                 self.assertEqual(self.review(old, new).record, {name: f"{name} (test lines removed: 1)"})
@@ -285,3 +304,147 @@ class SameReviewTest(PlylineTest):
         old, first = self.changed({name: b"\x89PNG\0\n"}, {name: b"\x89PNG\0\na\r\nb\n"})
         second = commit_bytes(self.main, {name: b"\x89PNG\0\na\nb\n"}, "another line end")
         self.assertNotEqual(self.review(old, first).reason_digest, self.review(old, second).reason_digest)
+
+    def test_code_that_is_not_utf_8_is_data_only_where_the_repo_itself_said_so_before(self):
+        name, before, after = "tests/a.min.js", b"a('caf\xe9')\n", b"b('caf\xe8')\n"
+        info = self.main / ".git" / "info" / "attributes"
+        info.parent.mkdir(exist_ok=True)
+        elsewhere = self.tmp / "attributes"
+        elsewhere.write_bytes(b"*.js -diff\n")
+        theirs = self.tmp / "gitconfig"
+        theirs.write_bytes(f"[core]\n\tattributesFile = {elsewhere.as_posix()}\n".encode())
+
+        def refused(old, new):
+            for reader in (Git, BackgroundGit):
+                with self.assertRaisesRegex(GitError, "a.min.js.*UTF-8"):
+                    self.review(old, new, reader=reader)
+        old, new = self.changed({name: before}, {name: after, ".gitattributes": "*.js -diff\n"})
+        with self.subTest("the task says so"):
+            refused(old, new)
+        old, new = self.changed({".gitattributes": "*.css -diff\n*.js text\n", name: before}, {name: after})
+        with self.subTest("this clone says so"):
+            info.write_bytes(b"*.js -diff\n")
+            refused(old, new)
+            info.unlink()
+        with self.subTest("whoever runs it says so"):
+            with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(theirs)}):
+                refused(old, new)
+        with self.subTest("the repo said so, and the task takes it back"):
+            old, new = self.changed({"tests/.gitattributes": "*.js -diff\n", name: before},
+                                    {"tests/.gitattributes": None, name: after})
+            for reader in (Git, BackgroundGit):
+                self.assertNotIn(name, self.review(old, new, "web", reader).record)
+
+    def test_a_lost_test_counts_in_readable_code_the_repo_told_git_not_to_show(self):
+        old, new = self.changed({".gitattributes": "*.py -diff\n", "test_lib.py": TESTS}, {"test_lib.py": DROP_THREE})
+        self.assertEqual(self.review(old, new).tests.lost(), [("test_lib.py", "test_three")])
+
+    def test_a_risky_file_is_found_however_its_name_and_the_settings_compose_their_characters(self):
+        composed = "caf\u00e9.sh"
+        # As git init sets it on macOS
+        git(self.main, "config", "core.precomposeUnicode", "true")
+        for spelled in ("NFC", "NFD"):
+            name = unicodedata.normalize(spelled, composed)
+            old = self.commit_tree({name: "a\n"})
+            new = self.commit_tree({name: "b\n"}, old)
+            for given in ("NFC", "NFD"):
+                said = unicodedata.normalize(given, composed)
+                for path in (said, f":(glob)**/{said}"):
+                    with self.subTest("riskPath", spelled=spelled, given=given, path=path):
+                        git(self.main, "-c", "core.precomposeUnicode=false", "config", "plyline.riskPath", path)
+                        self.assertEqual(list(self.review(old, new).record), [name])
+                git(self.main, "config", "plyline.riskPath", "nothing")
+                with self.subTest("check", spelled=spelled, given=given):
+                    self.assertEqual(list(self.review(old, new, checks=[f"sh {said}"]).record), [name])
+
+    def test_what_a_risky_path_leaves_out_stays_out_only_under_the_name_given(self):
+        composed = "caf\u00e9.cfg"
+        apart = unicodedata.normalize("NFD", composed)
+        old = self.commit_tree({composed: "a\n", apart: "a\n"})
+        new = self.commit_tree({composed: "b\n", apart: "b\n"}, old)
+        found = risk.changed_files(Git(self.main), old, new, ["*.cfg", f":!{composed}"])
+        self.assertIn(apart, found)
+
+    def test_a_reason_for_a_binary_file_named_with_combining_characters_covers_its_content(self):
+        git(self.main, "config", "core.precomposeUnicode", "true")
+        git(self.main, "config", "plyline.riskPath", "*.png")
+        name = "cafe\u0301.png"
+        old = self.commit_tree({name: "\0a"})
+        first, second = self.commit_tree({name: "\0b"}, old), self.commit_tree({name: "\0c"}, old)
+        self.assertNotEqual(self.review(old, first).reason_digest, self.review(old, second).reason_digest)
+
+    def test_an_emptied_test_counts_in_a_file_named_with_combining_characters(self):
+        git(self.main, "config", "core.precomposeUnicode", "true")
+        name = "test_cafe\u0301.py"
+        old = self.commit_tree({name: TESTS})
+        new = self.commit_tree({name: TESTS.replace("self.assertEqual(1, 1)", "pass", 1)}, old)
+        self.assertEqual(self.review(old, new).tests.hollow, [(name, "test_one (empty)")])
+
+    def test_only_a_nul_in_the_first_8000_bytes_makes_a_file_binary(self):
+        # 2 bytes each, so the NUL is past the first 8000 bytes but within the first 8000 characters
+        for text, lost in (("\u00e9" * 4500, 1), ("a" * 4500, 0)):
+            with self.subTest(text[:1]):
+                old, new = self.changed({"tests/data.txt": f"{text}\0\nb\n", ".gitattributes": "*.txt -diff\n"},
+                                        {"tests/data.txt": f"{text}\0\n"})
+                self.assertEqual(len(self.review(old, new).record), lost)
+
+    def test_data_among_the_tests_is_never_read_whole(self):
+        size = 8_000_000
+        names = ["tests/there.bin", "tests/video.ts", ".github/a.bin"]
+        old, new = self.changed({name: b"\0\xff" + os.urandom(size) for name in names},
+                                {**{name: b"\0\xff" + os.urandom(size) for name in [*names, "tests/new.bin"]},
+                                 "tests/new.txt": "text\n" * (size // 5)})
+        tracemalloc.start()
+        try:
+            found = self.review(old, new)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(list(found.record), [".github/a.bin"])
+        self.assertLess(peak, size // 4)
+
+    def test_a_test_file_too_large_to_compare_needs_a_person_unless_it_is_data(self):
+        padding = "# more\n" * 200
+        with mock.patch.object(risk, "TOO_LARGE", 1000):
+            for name, before, after in (("test_lib.py", TESTS, DROP_THREE + padding),
+                                        ("test_lib.py", TESTS + padding, DROP_THREE + padding),
+                                        ("test_lib.py", TESTS + padding, None),
+                                        ("test_new.py", None, TESTS + padding),
+                                        ("test_nul.py", TESTS, f"# \0\n{padding}")):
+                with self.subTest(name, before=len(before or ""), after=len(after or "")):
+                    old, new = self.changed({name: before or "", "n": f"{name}{before}"}, {name: after})
+                    if before is None:
+                        old = commit_bytes(self.main, {name: None}, "without it")
+                        new = commit_bytes(self.main, {name: after}, "with it")
+                    found = self.review(old, new)
+                    self.assertTrue(found.approval_digest)
+                    self.assertEqual([path for path, _ in found.tests.markers], [name])
+                    self.assertRegex(risk.test_diff(Git(self.main), old, new), f"Binary files .*{name}.* differ")
+                    other = commit_bytes(self.main, {name: f"{after or ''}{padding}"}, "more")
+                    self.assertNotEqual(self.review(old, other).approval_digest, found.approval_digest)
+            for name, before, after, lost in (("tests/a.txt", "a\nb\n", padding, 1), ("tests/b.txt", padding, "a\n", 0),
+                                              ("tests/c.txt", padding, f"{padding}a\n", 0)):
+                with self.subTest(name):
+                    old, new = self.changed({name: before}, {name: after})
+                    found = self.review(old, new)
+                    self.assertEqual((len(found.record), found.approval_digest), (lost, None))
+
+    def test_data_loses_no_lines_when_it_becomes_text(self):
+        pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 9\n"
+        image = b"\x89PNG\r\n\0\n\xff\n"
+        old, new = self.changed({"tests/a.png": image, "tests/b.png": image, "tests/c": image, "tests/d.txt": "a\nb\n"},
+                                {"tests/a.png": pointer, "tests/b.png": "", "tests/c": None, "tests/c/d": "a folder\n",
+                                 "tests/d.txt": "\0\n"})
+        self.assertEqual(list(self.review(old, new).record), ["tests/d.txt"])
+
+    def test_tests_are_found_whatever_characters_and_however_many_files_hold_them(self):
+        names = ["tests/a b.py", "tests/\u7e3d\u548c.py", "tests/quote\".py", "tests/back\\slash.py", "tests/tab\t.py",
+                 "tests/cr\r.py", "tests/lf\n.py", "tests/[a].py", "tests/*.py", "tests/x.py/y.py"]
+        # These sort between z.py and z.py/y.py and take more than one command, so the two aren't looked at together
+        names += [f"tests/z.py-{'long' * 30}{number}.py" for number in range(300)]
+        test = "def test_one():\n    assert f()\n"
+        old = self.commit_tree({**dict.fromkeys(names, test), "tests/z.py": test})
+        new = self.commit_tree({"tests/x.py": test, "tests/z.py/y.py": test}, old)
+        found = self.review(old, new).tests
+        self.assertEqual(sorted(found.removed), sorted((name, "test_one") for name in [*names, "tests/z.py"]))
+        self.assertEqual(found.added, [("tests/x.py", "test_one"), ("tests/z.py/y.py", "test_one")])
