@@ -65,8 +65,8 @@ class StateCase(PlylineTest):
     def let_go(self):
         self.go.write_text("")
 
-    def background(self, worktree):
-        command, environ = plyline_command("wait")
+    def background(self, worktree, *args):
+        command, environ = plyline_command("wait", *args)
         process = subprocess.Popen(command, cwd=worktree, env=environ, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True)
 

@@ -18,7 +18,7 @@ Several agents work in this repo at once, one branch per task. `plyline wait` me
 
 **Merge**
 
-- When the task is done and tested, commit everything and run `plyline wait` in its worktree, in the background if you can. It merges when its turn comes and ends by printing what to do next: do exactly that. If the person asked to review the task before it merges, push and stop; once they release a commit, run `plyline wait --head <commit>`.
+- When the task is done and tested, commit everything and run `plyline wait` in its worktree, in the background if you can. It merges when its turn comes and ends by printing what to do next: do exactly that. When it says a person has to approve the task, ask them, and run `plyline wait --for-approval` in the background: it stays until they approve, then merges. If the person asked to review the task before it merges, push and stop; once they release a commit, run `plyline wait --head <commit>`.
 
 **Never**
 
