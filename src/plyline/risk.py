@@ -13,7 +13,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 from typing import NamedTuple
 
-from .git import Git, GitError
+from .git import Git, GitError, not_utf_8
 
 # Test runner config files can turn tests off for the whole repo. Files that also hold other settings, such as
 # pyproject.toml or package.json, are left to each repo: every dependency bump would need a reason.
@@ -112,8 +112,8 @@ def changed_files(git: Git, old, new, pathspecs):
     out = git.run("diff", "--numstat", "-z", "--no-renames", old, new, "--", *pathspecs).stdout
     files = [record.split("\t", 2) for record in out.split("\0") if record]
     for _, _, path in files:
-        # Decoding replaced the bytes that aren't UTF-8, so git finds no such file and every look at it would be empty
-        if "\ufffd" in path:
+        # Not every system can hand such a name back to git, which then finds no such file and shows no change in it
+        if not_utf_8(path):
             raise GitError(f"can't tell what changed in {path}: its name isn't UTF-8")
     return {path: 0 if removed == "-" else int(removed) for _, removed, path in files}
 
@@ -468,8 +468,15 @@ class Tests(NamedTuple):
                 | {path for path, _ in self.hollow})
 
 
-def test_changes(git: Git, old, new):
-    """The tests the change from old to new declares and no longer declares, in the languages it reads"""
+def require_utf_8(path, text):
+    """No test is found reliably in other text: a name can hold a letter that isn't one here, and Python can't parse it"""
+    if not_utf_8(text):
+        raise GitError(f"can't tell which tests change in {path}: it isn't all UTF-8")
+
+
+def test_changes(git: Git, old, new, merged=False):
+    """The tests the change from old to new declares and no longer declares, in the languages it reads. merged is for a
+    change nothing can stop any more: where only the lines around it aren't UTF-8, it is still listed"""
     # Without rename detection a moved test shows as removed here and added there, so it nets out
     diff = git.run("-c", "core.quotepath=off", "diff", "-U0", "--no-renames", "--no-color", old, new, "--",
                    *TEST_FILES).stdout
@@ -477,6 +484,7 @@ def test_changes(git: Git, old, new):
     touched = []
     seen = set()
     for path, hunk in hunks(diff):
+        require_utf_8(path, "\n".join(hunk))
         if not language(path):
             continue
         if path not in seen:
@@ -497,8 +505,12 @@ def test_changes(git: Git, old, new):
         new_text = read_file(git, new, path)
         if new_text is None:
             continue
+        old_text = read_file(git, old, path) or ""
+        if merged and not_utf_8(old_text + new_text):
+            continue
+        require_utf_8(path, old_text + new_text)
         lang = language(path)
-        before = Counter(empty_tests(lang, read_file(git, old, path) or ""))
+        before = Counter(empty_tests(lang, old_text))
         for name in empty_tests(lang, new_text):
             if before[name]:
                 before[name] -= 1
@@ -511,7 +523,7 @@ def test_diff(git: Git, old, new):
     """The whole change to the test files, for a person to read; no digest comes from it"""
     # The options keep the settings and attributes of whoever reads it from hiding or rewriting part of the change
     return git.run("-c", "core.quotepath=off", "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--text",
-                   "--no-color", old, new, "--", *TEST_FILES).stdout
+                   "--no-color", "--ignore-submodules=none", old, new, "--", *TEST_FILES, keep_cr=True).stdout
 
 
 def hunks(diff):
@@ -593,7 +605,7 @@ def digest(git: Git, old, head, paths):
     makes to one of them, or another file found, changes it.
     """
     changes = [f"{path}\0{own_changes(git, old, head, path)}" for path in sorted(paths)]
-    return hashlib.sha256("\0".join(changes).encode("utf-8")).hexdigest()[:8]
+    return hashlib.sha256("\0".join(changes).encode("utf-8", "surrogateescape")).hexdigest()[:8]
 
 
 def own_changes(git: Git, old, head, path):

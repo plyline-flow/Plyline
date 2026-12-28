@@ -114,6 +114,27 @@ class ApprovalRequestTest(PlylineTest):
         self.assertEqual(risk.test_diff(self.git, git(self.main, "merge-base", self.beta, plain.head), plain.head),
                          plain.diff)
 
+    def test_carriage_returns_stay_in_the_diff_so_no_line_of_a_file_passes_for_one_of_the_diff(self):
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        (worktree / "tests").mkdir()
+        (worktree / "tests" / "data.txt").write_bytes(b"x\r-forged\rdiff --git a/zz b/zz\r\n")
+        write(worktree, {}, "add data")
+        self.push(worktree)
+        for reader in (self.git, BackgroundGit(self.main, self.git.remote)):
+            with self.subTest(type(reader).__name__):
+                self.assertIn("\n+x\r-forged\rdiff --git a/zz b/zz\r\n", self.request(reader=reader).diff)
+                self.assertEqual(reader.out("cat-file", "blob", f"{self.request().head}:tests/data.txt"),
+                                 "x\n-forged\ndiff --git a/zz b/zz")
+
+    def test_the_diff_shows_a_submodule_among_the_tests_that_the_repo_says_to_ignore(self):
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        git(worktree, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},tests/vendored")
+        git(worktree, "commit", "-q", "-m", "add a submodule")
+        self.push(worktree)
+        (self.main / ".gitmodules").write_text('[submodule "vendored"]\n\tpath = tests/vendored\n\turl = ../vendored\n'
+                                               "\tignore = all\n")
+        self.assertIn("+Subproject commit 1111111", self.request().diff)
+
     def test_a_recorded_request_lets_the_task_merge_as_the_persons_own_approval(self):
         worktree = self.start("lost", {"test_lib.py": DROP_THREE})
         digest = self.digest_from_wait(worktree)
@@ -174,7 +195,17 @@ class ApprovalRequestInOneRepoTest(ApprovalRequestTest):
     SELF = True
 
 
-class UnreachableRemoteTest(PlylineTest):
+class SeveralClonesTest(PlylineTest):
+    def test_an_approval_this_clone_never_fetched_can_be_replaced(self):
+        worktree = self.start("lost", {"test_lib.py": DROP_THREE})
+        digest = approval.request(Git(self.main), settings.load(Git(self.main)), "lost").digest
+        # Made first, since a clone from a path takes along every object that is there, whether a ref names it or not
+        other = self.clone("other")
+        self.assertExit(self.plyline(worktree, "approve", "lost", "--digest", digest), 0)
+        first = self.sha(APPROVED_LOST)
+        self.assertExit(self.plyline(other, "approve", "lost", "--digest", digest), 0, f"Approved {digest}")
+        self.assertEqual(git(self.store, "rev-parse", f"{APPROVED_LOST}^"), first)
+
     def test_an_approval_that_cannot_reach_the_remote_says_what_git_said(self):
         self.start("lost", {"test_lib.py": DROP_THREE})
         reader = Git(self.main)

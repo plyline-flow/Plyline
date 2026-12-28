@@ -23,14 +23,27 @@ class Push(enum.Enum):
     FAILED = "failed"  # the remote couldn't be reached; whether anything changed is unknown
 
 
+def as_text(printed, keep_cr=False):
+    """What git printed. Bytes that aren't UTF-8 become surrogates, which UTF-8 never holds, so that no two of
+    them read the same and not_utf_8 can tell. keep_cr leaves the line ends as they are, for text where a line that a
+    lone CR seems to start would mislead whoever reads it"""
+    text = printed.decode("utf-8", "surrogateescape")
+    return text if keep_cr else text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def not_utf_8(text):
+    return bool(re.search("[\udc80-\udcff]", text))
+
+
 class Git:
     def __init__(self, cwd, remote="origin"):
         self.cwd = str(cwd)
         self.remote = remote
 
-    def run(self, *args, check=True, env=None):
-        result = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, encoding="utf-8",
-                                errors="replace", env={**os.environ, **env} if env else None)
+    def run(self, *args, check=True, env=None, keep_cr=False):
+        result = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True,
+                                env={**os.environ, **env} if env else None)
+        result.stdout, result.stderr = as_text(result.stdout, keep_cr), as_text(result.stderr)
         if check and result.returncode:
             raise GitError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
         return result

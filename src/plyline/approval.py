@@ -160,7 +160,7 @@ def request(git: Git, settings: Settings, branch):
     found = git.remote_refs(head_ref, work_ref, approval_ref)
     if work_ref not in found or head_ref not in found:
         raise Stop(1, f"no task is registered for {branch}")
-    git.fetch(work_ref, head_ref)
+    git.fetch(*[ref for ref in (work_ref, head_ref, approval_ref) if ref in found])
     task = Record.parse(git.message(found[work_ref]))
     base_ref = f"refs/heads/{task.fields.get('base', settings.base)}"
     base_sha = git.remote_sha(base_ref)
