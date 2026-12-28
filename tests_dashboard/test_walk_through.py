@@ -140,7 +140,7 @@ class WalkTest(unittest.IsolatedAsyncioTestCase, PlylineTest):
             (self.tmp / "go").write_text("")
             for wait in waits:
                 self.assertEqual(await self.ends(wait), 0)
-            await self.sees(pilot, "Done 2 .* not in main yet", f"{BASE} is ready for you", "No tasks in progress",
+            await self.sees(pilot, "Done 2 .* not in main yet", "★ STAGE CLEAR  2 tasks merged ★", "No tasks in progress",
                             f"{BASE}  free", "merged into")
 
         reopened = self.open()
