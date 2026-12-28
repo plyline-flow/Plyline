@@ -2,7 +2,9 @@
 plyline dashboard to show.
 
 A side note only: nothing plyline does depends on these files, so a wait that can't write them goes on without. Whether
-a task merged and who holds the lock is in the refs; a task that merged or was dropped has no file.
+a task merged and who holds the lock is in the refs. A wait that merges its task removes the file, and so do plyline
+drop and plyline start, but a file can outlast its task, such as when another clone merges it: a state counts only
+while the task's record is there.
 
 The wait whose state the file holds keeps an OS lock on a second file while it runs. The system lets that lock go
 however the process ends, so a reader can tell a killed wait from a live one where a process id couldn't: another
@@ -176,6 +178,9 @@ class Reporter:
     def _write(self, state: State):
         if state == self._written or not self._owns():
             return
+        # Dropped meanwhile: a check runs on without a look at the remote, and its end isn't news about any task now
+        if self._written and not self._files.state.exists():
+            return
         data = state._asdict()
         del data["running"]
         self._files.draft.write_text(json.dumps(data), encoding="utf-8")
@@ -184,7 +189,8 @@ class Reporter:
 
 
 def forget(git: Git, branch):
-    """Removes what a task leaves here when it is dropped. A wait still running for it finds out by itself"""
+    """Removes what a task of this name left here, once it is dropped or before a new one begins. A wait still
+    running for it finds out by itself"""
     with contextlib.suppress(*IGNORED):
         files = _Files.of(git.common_dir(), branch)
         files.remove_state()
@@ -232,8 +238,8 @@ def _look(files: _Files):
 
 
 def read(common_dir) -> List[State]:
-    """The state of every task a wait on this machine ran for and didn't merge, by branch. Changes no file, and passes
-    over those it can't read. common_dir is the repo's .git, as Git.common_dir() gives it"""
+    """The states waits on this machine left, by branch; the caller leaves out those whose task has no record any more.
+    Changes no file, and passes over those it can't read. common_dir is the repo's .git, as Git.common_dir() gives it"""
     try:
         names = [path.stem for path in (Path(common_dir) / "plyline" / "waits").glob("*.json")]
     except OSError:

@@ -1,5 +1,6 @@
 """The files plyline wait keeps on this machine about each task's wait: what they say, when they go, and that a wait
 does the same without them"""
+import contextlib
 import json
 import os
 import signal
@@ -8,6 +9,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from support import BASE, PYTHON, SRC, TESTS, LockHolder, PlylineTest, git, plyline_command, write
 
@@ -52,14 +54,15 @@ class StateCase(PlylineTest):
         self.until(there, f"{branch} never got to {phase}")
         return seen[-1]
 
-    def hold_checks(self):
-        """Makes every check last until let_go() is called"""
+    def hold_checks(self, then_exit=0):
+        """Makes every check last until let_go() is called, and then end with this code"""
         self.go = self.tmp / "go"
         script = self.tmp / "held_check.py"
         script.write_text("import os, time\n"
                           f"end = time.monotonic() + {2 * LONG}\n"
                           f"while not os.path.exists({str(self.go)!r}) and time.monotonic() < end:\n"
-                          "    time.sleep(0.05)\n")
+                          "    time.sleep(0.05)\n"
+                          f"raise SystemExit({then_exit})\n")
         git(self.main, "config", "--add", "plyline.check", f'"{PYTHON}" "{script}"')
 
     def let_go(self):
@@ -194,6 +197,40 @@ class GoneTaskTest(StateCase):
         self.assertEqual(wait.returncode, 8, out)
         self.assertEqual(self.files(), {})
 
+    def test_a_check_that_fails_after_its_task_was_dropped_leaves_no_state(self):
+        self.hold_checks(then_exit=1)
+        worktree = self.start("again", B)
+        wait = self.background(worktree)
+        self.until_phase("again", wait_state.CHECKING)
+        self.assertExit(self.plyline(worktree, "drop"), 0)
+        self.let_go()
+        out, _ = wait.communicate(timeout=LONG)
+        self.assertEqual(wait.returncode, 2, out)
+        self.assertEqual(self.files(), {})
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no SIGTERM to send: terminating a process there is a kill")
+    def test_a_wait_stopped_after_its_task_was_dropped_leaves_no_state(self):
+        self.hold_checks()
+        worktree = self.start("again", B)
+        wait = self.background(worktree)
+        self.until_phase("again", wait_state.CHECKING)
+        self.assertExit(self.plyline(worktree, "drop"), 0)
+        wait.send_signal(signal.SIGTERM)
+        self.assertEqual(wait.wait(timeout=LONG), 143)
+        self.assertEqual(self.files(), {})
+
+    def test_a_name_started_again_after_another_clone_merged_the_failed_task_has_no_state(self):
+        worktree = self.start("reused", FAILS)
+        self.assertExit(self.plyline(worktree, "wait"), 2)
+        other = self.clone("other")
+        git(other, "switch", "-q", "reused")
+        write(other, {"FAIL": None}, "fixed")
+        self.assertExit(self.plyline(other, "wait"), 0)
+        git(self.main, "worktree", "remove", str(worktree))
+        git(self.main, "branch", "-D", "reused")
+        self.start("reused")
+        self.assertEqual(self.files(), {})
+
     def test_a_task_whose_branch_was_deleted_by_hand_still_shows_why_its_wait_ended(self):
         worktree = self.start("headless", B)
         git(self.store, "update-ref", "-d", "refs/heads/headless")
@@ -290,26 +327,56 @@ class TwoWaitsOfOneTaskTest(StateCase):
 class FilesTest(StateCase):
     """The files themselves, without a wait"""
 
-    def fail(self, branch):
+    def leave_a_failure(self, branch):
         with self.assertRaises(ValueError), wait_state.Reporter(Git(self.main), branch):
             raise ValueError(f"{branch} failed")
 
     def test_similar_branch_names_keep_apart_also_where_case_doesnt_count(self):
         names = ["feat/a", "feat-a", "Feat/A", "feat/a.json", "con", "功能/登入", "x" * 240]
         for name in names:
-            self.fail(name)
+            self.leave_a_failure(name)
         self.assertEqual({name: state.reason for name, state in self.states().items()},
                          {name: f"{name} failed" for name in names})
         files = list(self.files())
         self.assertEqual(len({name.lower() for name in files}), len(names))
         self.assertTrue(all(name.isascii() and len(name) < 100 for name in files), files)
 
+    @contextlib.contextmanager
+    def just_before_the_next_lock(self, act):
+        """Runs act once, after the next lock file is opened and before it is locked"""
+        lock_file, pending = wait_state.gates.lock_file, [act]
+
+        def late(handle):
+            if pending:
+                pending.pop()()
+            lock_file(handle)
+        with mock.patch.object(wait_state.gates, "lock_file", late):
+            yield
+        self.assertEqual(pending, [], "nothing took a lock")
+
+    def test_a_wait_that_takes_over_just_as_the_first_one_leaves_still_counts_as_running(self):
+        first, second = (wait_state.Reporter(Git(self.main), "handed") for _ in range(2))
+        first.enter(wait_state.WAITING)
+        with second:
+            with self.just_before_the_next_lock(lambda: first.__exit__(None, None, None)):
+                second.enter(wait_state.WAITING)
+            second.enter(wait_state.WAITING)  # its next look at the remote
+            self.assertTrue(self.states()["handed"].running)
+        self.assertEqual(self.states(), {})
+
+    def test_a_wait_that_ends_while_its_state_is_read_shows_how_it_ended(self):
+        reporter = wait_state.Reporter(Git(self.main), "ending")
+        reporter.enter(wait_state.CHECKING)
+        with self.just_before_the_next_lock(lambda: reporter.__exit__(ValueError, ValueError("it broke"), None)):
+            state = self.states()["ending"]
+        self.assertEqual((state.phase, state.reason), (wait_state.ENDED, "it broke"))
+
     def test_a_repo_where_nothing_waited_yet_has_no_states(self):
         self.assertEqual(wait_state.read(self.common), [])
         self.assertFalse((self.common / "plyline").exists())
 
     def test_files_that_cant_be_read_are_passed_over(self):
-        self.fail("good")
+        self.leave_a_failure("good")
         folder = self.common / "plyline" / "waits"
         good = json.loads(next(folder.glob("*.json")).read_text())
         broken = {"empty": "", "half": json.dumps(good)[:20], "list": "[]", "number": "1", "missing": "{}",

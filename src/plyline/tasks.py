@@ -76,6 +76,7 @@ def start(git: Git, settings: Settings, branch, title, scope, base):
         raise Stop(1, taken)
     if pushed is Push.FAILED:
         raise GitError(f"can't reach {git.remote} to register {branch}")
+    wait_state.forget(git, branch)
     if git.local:
         git.run("worktree", "add", "-q", str(path), branch)
     else:
