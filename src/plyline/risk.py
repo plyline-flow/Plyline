@@ -507,6 +507,13 @@ def test_changes(git: Git, old, new):
     return tests
 
 
+def test_diff(git: Git, old, new):
+    """The whole change to the test files, for a person to read; no digest comes from it"""
+    # The options keep the settings and attributes of whoever reads it from hiding or rewriting part of the change
+    return git.run("-c", "core.quotepath=off", "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--text",
+                   "--no-color", old, new, "--", *TEST_FILES).stdout
+
+
 def hunks(diff):
     """Each hunk of a diff, as the file it changes and its lines"""
     path = old_name = None

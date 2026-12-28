@@ -26,6 +26,27 @@ class Vetted(NamedTuple):
     approval: Optional[str]  # the line the merge commit carries about a person's approval
 
 
+class Request(NamedTuple):
+    """What a person reads before they approve a task's changes, and what recording their yes takes"""
+    branch: str
+    title: str
+    reason: Optional[str]  # the record's risk field as the agent wrote it, digest included
+    tests: risk.Tests
+    digest: str
+    head: str
+    approved_sha: Optional[str]  # the approval there is already, which may be of other changes
+    diff: str  # the task's own changes to the test files
+
+
+class Unapproved(Stop):
+    """The changes with this digest need a person's approval, and the approval there is, if any, is of others"""
+
+    def __init__(self, message, digest, approved_sha):
+        super().__init__(10, message)
+        self.digest = digest
+        self.approved_sha = approved_sha
+
+
 def plural(count, word):
     return f"{count} {word}{'' if count == 1 else 's'}"
 
@@ -122,13 +143,46 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
             why.append("leaves hollow tests")
         note = (f" ({SELF_APPROVE} doesn't cover hollow tests)"
                 if settings.self_approve and tests.hollow else "")
-        raise Stop(10, f"{branch} {' and '.join(why)}, so a person approves it before it merges{note}.{listing(tests)}\n"
-                       f"{undo} Otherwise, once the person who gave you the task approves it in the conversation,"
-                       f" record their approval with:\n"
-                       f"{approve_commands(branch, review.approval_digest)}\nThen run plyline wait again")
+        raise Unapproved(f"{branch} {' and '.join(why)}, so a person approves it before it merges{note}."
+                         f"{listing(tests)}\n"
+                         f"{undo} Otherwise, once the person who gave you the task approves it in the conversation,"
+                         f" record their approval with:\n"
+                         f"{approve_commands(branch, review.approval_digest)}\nThen run plyline wait again",
+                         review.approval_digest, approved_sha)
     who = git.out("log", "-1", "--format=%an", approved_sha)
     relayed = f" {RELAYED}" if RELAYED in git.message(approved_sha).splitlines() else ""
     return Vetted(head, f"approved: {review.approval_digest} ({summary(review.tests)}) by {who}{relayed}")
+
+
+def request(git: Git, settings: Settings, branch):
+    """What there is to approve in the branch now; ends with 1 without a task or anything to approve"""
+    head_ref, work_ref, approval_ref = f"refs/heads/{branch}", f"{WORK}{branch}", f"{APPROVALS}{branch}"
+    found = git.remote_refs(head_ref, work_ref, approval_ref)
+    if work_ref not in found or head_ref not in found:
+        raise Stop(1, f"no task is registered for {branch}")
+    git.fetch(work_ref, head_ref)
+    task = Record.parse(git.message(found[work_ref]))
+    base_ref = f"refs/heads/{task.fields.get('base', settings.base)}"
+    base_sha = git.remote_sha(base_ref)
+    git.fetch(base_ref)
+    head = found[head_ref]
+    review = risk.review(git, base_sha, head, settings.risk_paths, settings.commands)
+    if not review.approval_digest:
+        raise Stop(1, f"{branch} loses no tests, adds no markers and leaves no hollow tests, so there is nothing to approve")
+    return Request(branch, task.title, task.fields.get("risk"), review.tests, review.approval_digest, head,
+                   found.get(approval_ref), risk.test_diff(git, review.old, head))
+
+
+def record(git: Git, request: Request, relayed):
+    """Records a person's yes to the request, unless the task's approval changed since it was read. Returns how the
+    push went and what git said when it didn't go through"""
+    tests = request.tests
+    lines = [f"{path}: {name}" for path, name in tests.lost() + tests.markers + tests.hollow]
+    if relayed:
+        lines.append(RELAYED)
+    note = git.note("\n".join([f"{risk.APPROVED} {request.digest}", ""] + lines), parent=request.approved_sha)
+    approval_ref = f"{APPROVALS}{request.branch}"
+    return git.push_with_reason(f"{note}:{approval_ref}", leases=[(approval_ref, request.approved_sha)])
 
 
 def approve(git: Git, settings: Settings, branch, digest=None):
@@ -137,37 +191,21 @@ def approve(git: Git, settings: Settings, branch, digest=None):
     if digest is None and not sys.stdin.isatty():
         raise Stop(1, "plyline approve needs a person at a terminal, or --digest <digest> when the person approved"
                       " in a conversation with their agent")
-    head_ref, work_ref, approval_ref = f"refs/heads/{branch}", f"{WORK}{branch}", f"{APPROVALS}{branch}"
-    found = git.remote_refs(head_ref, work_ref, approval_ref)
-    if work_ref not in found or head_ref not in found:
-        raise Stop(1, f"no task is registered for {branch}")
-    git.fetch(work_ref, head_ref)
-    record = Record.parse(git.message(found[work_ref]))
-    base = record.fields.get("base", settings.base)
-    base_ref = f"refs/heads/{base}"
-    base_sha = git.remote_sha(base_ref)
-    git.fetch(base_ref)
-    review = risk.review(git, base_sha, found[head_ref], settings.risk_paths, settings.commands)
-    if not review.approval_digest:
-        raise Stop(1, f"{branch} loses no tests, adds no markers and leaves no hollow tests, so there is nothing to approve")
-    print(f"{branch}: {record.title}\n{summary(review.tests)}{listing(review.tests)}")
+    asked = request(git, settings, branch)
+    print(f"{branch}: {asked.title}\n{summary(asked.tests)}{listing(asked.tests)}")
     if digest is None:
         try:
-            answer = input(f"Approve these changes ({review.approval_digest}) for {branch}? [y/N] ")
+            answer = input(f"Approve these changes ({asked.digest}) for {branch}? [y/N] ")
         except EOFError:
             # Ctrl-D answers no; the prompt has no newline yet
             print()
             answer = "n"
         if answer.strip().lower() not in ("y", "yes"):
             raise Stop(1, "Not approved")
-    elif digest != review.approval_digest:
-        raise Stop(1, f"{branch}'s changes have the digest {review.approval_digest} now, not {digest}: they changed"
+    elif digest != asked.digest:
+        raise Stop(1, f"{branch}'s changes have the digest {asked.digest} now, not {digest}: they changed"
                       f" since the person saw them. Run plyline wait, show the person what it lists, and ask again")
-    old = found.get(approval_ref)
-    lines = [f"{path}: {name}" for path, name in review.tests.lost() + review.tests.markers + review.tests.hollow]
-    if digest is not None:
-        lines.append(RELAYED)
-    note = git.note("\n".join([f"{risk.APPROVED} {review.approval_digest}", ""] + lines), parent=old)
-    if git.push(f"{note}:{approval_ref}", leases=[(approval_ref, old)]) is not Push.OK:
+    pushed, _ = record(git, asked, relayed=digest is not None)
+    if pushed is not Push.OK:
         raise Stop(8, f"the approval of {branch} changed meanwhile, or {git.remote} can't be reached; try again")
-    print(f"Approved {review.approval_digest}. If {branch} changes its tests again, it needs another approval.")
+    print(f"Approved {asked.digest}. If {branch} changes its tests again, it needs another approval.")

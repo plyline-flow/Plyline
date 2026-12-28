@@ -41,15 +41,17 @@ class GitOutputTest(PlylineTest):
     def test_an_emptied_test_counts_in_a_file_that_is_not_utf_8(self):
         latin = TESTS.replace("class", "# caf\xe9\nclass").encode("latin-1")
         old = commit_bytes(self.main, {"test_lib.py": latin}, "a comment")
-        new = commit_bytes(self.main, {"test_lib.py": latin.replace(b"self.assertEqual(1, 1)", b"pass", 1)}, "empty one")
+        emptied = latin.replace(b"self.assertEqual(1, 1)", b"pass", 1)
+        new = commit_bytes(self.main, {"test_lib.py": emptied}, "empty one")
         self.assertEqual(self.review(Git(self.main), old, new).tests.hollow, [("test_lib.py", "test_one (empty)")])
 
     def commit_with_file(self, name, content):
         """A commit of one file, whose name this machine's file system may not take"""
         blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.main, input=content.encode(),
                               capture_output=True, check=True).stdout.strip()
-        tree = subprocess.run(["git", "mktree", "-z"], cwd=self.main, input=b"100644 blob " + blob + b"\t" + name + b"\0",
-                              capture_output=True, check=True).stdout.decode().strip()
+        entry = b"100644 blob " + blob + b"\t" + name + b"\0"
+        tree = subprocess.run(["git", "mktree", "-z"], cwd=self.main, input=entry, capture_output=True,
+                              check=True).stdout.decode().strip()
         return git(self.main, "commit-tree", tree, "-m", "a file", "-p", git(self.main, "rev-parse", "HEAD"))
 
     def test_a_test_file_whose_name_is_not_utf_8_is_refused_rather_than_passed_unread(self):
