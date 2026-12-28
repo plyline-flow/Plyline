@@ -135,7 +135,7 @@ class BackgroundGitTest(GitTest):
         blob = self.tmp / "blob"
         blob.write_bytes(b"caf\xe9\n")
         sha = git(self.main, "hash-object", "-w", str(blob))
-        self.assertEqual(BackgroundGit(self.main).out("cat-file", "blob", sha), "caf\ufffd")
+        self.assertEqual(BackgroundGit(self.main).out("cat-file", "blob", sha), "caf\udce9")
 
 
 class FeedTest(GitTest):

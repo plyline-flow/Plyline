@@ -199,8 +199,9 @@ def dashboard(git: Git, settings, bases, into):
 
 def main(argv=None):
     # Agents often read plyline wait from one pipe or log in the background: a block-buffered stdout would hold back
-    # each step until the end, after the stderr it led to, and leave a long wait looking silent
-    sys.stdout.reconfigure(line_buffering=True)
+    # each step until the end, after the stderr it led to, and leave a long wait looking silent.
+    # A title or test name that stdout can't encode, as on Windows, must not end the command
+    sys.stdout.reconfigure(line_buffering=True, errors="backslashreplace")
     args = build_parser().parse_args(argv)
     try:
         if args.command == "rules":

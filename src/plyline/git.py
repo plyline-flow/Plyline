@@ -25,6 +25,18 @@ class Push(enum.Enum):
     FAILED = "failed"  # the remote couldn't be reached; whether anything changed is unknown
 
 
+def as_text(printed, keep_cr=False):
+    """What git printed. Bytes that aren't UTF-8 become surrogates, which UTF-8 never holds, so that no two of
+    them read the same and not_utf_8 can tell. keep_cr leaves the line ends as they are, for text where a line that a
+    lone CR seems to start would mislead whoever reads it"""
+    text = printed.decode("utf-8", "surrogateescape")
+    return text if keep_cr else text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def not_utf_8(text):
+    return bool(re.search("[\udc80-\udcff]", text))
+
+
 def _end(process):
     process.terminate()
     try:
@@ -42,9 +54,9 @@ class Git:
         self.options = options  # what each git gets before its command, such as -c and a setting
         self.inherited = inherited  # file descriptors that each git, and whatever it starts, keeps open
 
-    def run(self, *args, check=True, env=None):
+    def run(self, *args, check=True, env=None, keep_cr=False):
         with subprocess.Popen(["git", *self.options, *args], cwd=self.cwd, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True, env={**os.environ, **env} if env else None,
+                              stderr=subprocess.PIPE, env={**os.environ, **env} if env else None,
                               pass_fds=self.inherited) as process:
             try:
                 out, err = process.communicate()
@@ -52,7 +64,7 @@ class Git:
                 # subprocess.run would kill git here, and a killed git leaves its lock files behind
                 _end(process)
                 raise
-        result = subprocess.CompletedProcess(process.args, process.returncode, out, err)
+        result = subprocess.CompletedProcess(process.args, process.returncode, as_text(out, keep_cr), as_text(err))
         if check and result.returncode:
             raise GitError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
         return result

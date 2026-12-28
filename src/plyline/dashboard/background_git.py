@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 
-from ..git import Git, GitError
+from ..git import Git, GitError, as_text
 
 TIMEOUT = 30
 # The first look at a repo can have many commits to bring over, and one that is cut off begins again from nothing
@@ -65,10 +65,10 @@ class BackgroundGit(Git):
         self._closed = False
         self._ssh = None
 
-    def run(self, *args, check=True, env=None):
+    def run(self, *args, check=True, env=None, keep_cr=False):
         if self._ssh is None:
             self._ssh = self._ssh_environment()
-        return self._run(args, check, {**self._ssh, **(env or {})})
+        return self._run(args, check, {**self._ssh, **(env or {})}, keep_cr)
 
     def _ssh_environment(self):
         if self.local:
@@ -80,7 +80,7 @@ class BackgroundGit(Git):
         batch = batch_ssh(command or "ssh")
         return {"GIT_SSH_COMMAND": batch} if batch else {}
 
-    def _run(self, args, check, env):
+    def _run(self, args, check, env, keep_cr=False):
         # Without a terminal of its own, ssh can't ask there for a password either
         apart = ({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32"
                  else {"start_new_session": True})
@@ -90,8 +90,7 @@ class BackgroundGit(Git):
                 raise GitError("the dashboard is closing")
             process = subprocess.Popen(
                 ["git", *READ_ONLY, *args], cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
-                env={**os.environ, **ENVIRONMENT, **env}, **apart)
+                stderr=subprocess.PIPE, env={**os.environ, **ENVIRONMENT, **env}, **apart)
             self._running.add(process)
         try:
             out, err = process.communicate(timeout=timeout)
@@ -103,6 +102,7 @@ class BackgroundGit(Git):
         finally:
             with self._changing:
                 self._running.discard(process)
+        out, err = as_text(out, keep_cr), as_text(err)
         if check and process.returncode:
             raise GitError(f"git {' '.join(args)} failed:\n{err.strip()}")
         return subprocess.CompletedProcess(args, process.returncode, out, err)

@@ -13,7 +13,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 from typing import NamedTuple
 
-from .git import Git
+from .git import Git, GitError, not_utf_8
 
 # Test runner config files can turn tests off for the whole repo. Files that also hold other settings, such as
 # pyproject.toml or package.json, are left to each repo: every dependency bump would need a reason.
@@ -111,6 +111,10 @@ def changed_files(git: Git, old, new, pathspecs):
     # -z keeps names as they are; otherwise git quotes non-ASCII ones, and they no longer match as a pathspec
     out = git.run("diff", "--numstat", "-z", "--no-renames", old, new, "--", *pathspecs).stdout
     files = [record.split("\t", 2) for record in out.split("\0") if record]
+    for _, _, path in files:
+        # Not every system can hand such a name back to git, which then finds no such file and shows no change in it
+        if not_utf_8(path):
+            raise GitError(f"can't tell what changed in {path}: its name isn't UTF-8")
     return {path: 0 if removed == "-" else int(removed) for _, removed, path in files}
 
 
@@ -464,6 +468,12 @@ class Tests(NamedTuple):
                 | {path for path, _ in self.hollow})
 
 
+def parsable(text):
+    """The text with a letter for each byte that isn't UTF-8, which in the middle of a name would end the parsing"""
+    # A different one for each byte, or tests whose names differ only there would count as the same
+    return re.sub("[\udc80-\udcff]", lambda byte: chr(ord(byte[0]) - 0xdc80 + ord("\u0400")), text)
+
+
 def test_changes(git: Git, old, new):
     """The tests the change from old to new declares and no longer declares, in the languages it reads"""
     # Without rename detection a moved test shows as removed here and added there, so it nets out
@@ -475,6 +485,9 @@ def test_changes(git: Git, old, new):
     for path, hunk in hunks(diff):
         if not language(path):
             continue
+        # A name can hold a letter that isn't one here, so a test could come or go unseen
+        if not_utf_8("".join(hunk)):
+            raise GitError(f"can't tell which tests change in {path}: the lines that change aren't all UTF-8")
         if path not in seen:
             seen.add(path)
             touched.append(path)
@@ -494,13 +507,20 @@ def test_changes(git: Git, old, new):
         if new_text is None:
             continue
         lang = language(path)
-        before = Counter(empty_tests(lang, read_file(git, old, path) or ""))
-        for name in empty_tests(lang, new_text):
+        before = Counter(empty_tests(lang, parsable(read_file(git, old, path) or "")))
+        for name in empty_tests(lang, parsable(new_text)):
             if before[name]:
                 before[name] -= 1
             else:
                 tests.hollow.append((path, f"{name} (empty)"))
     return tests
+
+
+def test_diff(git: Git, old, new):
+    """The whole change to the test files, for a person to read; no digest comes from it"""
+    # The options keep the settings and attributes of whoever reads it from hiding or rewriting part of the change
+    return git.run("-c", "core.quotepath=off", "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--text",
+                   "--no-color", "--ignore-submodules=none", old, new, "--", *TEST_FILES, keep_cr=True).stdout
 
 
 def hunks(diff):
@@ -571,10 +591,7 @@ def blob(git: Git, commit, path):
 
 def read_file(git: Git, commit, path):
     """The file's text in the commit, or None when the commit doesn't have it"""
-    try:
-        found = git.run("cat-file", "-p", f"{commit}:{path}", check=False)
-    except UnicodeDecodeError:
-        return None
+    found = git.run("cat-file", "-p", f"{commit}:{path}", check=False)
     return found.stdout if found.returncode == 0 else None
 
 
@@ -585,7 +602,7 @@ def digest(git: Git, old, head, paths):
     makes to one of them, or another file found, changes it.
     """
     changes = [f"{path}\0{own_changes(git, old, head, path)}" for path in sorted(paths)]
-    return hashlib.sha256("\0".join(changes).encode("utf-8")).hexdigest()[:8]
+    return hashlib.sha256("\0".join(changes).encode("utf-8", "surrogateescape")).hexdigest()[:8]
 
 
 def own_changes(git: Git, old, head, path):
