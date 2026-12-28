@@ -13,7 +13,7 @@ from support import BASE, SRC, TESTS, PlylineTest, git
 
 sys.path.insert(0, str(SRC))
 
-from plyline import risk, settings  # noqa: E402
+from plyline import changes, risk, settings  # noqa: E402
 from plyline.dashboard.background_git import BackgroundGit  # noqa: E402
 from plyline.git import Git, GitError  # noqa: E402
 
@@ -142,6 +142,22 @@ class DiffSettingsTest(PlylineTest):
         self.assertExit(self.plyline(worktree, "wait"), 0)
         self.assertExit(self.plyline(self.main, "deliver", "--into", "main", "--since", seeded), 0, "Task lost")
 
+    def test_a_file_a_risky_path_leaves_out_needs_no_reason_with_an_accent_in_its_name(self):
+        name = "docs/caf\u00e9.md"
+        self.seed({name: "a\n", "docs/b.md": "b\n"})
+        git(self.main, "config", "plyline.riskPath", "docs")
+        git(self.main, "config", "--add", "plyline.riskPath", f":!{name}")
+        worktree = self.change({name: "a2\n"})
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        self.assertExit(self.plyline(self.change({"docs/b.md": "b2\n"}, "other"), "wait"), 11, "docs/b.md")
+
+    def test_deliver_reads_hidden_code_when_an_alias_names_the_work_tree(self):
+        self.seed({".gitattributes": "*.min.js binary\n", "tests/a.min.js": b"var a='caf\xe9'\n"})
+        seeded = git(self.main, "rev-parse", "HEAD")
+        self.assertExit(self.plyline(self.change({"tests/a.min.js": b"var z='na\xefve'\n"}), "wait"), 0)
+        self.assertExit(self.plyline(self.main, "deliver", "--into", "main", "--since", seeded,
+                                     env={"GIT_WORK_TREE": str(self.main)}), 0, "Task lost")
+
     def test_a_risky_path_needs_a_reason_from_a_subfolder_too(self):
         git(self.main, "config", "plyline.riskPath", "lib.py")
         worktree = self.change({"lib.py": "def f(): return 1  # same\n"})
@@ -235,7 +251,7 @@ class SameReviewTest(PlylineTest):
                       ["src", ":!src/b.py"], ["src", ":(exclude)src/b.py"], ["src", ":^/src/b.py"]):
             for folder in (".", "web"):
                 with self.subTest(paths=paths, folder=folder):
-                    found = risk.changed_files(Git(self.main / folder), old, new, paths)
+                    found = changes.changed_files(Git(self.main / folder), old, new, paths)
                     self.assertEqual(list(found), ["src/a.py"])
 
     def test_lines_a_test_file_loses_count_when_its_name_is_spelled_with_combining_characters(self):
@@ -358,13 +374,25 @@ class SameReviewTest(PlylineTest):
                 with self.subTest("check", spelled=spelled, given=given):
                     self.assertEqual(list(self.review(old, new, checks=[f"sh {said}"]).record), [name])
 
-    def test_what_a_risky_path_leaves_out_stays_out_only_under_the_name_given(self):
-        composed = "caf\u00e9.cfg"
-        apart = unicodedata.normalize("NFD", composed)
-        old = self.commit_tree({composed: "a\n", apart: "a\n"})
-        new = self.commit_tree({composed: "b\n", apart: "b\n"}, old)
-        found = risk.changed_files(Git(self.main), old, new, ["*.cfg", f":!{composed}"])
-        self.assertIn(apart, found)
+    def test_a_risky_path_leaves_out_the_names_it_says_to_and_no_others(self):
+        # Hangul and kana with a mark compose too, not only accented letters
+        for word in ("caf\u00e9", "\u30ac\u30a4\u30c9"):
+            composed, apart = f"docs/{word}.md", unicodedata.normalize("NFD", f"docs/{word}.md")
+            names = [composed, apart, "docs/plain.md"]
+            old = self.commit_tree(dict.fromkeys(names, "a\n"))
+            new = self.commit_tree(dict.fromkeys(names, "b\n"), old)
+            for given, out in ((composed, {composed}), (apart, {composed, apart})):
+                left = set(names) - out
+                for magic in (":!", ":^", ":/!", ":!/", ":^/:", ":(exclude)", ":(top,exclude)", ":(exclude,glob)",
+                              ":(literal,exclude)"):
+                    for others in (["docs"], [], ["docs", ":!nothing"]):
+                        for folder in (".", "web"):
+                            with self.subTest(given=ascii(given), magic=magic, others=others, folder=folder):
+                                found = changes.changed_files(Git(self.main / folder), old, new,
+                                                              [*others, f"{magic}{given}"])
+                                self.assertEqual(set(found), left)
+            with self.subTest("a name that only looks as if it left something out", word=ascii(word)):
+                self.assertEqual(changes.changed_files(Git(self.main), old, new, [f":(top)!{composed}"]), {})
 
     def test_a_reason_for_a_binary_file_named_with_combining_characters_covers_its_content(self):
         git(self.main, "config", "core.precomposeUnicode", "true")
@@ -406,7 +434,7 @@ class SameReviewTest(PlylineTest):
 
     def test_a_test_file_too_large_to_compare_needs_a_person_unless_it_is_data(self):
         padding = "# more\n" * 200
-        with mock.patch.object(risk, "TOO_LARGE", 1000):
+        with mock.patch.object(changes, "TOO_LARGE", 1000):
             for name, before, after in (("test_lib.py", TESTS, DROP_THREE + padding),
                                         ("test_lib.py", TESTS + padding, DROP_THREE + padding),
                                         ("test_lib.py", TESTS + padding, None),
@@ -423,7 +451,9 @@ class SameReviewTest(PlylineTest):
                     self.assertRegex(risk.test_diff(Git(self.main), old, new), f"Binary files .*{name}.* differ")
                     other = commit_bytes(self.main, {name: f"{after or ''}{padding}"}, "more")
                     self.assertNotEqual(self.review(old, other).approval_digest, found.approval_digest)
-            for name, before, after, lost in (("tests/a.txt", "a\nb\n", padding, 1), ("tests/b.txt", padding, "a\n", 0),
+            video = b"G\0\xff" + os.urandom(2000)
+            for name, before, after, lost in (("tests/a.ts", video, b"\0\xff" + video, 0),
+                                              ("tests/a.txt", "a\nb\n", padding, 1), ("tests/b.txt", padding, "a\n", 0),
                                               ("tests/c.txt", padding, f"{padding}a\n", 0)):
                 with self.subTest(name):
                     old, new = self.changed({name: before}, {name: after})
@@ -451,3 +481,110 @@ class SameReviewTest(PlylineTest):
         self.assertEqual(sorted(found.removed), sorted((name, "test_one") for name in [*names, "tests/z.py"]))
         self.assertEqual(risk.hits(Git(self.main), old, new, []), dict.fromkeys([*names, "tests/z.py"], 2))
         self.assertEqual(found.added, [("tests/x.py", "test_one"), ("tests/z.py/y.py", "test_one")])
+
+    def test_a_review_writes_nothing_to_the_repo_whatever_git_variables_it_inherits(self):
+        name = "tests/a.min.js"
+        old, new = self.changed({".gitattributes": "*.js -diff\n", name: b"a('caf\xe9')\n", "test_lib.py": TESTS},
+                                {name: b"b('caf\xe8')\n", "test_lib.py": DROP_THREE})
+        plain = self.review(old, new)
+        self.assertEqual(sorted(plain.record), ["test_lib.py"])
+        shown = self.changed({".gitattributes": "*.js text\n", name: b"a('caf\xe9')\n"}, {name: b"b('caf\xe8')\n"})
+        folder = self.main / ".git"
+        (folder / "info").mkdir(exist_ok=True)
+        (folder / "info" / "attributes").write_bytes(b"*.js -diff\n")
+        # A folder of the repo's own that git writes to when it starts a repo or an index there
+        kept = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+        elsewhere = self.tmp / "attributes"
+        elsewhere.write_bytes(b"* -diff\n")
+        variables = {
+            "GIT_DIR": folder, "GIT_COMMON_DIR": folder, "GIT_WORK_TREE": self.main, "GIT_INDEX_FILE": folder / "index",
+            "GIT_OBJECT_DIRECTORY": folder / "objects", "GIT_ALTERNATE_OBJECT_DIRECTORIES": folder / "objects",
+            "GIT_CONFIG": folder / "config", "GIT_CONFIG_PARAMETERS": f"'core.attributesfile={elsewhere.as_posix()}'",
+            "GIT_IMPLICIT_WORK_TREE": "1", "GIT_GRAFT_FILE": folder / "grafts", "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_REPLACE_REF_BASE": "refs/replace/", "GIT_PREFIX": "web/", "GIT_SHALLOW_FILE": folder / "shallow"}
+        counted = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.attributesFile",
+                   "GIT_CONFIG_VALUE_0": elsewhere.as_posix(), "GIT_CONFIG_KEY_1": "core.splitIndex",
+                   "GIT_CONFIG_VALUE_1": "true"}
+        listed = set(git(self.main, "rev-parse", "--local-env-vars").split())
+        self.assertLessEqual(listed, set(variables) | set(counted))
+        cases = {name: {name: str(value)} for name, value in variables.items()}
+        cases["GIT_CONFIG_COUNT"] = counted
+        cases["GIT_ATTR_SOURCE"] = {"GIT_ATTR_SOURCE": old}
+        cases["all of them"] = {**counted, **{name: str(value) for name, value in variables.items()}}
+        for case, env in cases.items():
+            for reader in (Git, BackgroundGit):
+                with self.subTest(case, reader=reader.__name__):
+                    with mock.patch.dict(os.environ, env):
+                        found = self.review(old, new, reader=reader)
+                        with self.assertRaisesRegex(GitError, "a.min.js.*UTF-8"):
+                            self.review(*shown, reader=reader)
+                    self.assertEqual({path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}, kept)
+                    self.assertEqual(found, plain)
+
+    def test_a_review_from_a_subfolder_finds_a_repo_that_variables_name_from_there(self):
+        old, new = self.changed({"test_lib.py": TESTS, "n": "n"}, {"test_lib.py": DROP_THREE})
+        plain = self.review(old, new)
+        # Relative names count from the folder a process runs in, which is the reader's
+        with mock.patch.dict(os.environ, {"GIT_DIR": "../.git", "GIT_WORK_TREE": ".."}):
+            for reader in (Git, BackgroundGit):
+                with self.subTest(reader=reader.__name__):
+                    self.assertEqual(self.review(old, new, "web", reader), plain)
+
+    def test_a_review_takes_no_more_git_commands_for_more_files(self):
+        kinds = {
+            "image": ("tests/{}.png", b"\x89PNG\0{}\n", b"\x89PNG\0{}\n\n"),
+            "risky image": (".github/{}.png", b"\x89PNG\0{}\n", b"\x89PNG\0{}\n\n"),
+            "risky image that goes": (".github/{}.png", b"\x89PNG\0{}\n", None),
+            "video named as code": ("tests/{}.ts", b"G\0\xff{}\n", b"G\0\xff{}\n\n"),
+            "hidden code": ("tests/{}.min.js", b"a('caf\xe9{}')\n", b"b('caf\xe8{}')\n"),
+            "text": ("tests/{}.txt", b"a\nb{}\n", b"a\n"),
+            "hidden text": ("tests/{}.snap", b"a\nb{}\n", b"a\n"),
+            "risky text": (".github/{}.yml", b"a\nb{}\n", b"a\n")}
+        hide = {".gitattributes": "*.min.js -diff\n*.snap -diff\n"}
+        for kind, (name, before, after) in kinds.items():
+            counts = []
+            for many in (3, 12):
+                def files(content, many=many, name=name):
+                    return {name.format(i): content and content.replace(b"{}", b"%d" % i) for i in range(many)}
+                old, new = self.changed({**hide, "n": f"{kind}{many}", **files(before)}, files(after))
+                with mock.patch.object(subprocess, "Popen", wraps=subprocess.Popen) as started:
+                    self.review(old, new)
+                counts.append(started.call_count)
+            with self.subTest(kind):
+                self.assertEqual(counts[0], counts[1])
+
+    def test_a_file_reads_the_same_beside_another_with_the_same_content(self):
+        shown, other = "tests/a.dat", "tests/b.bin"
+        before, after = b"\0a\nb\n", b"\0a\n"
+        old, new = self.changed({".gitattributes": "*.dat diff\n", shown: before, other: before},
+                                {shown: after, other: after})
+        there = Git(self.main)
+        alone = {path: change for name in (shown, other) for path, change in risk.own_changes(there, old, new, [name])}
+        self.assertEqual(alone[shown], "-b")
+        self.assertEqual(dict(risk.own_changes(there, old, new, [shown, other])), alone)
+
+    def test_a_digest_covers_a_file_that_becomes_a_folder_or_a_link(self):
+        # Paths under which the files in such a folder don't count for themselves
+        git(self.main, "config", "plyline.riskPath", "*.cfg")
+        for name, before in (("a.cfg", "a\n"), ("b.cfg", "\0a"), ("test_a.txt", "a\n")):
+            old = self.commit_tree({name: before})
+            digests = {self.review(old, self.commit_tree(files, old)).reason_digest
+                       for files in ({}, {f"{name}/x": "1\n"}, {f"{name}/x": "2\n"}, {name: "2\n"})}
+            with self.subTest(name):
+                self.assertEqual(len(digests), 4)
+
+    def test_code_the_repo_hides_is_found_as_git_finds_it(self):
+        name = "tests/a.min.js"
+        old, new = self.changed({".gitattributes": "*.MIN.JS -diff\n", name: b"a('caf\xe9')\n"},
+                                {name: b"b('caf\xe8')\n"})
+        git(self.main, "config", "core.ignoreCase", "true")
+        self.assertEqual(self.review(old, new).record, {})
+        git(self.main, "config", "core.ignoreCase", "false")
+        with self.assertRaisesRegex(GitError, "a.min.js.*UTF-8"):
+            self.review(old, new)
+        git(self.main, "config", "core.ignoreCase", "true")
+        objects = self.main / ".git" / "objects"
+        elsewhere = objects.rename(self.tmp / "objects")
+        objects.mkdir()
+        with mock.patch.dict(os.environ, {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(elsewhere)}):
+            self.assertEqual(self.review(old, new).record, {})

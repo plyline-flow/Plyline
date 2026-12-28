@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 from . import risk
 from .approval import SELF_APPROVED
+from .changes import changed_files
 from .errors import Stop
 from .git import Git, GitError
 from .settings import NO_CHECK, Settings
@@ -102,7 +103,7 @@ def risky_changes(git: Git, settings: Settings, commit):
     paths = list(settings.risk_paths) + risk.check_files(git, (parent, commit), settings.commands)
     found, tests = risk.hits(git, parent, commit, paths), risk.test_changes(git, parent, commit)
     marks = []
-    if risk.changed_files(git, parent, commit, paths):
+    if changed_files(git, parent, commit, paths):
         marks.append(RISK)
     if risk.loses_tests(found, tests):
         marks.append(TESTS)

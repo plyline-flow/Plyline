@@ -6,19 +6,16 @@ a person's approval of its digest, unless plyline.selfApprove lets that reason s
 bodies or tautological boolean assertions) always need a person's approval, even with plyline.selfApprove on.
 """
 import ast
-import codecs
-import functools
 import hashlib
-import itertools
 import re
 import shlex
-import tempfile
-import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
 from typing import NamedTuple
 
-from .git import AS_NAMED, Git, GitError, not_utf_8
+from .changes import (AS_NAMED, TOO_LARGE, batches, by_file, changed_files, changed_lines, changed_under, hidden_in,
+                      hunks_by_file, is_binary, is_data, is_large, literal, look, show_diff, spellings)
+from .git import Git, GitError, not_utf_8
 
 # Test runner config files can turn tests off for the whole repo. Files that also hold other settings, such as
 # pyproject.toml or package.json, are left to each repo: every dependency bump would need a reason.
@@ -34,23 +31,8 @@ TEST_FILES = [f":(glob)**/{name}" for name in (
 SIMILAR = 0.75
 APPROVED = "plyline-approved"
 
-# A setting of whoever runs plyline, or an attribute the task itself brings, could hide part of a change, or show it in
-# another way, which gives it another digest. The defaults are written out for the same reason
-DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
-        "--diff-algorithm=default", "--indent-heuristic", "--inter-hunk-context=0", "-O/dev/null",
-        "--submodule=short", "--ignore-submodules=none",
-        # A moved test shows as removed, which is right: the check may not run it in its new place
-        "--no-renames"]
-# Bytes from which on git takes a file for binary, as it does unless core.bigFileThreshold is set. It can't compare
-# files not much larger than this
-TOO_LARGE = 512 * 1024 * 1024
 # Stands where a marker would, since a person has to look at the file for what wait can't tell
 UNREAD = f"(over {TOO_LARGE >> 20} MB, too large to look for tests in)"
-# Characters of file names one git command gets, below what Windows allows a command line
-MOST_NAMES = 20000
-# These win over the options, or have none
-DIFF_ENVIRONMENT = {"GIT_DIFF_OPTS": "", "GIT_LITERAL_PATHSPECS": "0", "GIT_GLOB_PATHSPECS": "0",
-                    "GIT_NOGLOB_PATHSPECS": "0", "GIT_ICASE_PATHSPECS": "0"}
 
 # The languages whose tests are counted, by file extension. Others, such as C#, PHP, Swift or C++, only go on record.
 LANGUAGES = {"py": "python", "go": "go", "rs": "rust", "rb": "ruby", "java": "jvm", "kt": "jvm", "kts": "jvm",
@@ -103,9 +85,6 @@ TAUTOLOGIES = {
 }
 QUOTED = re.compile(r"""(['"`])(.+?)\1""")
 CALLED = re.compile(r"(\w+)\s*\(")
-# The escapes git writes in a quoted file name, besides a backslash and three octal digits for a byte
-ESCAPES = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r", b'"': b'"',
-           b"\\": b"\\"}
 
 
 def check_files(git: Git, commits, checks):
@@ -128,119 +107,15 @@ def check_files(git: Git, commits, checks):
     return sorted(found)
 
 
-def spellings(name):
-    """The name as it is, and with its accents composed and apart, which look the same but are other names to git"""
-    return name, unicodedata.normalize("NFC", name), unicodedata.normalize("NFD", name)
-
-
-def show_diff(git: Git, old, new, pathspecs, *options):
-    """What git diff prints, with the line ends of the files, the same wherever and for whomever it runs"""
-    # Pathspecs count from the folder git runs in
-    return git.run("-C", git.up_to_root, *AS_NAMED, "-c", "core.quotepath=off",
-                   "-c", f"core.bigFileThreshold={TOO_LARGE}", *DIFF, *options, old, new, "--", *pathspecs,
-                   env=DIFF_ENVIRONMENT, keep_cr=True).stdout
-
-
-def changed_lines(git: Git, old, new, pathspecs, *options):
-    """The diff without context. CRLF reads as LF, but a lone CR stays, since what follows it isn't a line of the diff"""
-    return show_diff(git, old, new, pathspecs, "-U0", *options).replace("\r\n", "\n")
-
-
-def changed_files(git: Git, old, new, pathspecs):
-    """The files changed from old to new under these pathspecs, each with the number of lines it removed, or None where
-    git counts no lines"""
-    if not pathspecs:
-        return {}
-    # Whole lists in one spelling, so that a pathspec that leaves files out never does so for more than it says.
-    # -z keeps names as they are; otherwise git quotes non-ASCII ones, and they no longer match as a pathspec
-    lists = dict.fromkeys(zip(*map(spellings, pathspecs)))
-    out = "".join(show_diff(git, old, new, names, "--numstat", "-z") for names in lists)
-    files = [record.split("\t", 2) for record in out.split("\0") if record]
-    for _, _, path in files:
-        # Not every system can hand such a name back to git, which then finds no such file and shows no change in it
-        if not_utf_8(path):
-            raise GitError(f"can't tell what changed in {path}: its name isn't UTF-8")
-    return {path: None if removed == "-" else int(removed) for _, removed, path in files}
-
-
-def has_nul(git: Git, commit, path):
-    """Whether git would call the file binary going by its content alone"""
-    return b"\0" in next(git.parts(f"{commit}:{path}"), b"")
-
-
-def is_utf_8(git: Git, commit, path):
-    try:
-        return all(True for _ in codecs.iterdecode(git.parts(f"{commit}:{path}"), "utf-8"))
-    except UnicodeDecodeError:
-        return False
-
-
-def too_large(git: Git, commit, path):
-    found = git.run(*AS_NAMED, "cat-file", "-s", f"{commit}:{path}", check=False)
-    return found.returncode == 0 and int(found.stdout) > TOO_LARGE
-
-
-def is_data(git: Git, old, new, path):
-    """Whether a file git counts no lines in holds none worth comparing, such as an image. Neither an attribute, a
-    setting nor what the change makes of the file decides that. Code is data only when it isn't UTF-8 either, as in a
-    video that ends in .ts"""
-    if not language(path):
-        return not is_file(git, old, path) or has_nul(git, old, path) or too_large(git, old, path)
-    return all(has_nul(git, commit, path) and not is_utf_8(git, commit, path)
-               for commit in (old, new) if is_file(git, commit, path))
-
-
-def batches(paths):
-    """The files in lists that are each short enough for one command"""
-    batch, length = [], 0
-    for path in paths:
-        if batch and length + len(path) > MOST_NAMES:
-            yield batch
-            batch, length = [], 0
-        batch.append(path)
-        length += len(literal(path)) + 1
-    if batch:
-        yield batch
-
-
-def literal(path):
-    if "\\" not in path:
-        return f":(literal){path}"
-    # On Windows git takes \ in a pathspec for /, and finds no such file
-    return ":(glob)" + re.sub(r"[*?[\\]", lambda found: "?" if found[0] == "\\" else f"[{found[0]}]", path)
-
-
-@functools.lru_cache(maxsize=1)
-def hidden_before(git: Git, old, new):
-    """The changed test code that the tree before the change itself told git to show no lines of"""
-    paths = [path for path in changed_files(git, old, new, TEST_FILES) if language(path)]
-    tree, kind = git.out("rev-parse", f"{old}^{{tree}}"), git.out("rev-parse", "--show-object-format")
-    objects = git.out("rev-parse", "--path-format=absolute", "--git-path", "objects")
-    found = set()
-    # An empty repo, since git would go by this one's info/attributes too, which an agent can write and no commit shows
-    with tempfile.TemporaryDirectory(prefix="plyline-") as folder:
-        own = {"GIT_DIR": folder, "GIT_INDEX_FILE": f"{folder}/index", "GIT_ATTR_NOSYSTEM": "1"}
-        git.run("init", "-q", "--bare", "--template=", f"--object-format={kind}", env=own)
-        own["GIT_OBJECT_DIRECTORY"] = objects
-        git.run("read-tree", tree, env=own)
-        for batch in batches(paths):
-            out = git.run(*AS_NAMED, "-c", "core.attributesFile=/dev/null", "check-attr", "--cached", "-z", "diff",
-                          "--", *batch, env=own, keep_cr=True).stdout.split("\0")
-            found |= {path for path, value in zip(out[::3], out[2::3]) if value == "unset"}
-    return found
-
-
-def is_hidden_data(git: Git, old, new, path, hunks):
-    """Whether lines of code that can't be read were never meant to be, as in a minified file in another encoding"""
-    return any(not_utf_8("".join(hunk)) for hunk in hunks) and path in hidden_before(git, old, new)
-
-
-def removed_lines(git: Git, old, new, path):
-    """The lines removed from this file from old to new that no added line in the same hunk resembles"""
-    found = [hunk for _, hunk in hunks(changed_lines(git, old, new, [literal(path)], "--text"))]
-    if language(path) and is_hidden_data(git, old, new, path, found):
-        return 0
-    return sum(unmatched(path, hunk) for hunk in found)
+def test_hunks(git: Git, old, new, changed, paths):
+    """Each of these test files with its hunks, out of all that changed. Code whose lines can't be read, and were never
+    meant to be, as in a minified file in another encoding, is left out"""
+    code = tuple(path for path in changed if language(path))
+    for path, hunks in hunks_by_file(git, old, new, paths):
+        unreadable = language(path) and any(not_utf_8("".join(hunk)) for hunk in hunks)
+        # Only the tree before the change can say so, not the change itself
+        if not (unreadable and path in hidden_in(git, old, code)):
+            yield path, hunks
 
 
 def signed(path, hunk, sign):
@@ -268,16 +143,19 @@ def hits(git: Git, old, new, risk_paths):
     """The files to read first from old to new, each with the test lines it lost: files under the risky paths
     (0 lost unless it is also a test), and tests that lost lines"""
     found = dict.fromkeys(changed_files(git, old, new, risk_paths), 0)
-    # Every feature adds tests, so only removed lines stand out
-    for path, removed in changed_files(git, old, new, TEST_FILES).items():
-        if removed == 0 or removed is None and is_data(git, old, new, path):
+    changed = changed_files(git, old, new, TEST_FILES)
+    seen = look(git, changed, language)
+    readable = []
+    for path, change in changed.items():
+        # Every feature adds tests, so only removed lines stand out
+        if change.removed == 0 or change.removed is None and is_data(change, seen, language(path)):
             continue
-        if removed is None and any(too_large(git, commit, path) for commit in (old, new)):
-            # Code gets a marker instead
-            if not language(path):
-                found[path] = max(1, sum(part.count(b"\n") for part in git.parts(f"{old}:{path}")))
-            continue
-        if lost := removed_lines(git, old, new, path):
+        if not is_large(change, seen):
+            readable.append(path)
+        elif not language(path):  # code gets a marker instead
+            found[path] = max(1, seen[change.old].lines)
+    for path, hunks in test_hunks(git, old, new, changed, readable):
+        if lost := sum(unmatched(path, hunk) for hunk in hunks):
             found[path] = lost
     return found
 
@@ -615,14 +493,19 @@ def test_changes(git: Git, old, new):
     tests = Tests([], [], [], [])
     touched = []
     readable = []
-    for path, removed in changed_files(git, old, new, TEST_FILES).items():
-        if not language(path) or removed is None and is_data(git, old, new, path):
+    changed = changed_files(git, old, new, TEST_FILES)
+    seen = look(git, changed, language)
+    for path, change in changed.items():
+        if not language(path) or change.removed is None and is_data(change, seen, True):
             continue
-        if removed is None and any(too_large(git, commit, path) for commit in (old, new)):
+        if is_large(change, seen):
             tests.markers.append((path, UNREAD))
         else:
             readable.append(path)
-    for path, hunk in code_hunks(git, old, new, readable):
+    for path, hunk in ((path, hunk) for path, hunks in test_hunks(git, old, new, changed, readable) for hunk in hunks):
+        # A name can hold a letter that isn't one here, so a test could come or go unseen
+        if not_utf_8("".join(hunk)):
+            raise GitError(f"can't tell which tests change in {path}: the lines that change aren't all UTF-8")
         if path not in touched[-1:]:
             touched.append(path)
         for sign, found in (("-", tests.removed), ("+", tests.added)):
@@ -652,63 +535,15 @@ def test_changes(git: Git, old, new):
     return tests
 
 
-def code_hunks(git: Git, old, new, paths):
-    """Each hunk of these files, as the file and its lines"""
-    for batch in batches(paths):
-        # The names and lines found go into a commit message, which can't hold a NUL
-        diff = changed_lines(git, old, new, map(literal, batch), "--text").replace("\0", "\ufffd")
-        for path, group in itertools.groupby(hunks(diff), key=lambda one: one[0]):
-            # The name of a file that is now a folder also stands for the files in it, which have a turn of their own
-            if path not in batch:
-                continue
-            found = [hunk for _, hunk in group]
-            if is_hidden_data(git, old, new, path, found):
-                continue
-            # A name can hold a letter that isn't one here, so a test could come or go unseen
-            if any(not_utf_8("".join(hunk)) for hunk in found):
-                raise GitError(f"can't tell which tests change in {path}: the lines that change aren't all UTF-8")
-            yield from ((path, hunk) for hunk in found)
-
-
 def test_diff(git: Git, old, new):
     """The whole change to the test files, for a person to read; no digest comes from it"""
-    large = [path for path, removed in changed_files(git, old, new, TEST_FILES).items()
-             if removed is None and any(too_large(git, commit, path) for commit in (old, new))]
+    changed = changed_files(git, old, new, TEST_FILES)
+    seen = look(git, changed)
+    large = [path for path, change in changed.items() if is_large(change, seen)]
     # git can't compare those as text, and only says that they differ
     others = TEST_FILES + [literal(path).replace(":(", ":(exclude,", 1) for path in large]
     return show_diff(git, old, new, others, "--text") + "".join(
         show_diff(git, old, new, map(literal, batch)) for batch in batches(large))
-
-
-def hunks(diff):
-    """Each hunk of a diff, as the file it changes and its lines"""
-    path = old_name = None
-    lines = None  # None outside a hunk, in a file's header
-    for line in diff.split("\n"):
-        if line.startswith("diff --git ") or line.startswith("@@"):
-            if lines:
-                yield path, lines
-            lines = [] if line.startswith("@@") else None
-        elif lines is not None:
-            lines.append(line)
-        elif line.startswith("--- "):
-            old_name = unquoted(line[4:].rstrip("\t"))
-        elif line.startswith("+++ "):
-            new_name = unquoted(line[4:].rstrip("\t"))
-            # a/ and b/ go before the names; a deleted file has only its old name
-            path = (old_name if new_name == "/dev/null" else new_name)[2:]
-    if lines:
-        yield path, lines
-
-
-def unquoted(name):
-    """A file name from a diff header as it is"""
-    # git quotes a name with ", \ or a control character even with core.quotepath=off
-    if not name.startswith('"'):
-        return name
-    raw = re.sub(rb"\\([0-7]{3}|.)", lambda m: bytes([int(m[1], 8)]) if len(m[1]) == 3 else ESCAPES[m[1]],
-                 name[1:-1].encode("utf-8"))
-    return raw.decode("utf-8")
 
 
 def describe(found, tests):
@@ -758,21 +593,36 @@ def digest(git: Git, old, head, paths):
     An update from the base leaves it as it is, even one that changes other lines of these files; a change the task
     makes to one of them, or another file found, changes it.
     """
-    changes = [f"{path}\0{own_changes(git, old, head, path)}" for path in sorted(paths)]
+    changes = [f"{path}\0{change}" for path, change in own_changes(git, old, head, sorted(paths))]
     return hashlib.sha256("\0".join(changes).encode("utf-8", "surrogateescape")).hexdigest()[:8]
 
 
-def own_changes(git: Git, old, head, path):
-    """The lines the task adds and removes in the file, or its content at head when git shows no lines"""
-    diff = changed_lines(git, old, head, [literal(path)], "--numstat", "-p").strip()
-    if diff.startswith("-"):
-        # git counts no lines in a file for its content, where every byte matters, but also for an attribute
-        if any(has_nul(git, commit, path) or too_large(git, commit, path) for commit in (old, head)):
-            return blob(git, head, path) or "deleted"
-        diff = changed_lines(git, old, head, [literal(path)], "--text").strip()
-    # The file header names blobs and hunk headers line numbers, both of which an update from the base changes
-    found = diff.split("\n@@")[1:]
-    return "\n".join(hunk.partition("\n")[2] for hunk in found) or blob(git, head, path) or "deleted"
+def own_changes(git: Git, old, head, paths):
+    """Each file with the lines the task adds and removes in it, or its content at head when git shows no lines"""
+    for batch in batches(paths):
+        changed = changed_under(git, old, head, map(literal, batch))
+        seen = look(git, changed)
+        # In a binary file every byte matters, so its lines don't stand for it
+        hidden = [path for path in batch if changed[path].removed is None and not is_binary(changed[path], seen)]
+        shown = [path for path in batch if changed[path].removed is not None]
+        parts = {path: [] for path in batch}
+        for names, options in ((shown, ()), (hidden, ("--text",))):
+            if not names:
+                continue
+            for path, part in by_file(changed_lines(git, old, head, map(literal, names), *options)):
+                # What is in a folder also counts for the file that the folder replaces
+                for name in {path, *folders(path)}.intersection(names):
+                    parts[name].append(part)
+        replaced = {folder for path in changed for folder in folders(path)}
+        for path in batch:
+            # The file header names blobs and hunk headers line numbers, both of which an update from the base changes
+            found = "\n".join(parts[path]).strip().split("\n@@")[1:]
+            yield path, ("\n".join(hunk.partition("\n")[2] for hunk in found) or changed[path].new
+                         or path in replaced and blob(git, head, path) or "deleted")
+
+
+def folders(path):
+    return [path[:i] for i, letter in enumerate(path) if letter == "/"]
 
 
 class Review(NamedTuple):

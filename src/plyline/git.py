@@ -12,10 +12,6 @@ from .errors import Stop
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 # rev-parse --path-format needs it; an older git prints the option back instead of failing, which garbles the path
 OLDEST = (2, 31)
-# On macOS git would spell a name it is given in composed characters, and not find one that isn't
-AS_NAMED = ("-c", "core.precomposeunicode=false")
-# How many bytes git itself looks at for a NUL, which makes a file binary
-PART = 8000
 # Seconds a git that is told to stop gets for removing its lock files, before it is killed
 END_LIMIT = 5
 
@@ -118,15 +114,6 @@ class Git:
     def has(self, sha):
         return self.ok("cat-file", "-e", f"{sha}^{{commit}}")
 
-    def parts(self, blob):
-        """A blob's bytes in parts, for one that may not fit into memory; none when there is no such blob"""
-        # It is in this repo by now, so nothing here can hang on a network, which BackgroundGit guards against in run
-        with subprocess.Popen(["git", *self.options, *AS_NAMED, "cat-file", "blob", blob], cwd=self.cwd,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              pass_fds=self.inherited) as process:
-            while part := process.stdout.read(PART):
-                yield part
-
     def push(self, *refspecs, leases=()):
         """One atomic push; each lease is (ref, expected sha), None meaning the ref must not exist yet"""
         return self.push_with_reason(*refspecs, leases=leases)[0]
@@ -165,9 +152,13 @@ class Git:
         return self.run("config", "--get-all", key, check=False).stdout.splitlines()
 
     @functools.cached_property
-    def up_to_root(self):
-        """The way from the folder git runs in to the root of the worktree: ../ for each step, or nothing"""
-        return self.out("rev-parse", "--show-cdup")
+    def at_root(self):
+        """The options and the environment that have git run at the root of the worktree"""
+        up = self.out("rev-parse", "--show-cdup")
+        if not up:
+            return (), {}
+        # A repo that variables name can count from the folder git starts in, which is another one then
+        return ("-C", up), {"GIT_DIR": self.out("rev-parse", "--absolute-git-dir"), "GIT_WORK_TREE": "."}
 
     def common_dir(self):
         """The repo's .git, shared by all its worktrees"""
