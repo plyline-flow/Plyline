@@ -468,15 +468,14 @@ class Tests(NamedTuple):
                 | {path for path, _ in self.hollow})
 
 
-def require_utf_8(path, text):
-    """No test is found reliably in other text: a name can hold a letter that isn't one here, and Python can't parse it"""
-    if not_utf_8(text):
-        raise GitError(f"can't tell which tests change in {path}: it isn't all UTF-8")
+def parsable(text):
+    """The text with a letter for each byte that isn't UTF-8, which in the middle of a name would end the parsing"""
+    # A different one for each byte, or tests whose names differ only there would count as the same
+    return re.sub("[\udc80-\udcff]", lambda byte: chr(ord(byte[0]) - 0xdc80 + ord("\u0400")), text)
 
 
-def test_changes(git: Git, old, new, merged=False):
-    """The tests the change from old to new declares and no longer declares, in the languages it reads. merged is for a
-    change nothing can stop any more: where only the lines around it aren't UTF-8, it is still listed"""
+def test_changes(git: Git, old, new):
+    """The tests the change from old to new declares and no longer declares, in the languages it reads"""
     # Without rename detection a moved test shows as removed here and added there, so it nets out
     diff = git.run("-c", "core.quotepath=off", "diff", "-U0", "--no-renames", "--no-color", old, new, "--",
                    *TEST_FILES).stdout
@@ -484,9 +483,11 @@ def test_changes(git: Git, old, new, merged=False):
     touched = []
     seen = set()
     for path, hunk in hunks(diff):
-        require_utf_8(path, "\n".join(hunk))
         if not language(path):
             continue
+        # A name can hold a letter that isn't one here, so a test could come or go unseen
+        if not_utf_8("".join(hunk)):
+            raise GitError(f"can't tell which tests change in {path}: the lines that change aren't all UTF-8")
         if path not in seen:
             seen.add(path)
             touched.append(path)
@@ -505,13 +506,9 @@ def test_changes(git: Git, old, new, merged=False):
         new_text = read_file(git, new, path)
         if new_text is None:
             continue
-        old_text = read_file(git, old, path) or ""
-        if merged and not_utf_8(old_text + new_text):
-            continue
-        require_utf_8(path, old_text + new_text)
         lang = language(path)
-        before = Counter(empty_tests(lang, old_text))
-        for name in empty_tests(lang, new_text):
+        before = Counter(empty_tests(lang, parsable(read_file(git, old, path) or "")))
+        for name in empty_tests(lang, parsable(new_text)):
             if before[name]:
                 before[name] -= 1
             else:

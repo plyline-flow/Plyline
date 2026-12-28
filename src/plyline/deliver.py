@@ -100,7 +100,7 @@ def risky_changes(git: Git, settings: Settings, commit):
     """The marks for what a commit changes from the base before it to after it, and the files to read, as lines"""
     parent = f"{commit}^1"
     paths = list(settings.risk_paths) + risk.check_files(git, (parent, commit), settings.commands)
-    found, tests = risk.hits(git, parent, commit, paths), risk.test_changes(git, parent, commit, merged=True)
+    found, tests = risk.hits(git, parent, commit, paths), risk.test_changes(git, parent, commit)
     marks = []
     if risk.changed_files(git, parent, commit, paths):
         marks.append(RISK)

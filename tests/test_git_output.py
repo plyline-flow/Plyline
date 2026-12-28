@@ -16,6 +16,7 @@ from plyline.git import Git, GitError  # noqa: E402
 
 DROP_THREE = TESTS.replace("    def test_three(self):\n        self.assertEqual(1, 1)\n\n", "")
 WORKFLOW = ".github/workflows/ci.yml"
+LATIN = TESTS.replace("import unittest\n", "# coding: latin-1\nimport unittest\ncafé = 1\n").encode("latin-1")
 
 
 def commit_bytes(path, files, message):
@@ -64,11 +65,30 @@ class GitOutputTest(PlylineTest):
         old, new = self.changed("test_lib.py", TESTS.encode() + lost, TESTS.encode())
         self.assertRefused(old, new, "test_lib.py.*UTF-8")
 
-    def test_an_empty_test_in_a_file_that_is_not_utf_8_is_refused_wherever_the_other_bytes_are(self):
-        latin = TESTS.replace("import unittest\n", "# coding: latin-1\nimport unittest\ncafé = 1\n").encode("latin-1")
-        emptied = latin.replace(b"self.assertEqual(1, 1)", b"pass", 1)
-        self.assertRefused(*self.changed("test_new.py", b"", emptied), "test_new.py.*UTF-8")
-        self.assertRefused(*self.changed("test_old.py", latin, emptied), "test_old.py.*UTF-8")
+    def test_a_whole_file_of_tests_that_is_not_utf_8_is_refused_when_it_comes_or_goes(self):
+        (self.main / "test_latin.py").write_bytes(LATIN)
+        git(self.main, "add", "-A")
+        git(self.main, "commit", "-q", "-m", "add it")
+        there = git(self.main, "rev-parse", "HEAD")
+        git(self.main, "rm", "-q", "test_latin.py")
+        git(self.main, "commit", "-q", "-m", "delete it")
+        self.assertRefused(f"{there}^", there, "test_latin.py.*UTF-8")
+        self.assertRefused(there, "HEAD", "test_latin.py.*UTF-8")
+
+    def test_an_emptied_test_counts_in_a_file_whose_other_lines_are_not_utf_8(self):
+        for line in ("café = 1", "# café", "x = 'café'"):
+            with self.subTest(line):
+                full = TESTS.replace("import unittest\n", f"import unittest\n{line}\n").encode("latin-1")
+                old, new = self.changed("test_latin.py", full, full.replace(b"self.assertEqual(1, 1)", b"pass", 1))
+                for reader in (Git(self.main), BackgroundGit(self.main)):
+                    found = self.review(reader, old, new)
+                    self.assertEqual(found.tests.hollow, [("test_latin.py", "test_one (empty)")])
+
+    def test_a_test_emptied_while_another_is_filled_counts_when_their_names_differ_in_a_byte_that_is_not_utf_8(self):
+        tests = "class T:\n    def test_caf\xe9(self):\n        {}\n\n    def test_caf\xe8(self):\n        {}\n"
+        old, new = self.changed("test_latin.py", tests.format("pass", "check(1)").encode("latin-1"),
+                                tests.format("check(1)", "pass").encode("latin-1"))
+        self.assertEqual(len(self.review(Git(self.main), old, new).tests.hollow), 1)
 
     def test_a_replacement_character_that_a_file_or_its_name_really_has_is_nothing_special(self):
         name = "test_\ufffd.py"
@@ -101,13 +121,54 @@ class GitOutputTest(PlylineTest):
         self.assertExit(self.plyline(worktree, "wait"), 8, "test_latin.py")
         self.assertEqual(self.sha(f"refs/heads/{BASE}"), before)
 
-    def test_deliver_still_lists_a_change_to_plain_lines_of_a_test_file_that_is_not_utf_8(self):
-        latin = TESTS.encode() + b"# caf\xe9\n"
+    def seed(self, files):
+        """Files the integration branch holds before any task starts, and the commit that adds them"""
         git(self.main, "switch", "-q", "-c", "seed", self.beta)
-        start = commit_bytes(self.main, {"test_lib.py": latin}, "a comment")
-        commit_bytes(self.main, {"test_lib.py": b"import os\n" + latin}, "an import")
+        for name in files:
+            (self.main / name).parent.mkdir(exist_ok=True)
+        added = commit_bytes(self.main, files, "seed more")
         git(self.main, "push", "-q", "origin", f"HEAD:{BASE}")
-        self.assertExit(self.plyline(self.main, "deliver", "--into", "main", "--since", start), 0, "an import")
+        return added
+
+    def give_reason(self, worktree):
+        digest = re.search(r'--risk "([0-9a-f]{8}) <reason>"', self.plyline(worktree, "wait").out)[1]
+        self.assertExit(self.plyline(worktree, "status", "--risk", f"{digest} it is for the test"), 0)
+
+    def test_an_empty_test_added_to_a_file_that_is_not_utf_8_needs_a_person(self):
+        self.seed({"test_latin.py": LATIN})
+        worktree = self.start("hollow")
+        commit_bytes(worktree, {"test_latin.py": LATIN + b"    def test_four(self):\n        pass\n"}, "add a test")
+        self.push(worktree)
+        self.give_reason(worktree)
+        self.assertExit(self.plyline(worktree, "wait"), 10, "test_latin.py: test_four (empty)")
+
+    def test_a_change_to_plain_lines_of_a_test_file_that_is_not_utf_8_merges_and_is_delivered(self):
+        seeded = self.seed({"test_latin.py": LATIN})
+        worktree = self.start("plain", title="Add a test")
+        added = b"    def test_four(self):\n        self.assertEqual(2, 1 + 1)\n"
+        commit_bytes(worktree, {"test_latin.py": LATIN + added}, "add a test")
+        self.push(worktree)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        delivered = self.plyline(self.main, "deliver", "--into", "main", "--since", seeded)
+        self.assertExit(delivered, 0, "Add a test")
+
+    def test_files_among_the_tests_that_hold_no_code_merge_and_are_delivered_whatever_their_bytes(self):
+        files = {"tests/names.csv": b"name\ncaf\xe9\n", "tests/image.bin": b"\x89PNG\r\n\x1a\n\xff\xfe\xe9\n"}
+        worktree = self.start("add", title="Add the data")
+        (worktree / "tests").mkdir()
+        commit_bytes(worktree, files, "add data")
+        self.push(worktree)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        worktree = self.start("delete", title="Delete the data")
+        git(worktree, "rm", "-q", *files)
+        git(worktree, "commit", "-q", "-m", "delete data")
+        self.push(worktree)
+        # Lines a test file loses take a reason, whatever the file holds
+        self.give_reason(worktree)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        delivered = self.plyline(self.main, "deliver", "--into", "main")
+        self.assertExit(delivered, 0, "Add the data")
+        self.assertIn("Delete the data", delivered.out)
 
     def test_a_title_that_is_not_utf_8_reaches_neither_the_list_nor_the_dashboard_broken(self):
         self.start("task")
