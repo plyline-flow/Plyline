@@ -85,12 +85,14 @@ class StillFeed:
 
 
 class Watch:
-    """The app with a clock the test sets"""
+    """The app with a clock the test sets. at_rest is for tests of how a page looks while nothing moves on it"""
 
-    def __init__(self, first, **options):
+    def __init__(self, first, at_rest=False, **options):
         self.now = NOW
         self.feed = StillFeed(first)
         self.app = Dashboard(self.feed, "shop", clock=lambda: self.now, **options)
+        if at_rest:
+            self.app.motion.toggle()
 
     async def show(self, pilot, new):
         self.feed.look = new

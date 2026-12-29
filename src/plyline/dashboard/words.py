@@ -5,7 +5,7 @@ from ..wait_status import Failure, duration
 from .board import Board, Event, EventKind, Stage, Step, TaskRow
 from .claude_source import Agent, State
 from .drawing import (BACKGROUND, BLUE, DIM, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, TEXT, Line, bold, cell, cut,
-                      fill, length, sweep)
+                      fill, length)
 
 CODE, REVIEW, LOCK, CHECK, MERGED = STEPS = GRAY, TEXT, BLUE, PURPLE, ORANGE  # in the order of a row's steps
 STAGES = {Stage.APPROVAL: GOLD, Stage.FAILED: RED, Stage.STALLED: RED, Stage.CHECKING: CHECK, Stage.QUEUED: LOCK,
@@ -100,9 +100,9 @@ def clock(moment, now, about=False):
     return ("~" if about else " ") + time.strftime("%H:%M" if same_day else "%m-%d", then)
 
 
-def event_line(event: Event, now, new, width, owner, several, light=None, own_page=False) -> Line:
+def event_line(event: Event, now, new, width, owner, several, own_page=False) -> Line:
     """owner is the name of the task it is about, if any, which goes without saying on that task's own page; several is
-    whether tasks merge into more than one branch; light is how far the one that passes over a new merge got"""
+    whether tasks merge into more than one branch"""
     line: Line = [("* " if new else "  ", bold(TEXT)),
                   (f"{clock(event.time, now, event.kind is EventKind.MERGED)}  ", DIM)]
     if event.kind is EventKind.MERGED:
@@ -116,5 +116,4 @@ def event_line(event: Event, now, new, width, owner, several, light=None, own_pa
     if event.kind is EventKind.AGENT_FINISHED:
         line += [(" " if owner else "", DIM), ("✓", GREEN)]
     line.append((after if owner or event.kind is EventKind.AGENT_FINISHED else after[1:], DIM))
-    line = fill(line, width)
-    return line if light is None else sweep(line, light)
+    return fill(line, width)

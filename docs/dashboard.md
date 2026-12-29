@@ -4,7 +4,7 @@ Part of the [Plyline](../README.md) docs.
 
 `plyline dashboard` shows every task in a repo on one full-screen page in the terminal and keeps it up to date: what waits for you, who is merging, what each agent does, and what is done but not in `main` yet.
 
-<img src="dashboard.png" width="840" alt="The dashboard's main page in a terminal, with five boxes from top to bottom. Needs you: a task that loses 2 tests waits for approval. Merge lock: one task is being checked and one waits behind it. In progress: six tasks, one line each, with their stage, title, agent, a note and the time elapsed. Done: the newest three of four merged tasks, not in main yet. Events: what happened, newest first.">
+<img src="dashboard.png" width="840" alt="The dashboard's main page in a terminal, with four boxes from top to bottom. Quest log, In progress: six tasks, each with its stage on a colored block, its title, agent and the time elapsed, and below that a note over five cells that show how far it is. The one at the top is marked with a gold exclamation mark: it removes 2 tests and waits for approval. Merge lock: one task is being checked and one comes after it. Loot, Done: four merged tasks, not in main yet. Combat log, Events: what happened, newest first.">
 
 ## Open it
 
@@ -33,6 +33,7 @@ It ends with 0 when you close it. It ends with 8 when Textual isn't installed, a
 | Esc | Go back to the main page |
 | `d` | List all done tasks, or only as many as there is room for |
 | `e` | List all events, or only the important ones again |
+| `m` | Stop everything that moves, or let it move again. It moves again the next time you open the dashboard |
 | `q` or Ctrl-C | Close the dashboard |
 
 The mouse works too: a click selects a row, a second click opens it, and the wheel moves like Up and Down, or scrolls the events when it is over a list of them that has more.
@@ -56,11 +57,16 @@ In a lower window each task takes one line without cells, and the line at the bo
 
 While the dashboard is open, it points out what is new:
 
-- When a task comes to need your approval, the terminal bell rings and its row flashes gold for 2 seconds.
-- When a task merges, a light passes over its event and its line in Done for 2 seconds.
-- When `QUEST COMPLETE` appears, the bell rings and the light passes over it once.
+- When a task comes to need your approval, the terminal bell rings and its row lights up gold, then fades over 2 seconds.
+- When a task gets further, its first line lights up in the color of the new stage and fades within a second: white for `review`, blue for `queued`, purple for `checking`. So a task you approved lights up as it goes on. If it skipped a stage, only the last one lights up. Going back to an earlier stage doesn't light up.
+- When a task merges, its line in Done lights up orange and fades within a second.
+- When `QUEST COMPLETE` appears, the bell rings, its line lights up gold, and three fireworks go off in the empty part of the box for 3 seconds. They never cover any text, so a box without empty space has none.
 
-However much comes up in one update, the bell rings once. What was already there when you opened the dashboard neither rings nor lights up. With `NO_COLOR` set the bell still rings and nothing lights up, and the cells don't show. Whether you hear the bell is up to your terminal's settings.
+However much comes up in one update, the bell rings once. What was already there when you opened the dashboard neither rings nor lights up.
+
+Two things keep moving as long as they last. The cell of a running check slowly gets brighter and darker, or its stage where the task takes one line. So do the `!` and the stage of a task that waits for your approval. On a task's own page, a light runs along the arrows to the step it is at while it is in `review`, `queued` or `checking`.
+
+`m` turns all of that off, and the colors and the bell stay. With `NO_COLOR` set the bell still rings and nothing moves or lights up, and the cells don't show. Whether you hear the bell is up to your terminal's settings.
 
 The combo counts the merges since you opened the dashboard, on all integration branches together. A failed check, a conflict or a timeout ends it, and the next merge starts a new one. Waiting for an approval or a reason, dropping a task or stopping a wait doesn't end it. When another task fails while a check runs, the merge of that check can go uncounted, since git has only the time its check began.
 
@@ -94,7 +100,7 @@ The colors follow the rarity colors of items in games, and get rarer the closer 
 
 ## A task's details
 
-<img src="dashboard-task.png" width="840" alt="The page about one task, whose check failed. Boxes show its steps: code is active, review and lock are done, check failed and plyline/beta is pending. Below them are the reason, the path of the log, the branch, commit, status and scope, then its two agents, a reviewer that finished and an implementer that is running, and the task's events.">
+<img src="dashboard-task.png" width="840" alt="The page about one task, whose check failed. At the top are its title, the stage failed on a red block, its branch, agent and the time elapsed. Boxes show its steps: code is active, review and lock are done, check failed and plyline/beta is pending. Below them are the reason, the path of the log, the branch, base, commit, status and scope, then its two agents, a reviewer that finished and an implementer that is running, and the task's events.">
 
 Enter opens a page about the selected task. It begins with the title, the stage, the branch, the agent and the time since the first agent started. Below that are its steps on the way to the integration branch, the reason and the log's path when a check failed, its agents and its events. The steps are code, review, lock, check and the integration branch. A step that is done has its stage's color, the one the task is at has it in bold, and those still to come are dark. Besides `done`, `active`, `failed` and `pending`, a step can say:
 
@@ -110,7 +116,7 @@ Every page fills the window and follows it while you drag it to another size. Th
 
 - From 173 columns on, Events has a column of its own on the right. In a narrower window it is below the other boxes.
 - The tasks get the height first: one line each, then two. Notes that take more than one line come next, those of tasks that need you first. After them come up to five events, and Done gets what is left, with at least three rows or else one line. When there is no room for Events, the first line of the page counts what you haven't seen, as in `3 new`. In progress scrolls when its tasks don't fit, and what needs you stays at the top.
-- With `e` the events come before everything but what needs you, its next step and one task. The keys at the bottom leave out `e` where that leaves fewer than three events, and `d` where Done has no room to open.
+- With `e` the events come before everything but what needs you, its next step and one task. The keys at the bottom leave out `m` where the others need the room, `e` where that leaves fewer than three events, and `d` where Done has no room to open.
 - The smallest size is 60 columns by 14 lines. In a smaller window the dashboard only says so.
 
 ## What it reads
