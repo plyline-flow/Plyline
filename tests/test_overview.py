@@ -333,6 +333,20 @@ class OverviewTest(PlylineTest):
         self.assertEqual((second.count("ls-remote"), second.count("fetch")), (1, 0))
 
 
+    def test_a_seen_base_takes_no_look_or_fetch_of_its_own(self):
+        path = self.main if self.SELF else self.clone("reader")
+        self.new_branch("next", BASE)
+        for branch, base in (("one", BASE), ("part", "next")):
+            worktree = self.start(branch, {f"feature_{branch}.py": "def main(): pass\n"}, base=base)
+            self.assertExit(self.plyline(worktree, "wait"), 0)
+        reader = self.git_at(path)
+        found = overview.read(reader, settings.load(reader), into="main", seen=["next"])
+        self.assertEqual([(base.name, [merge.branch for merge in base.merges]) for base in found.bases],
+                         [(BASE, ["one"]), ("next", ["part"])])
+        self.assertEqual((reader.count("ls-remote"), reader.count("fetch")), (1, 0 if self.SELF else 1))
+        self.assertEqual([base.name for base in self.read(path).bases], [BASE])
+
+
 class OverviewInOneRepoTest(OverviewTest):
     SELF = True
 
@@ -365,6 +379,14 @@ class OverviewWithRemoteTest(PlylineTest):
         raced = Raced(reader, "origin")
         found = overview.read(raced, settings.load(raced))
         self.assertEqual((found.tasks, found.unread), ([], ["feat/search"]))
+
+    def test_a_seen_base_stays_while_a_task_that_may_be_of_it_is_unread(self):
+        reader = self.clone("reader")
+        git(self.store, "branch", "next", BASE)
+        self.start("feat/search", {"feature_s.py": "def main(): pass\n"}, base="next")
+        offline = Offline(reader, "origin")
+        found = overview.read(offline, settings.load(offline), seen=["next"])
+        self.assertEqual((found.unread, [base.name for base in found.bases]), (["feat/search"], [BASE, "next"]))
 
     def test_a_base_that_cant_be_fetched_is_unread_and_not_without_merges(self):
         reader = self.clone("reader")

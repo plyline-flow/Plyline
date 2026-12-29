@@ -253,10 +253,19 @@ def read_base(git: Git, refs, known, name, target) -> Base:
     return base(delivery, *undelivered(git, sha, target_sha))
 
 
-def read(git: Git, settings: Settings, bases=None, into=None) -> Overview:
-    """Everything at once. The bases are plyline.base and those of the tasks and locks unless given; into is the
-    target, looked up on the remote unless given, which takes one more round trip. Raises GitError when the remote
-    can't be read; anything else that is missing shows in the data"""
+def may_have_more_to_show(base: Base, unread) -> bool:
+    """Whether to go on with a base that no task or lock names any more"""
+    if base.delivery is Delivery.NO_BASE:
+        return False
+    # A task that can't be read may be of this base
+    return bool(base.merges or unread or base.delivery is Delivery.UNREAD)
+
+
+def read(git: Git, settings: Settings, bases=None, into=None, seen=()) -> Overview:
+    """Everything at once. The bases are plyline.base and those of the tasks and locks unless given, and of those seen
+    before the ones with merges still to deliver; into is the target, looked up on the remote unless given, which takes
+    one more round trip. Raises GitError when the remote can't be read; anything else that is missing shows in the
+    data"""
     target = into or delivery_target(git)
     # In one look, or a task that merges in between would show both as a task and as merged, or as neither
     refs = git.remote_refs(f"{WORK}*", f"{LOCKS}*", f"{APPROVALS}*", f"{HEADS}*")
@@ -264,15 +273,18 @@ def read(git: Git, settings: Settings, bases=None, into=None) -> Overview:
     known: Dict[str, int] = {}
     names = [f"{prefix}{branch}" for branch in branches for prefix in (WORK, HEADS, APPROVALS)]
     names += [f"{LOCKS}{base}" for base in locked]
-    likely = bases if bases is not None else [settings.base, *locked]
+    likely = bases if bases is not None else [settings.base, *locked, *seen]
     bring(git, refs, names + [f"{HEADS}{name}" for name in [*likely, *([target] if target else [])]], known)
     notes = read_notes(git, refs, known)
     read_tasks = {branch: read_task(refs, known, notes, branch) for branch in branches}
     tasks = [task for task in read_tasks.values() if task]
+    unread = [branch for branch, task in read_tasks.items() if task is None]
+    named = bases
     if bases is None:
-        bases = [*likely, *(task.base for task in tasks if task.base)]
+        named = [settings.base, *locked, *(task.base for task in tasks if task.base)]
+        bases = [*likely, *named]
         # Only the records name these, so a base no other task or lock had takes a fetch of its own the first time
         bring(git, refs, [f"{HEADS}{name}" for name in bases], known)
-    return Overview(tasks, [branch for branch, task in read_tasks.items() if task is None],
-                    [read_lock(git, refs, known, notes, base) for base in locked],
-                    [read_base(git, refs, known, name, target) for name in dict.fromkeys(bases)])
+    found = [read_base(git, refs, known, name, target) for name in dict.fromkeys(bases)]
+    return Overview(tasks, unread, [read_lock(git, refs, known, notes, base) for base in locked],
+                    [base for base in found if base.name in named or may_have_more_to_show(base, unread)])

@@ -85,6 +85,22 @@ class WalkTest(WalkCase):
             await self.sees(pilot, "Done 0  nothing to deliver to main")
             self.assertNotIn("needs you", "\n".join(screen_lines(reopened)))
 
+    async def test_the_last_merge_into_another_base_shows_until_it_is_delivered(self):
+        git(self.main, "push", "-q", "origin", "origin/main:refs/heads/next")
+        trees = [self.start("feat/first", {"first.txt": "1\n"}, title="First"),
+                 self.start("feat/second", {"second.txt": "2\n"}, title="Second", base="next")]
+        app = self.open()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await self.sees(pilot, r"idle +\[First\]", r"idle +\[Second\]")
+            for tree in trees:
+                self.assertEqual(await self.ends(self.wait_for(tree)), 0)
+            await self.sees(pilot, "Done 2 ", "x2 COMBO", rf"\[First\] .*{BASE}", r"\[Second\] .*next",
+                            r"\? QUEST COMPLETE  1 task merged  next", r"\[Second\] merged")
+            git(self.remote, "update-ref", "refs/heads/main", "refs/heads/next")
+            text = await self.sees(pilot, "Done 1 ")
+            self.assertNotIn("next", text)
+            self.assertIn(f"{BASE} -> main", text)
+
     def everything(self):
         """All the dashboard has to leave alone"""
         files = [path for path in self.claude.rglob("*") if path.is_file()]
