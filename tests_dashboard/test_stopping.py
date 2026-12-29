@@ -109,9 +109,12 @@ class StoppingTest(PlylineTest):
         ours, theirs = pty.openpty()
         fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 200, 0, 0))
         before = termios.tcgetattr(theirs)
+        # Only the process that leads the terminal's session gets SIGHUP when the terminal closes. The others don't
+        # lead, as in a shell: when a leader ends, macOS takes the terminal away from the test, and keeps the process
+        # until all it wrote is read
+        lead = (lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) if way == "closed" else None
         process = subprocess.Popen(plyline_command("dashboard")[0], cwd=self.main, env=self.environ, stdin=theirs,
-                                   stdout=theirs, stderr=theirs, start_new_session=True,
-                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+                                   stdout=theirs, stderr=theirs, start_new_session=True, preexec_fn=lead)
         self.addCleanup(process.kill)
         written, reading = [], way not in ("closed", "stuck")
 

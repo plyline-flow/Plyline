@@ -154,4 +154,4 @@ It looks at your machine every 2 seconds and at the remote every `plyline.every`
 - After you close a Claude Code session, agents that were still at work can show as `unknown` for up to 2 minutes before they show as `cut off`.
 - Merge times are approximate and start with `~`. Git records when the check of a merge began, and the merge lands when the check ends.
 - When the integration branch was squashed into `main` and `main` also has changes the integration branch lacks, the dashboard can't tell that the tasks were delivered, and Merge keeps listing them.
-- Nobody has tested it on macOS yet. CI runs its tests on Linux and Windows.
+- CI runs its tests on Linux and Windows. On macOS they only run by hand, before a release.
