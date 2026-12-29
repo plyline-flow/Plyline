@@ -16,7 +16,7 @@ sys.path.insert(0, str(SRC))
 from plyline import settings  # noqa: E402
 from plyline.dashboard import feed as feeds  # noqa: E402
 from plyline.dashboard.background_git import BackgroundGit, batch_ssh  # noqa: E402
-from plyline.dashboard.board import Stage  # noqa: E402
+from plyline.dashboard.board import EventKind, Stage  # noqa: E402
 from plyline.dashboard.feed import Feed  # noqa: E402
 from plyline.git import Git, GitError  # noqa: E402
 
@@ -187,6 +187,43 @@ class FeedTest(GitTest):
         self.assertExit(self.plyline(self.main, "start", "feat/a", "A", "a", "--base", "next"), 0)
         self.assertEqual([base.name for base in self.read(self.feed()).board.bases], [BASE, "next"])
         self.assertEqual([base.name for base in self.read(self.feed(bases=[BASE])).board.bases], [BASE])
+
+    def start_on_next(self, branch="feat/a"):
+        """A task that merges into an integration branch other than plyline.base"""
+        if not self.sha("refs/heads/next"):
+            git(self.main, "push", "-q", "origin", "origin/main:refs/heads/next")
+        return self.start(branch, {f"{Path(branch).name}.txt": "a\n"}, base="next")
+
+    def bases(self, feed):
+        look = self.read(feed)
+        self.assertEqual((look.trouble, look.local_trouble, look.missing), (None, None, ()))
+        return [base.name for base in look.board.bases]
+
+    def test_a_base_stays_after_its_last_task_merged_until_that_is_delivered(self):
+        worktree = self.start_on_next()
+        feed, given = self.feed(), self.feed(bases=[BASE])
+        self.assertEqual((self.bases(feed), self.bases(given)), ([BASE, "next"], [BASE]))
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        for _ in range(2):
+            self.assertEqual((self.bases(feed), self.bases(given)), ([BASE, "next"], [BASE]))
+        board = feed.look.board
+        self.assertEqual([(row.branch, row.into) for row in board.done], [("feat/a", "next")])
+        self.assertEqual([item.base for item in board.attention], ["next"])
+        self.assertIn(EventKind.MERGED, [event.kind for event in board.events])
+
+        git(self.remote, "update-ref", "refs/heads/main", "refs/heads/next")
+        self.assertEqual(self.bases(feed), [BASE])
+        self.start_on_next("feat/b")
+        self.assertEqual(self.bases(feed), [BASE, "next"])
+
+    def test_a_base_that_is_deleted_after_its_last_task_merged_goes(self):
+        worktree = self.start_on_next()
+        feed = self.feed()
+        self.read(feed)
+        self.assertExit(self.plyline(worktree, "wait"), 0)
+        self.assertEqual(self.bases(feed), [BASE, "next"])
+        git(self.remote, "update-ref", "-d", "refs/heads/next")
+        self.assertEqual(self.bases(feed), [BASE])
 
     def test_the_target_stays_what_it_was_when_the_dashboard_opened(self):
         git(self.main, "config", "plyline.remote", ".")

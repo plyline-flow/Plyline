@@ -18,7 +18,7 @@ plyline dashboard
 
 | Option | Purpose |
 |---|---|
-| `--base <branch>` | The integration branch to show in Merge, instead of `plyline.base` and those the tasks merge into; repeat it for more. All tasks in progress and all locks someone holds show either way |
+| `--base <branch>` | The integration branch to show in Merge, instead of `plyline.base` and those the tasks merge into; repeat it for more. All tasks in progress and all locks someone holds show either way. Without `--base`, a branch the dashboard has shown stays until its merges are delivered. If its last task merged before you opened the dashboard, it doesn't show, so name it with `--base` |
 | `--into <branch>` | The branch the work is delivered to, instead of the remote's default branch, or of the branch your main checkout is on when `plyline.remote` is `.` |
 
 It ends with 0 when you close it. It ends with 8 when Textual isn't installed, and prints how to install it, and also when it isn't run in a terminal, such as from a script or with its output in a pipe. For the tasks as text, use `plyline list`.

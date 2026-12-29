@@ -95,8 +95,11 @@ class Feed:
     def read_remote(self):
         # Anything that changes while git reads may be missing from what it read
         began = self.clock()
+        last = self._remote[0]
+        # The record that names a task's base goes with the merge, so only the last read still knows that base
+        seen = [base.name for base in last.bases] if last else []
         try:
-            found = overview.read(self.git, self.settings, self._given, self._into)
+            found = overview.read(self.git, self.settings, self._given, self._into, seen)
         except Exception as error:  # noqa: BLE001 - a screen left open for hours has to outlive whatever comes up
             self._remote = (*self._remote[:2], _why(error))
             return

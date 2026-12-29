@@ -181,9 +181,10 @@ class PlylineTest(unittest.TestCase):
         if text is not None:
             self.assertIn(text, result.out, result)
 
-    def start(self, branch, files=None, where=None, title=None):
+    def start(self, branch, files=None, where=None, title=None, base=None):
         """Starts a task from the given clone (main by default), commits the files in its worktree and pushes them"""
-        result = self.plyline(where or self.main, "start", branch, title or f"Task {branch}", f"scope of {branch}")
+        result = self.plyline(where or self.main, "start", branch, title or f"Task {branch}", f"scope of {branch}",
+                              *(["--base", base] if base else []))
         self.assertExit(result, 0)
         worktree = Path(result.out.split("Worktree: ")[1].splitlines()[0])
         identify(worktree, branch.replace("/", "-"))
