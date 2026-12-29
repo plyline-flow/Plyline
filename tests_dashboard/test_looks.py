@@ -7,9 +7,10 @@ from unittest import mock
 
 from scene import (HOUR, MINUTE, NOW, AgentState, Watch, ago, agent, base, checking, ended, held, look, merge, press,
                    task, waiting)
-from plyline.dashboard.board import KEEP_EVENTS, merge_events
-from plyline.dashboard.drawing import (BLUE, DIM, FRAME, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, TEXT, length,
-                                       sweep)
+from plyline.dashboard.board import KEEP_EVENTS, Stage, merge_events
+from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, SELECTED,
+                                       TEXT, length, mix)
+from plyline.dashboard.effects import flash
 from plyline.dashboard.words import CODING, IDLE
 from rich.cells import cell_len
 from test_drawing import luminance
@@ -27,6 +28,27 @@ def pieces(app, y):
                       style.bgcolor.name if style.bgcolor else None))
         at += cell_len(segment.text)
     return found
+
+
+def is_lit(watch, y):
+    """Whether a row on the main page is lit, which it is from one end to the other or not at all"""
+    blocks = [stage.value for stage in Stage]
+    found = {background not in (None, BACKGROUND, SELECTED) for at, text, *_, background in pieces(watch.app, y)
+             if 2 <= at < watch.app.page.rows_width - 2 and text.strip() not in blocks}
+    if len(found) != 1:
+        raise AssertionError(f"only a part of line {y} is lit: {pieces(watch.app, y)}")
+    return found.pop()
+
+
+def lit_rows(watch):
+    """The lines of the main page that are lit, without the notes below the tasks"""
+    below = [y for y, line in enumerate(watch.lines) if "Loot ═" in line or "Combat log ═" in line or "Done " in line]
+    return [y for y in range(watch.app.canvas.size.height) if is_row(watch, y, min(below, default=99)) and
+            is_lit(watch, y)]
+
+
+def is_row(watch, y, below):
+    return watch.lines[y].startswith("║") and (y > below or y in watch.app.page.places.heads)
 
 
 def look_of(app, text, below=0):
@@ -47,7 +69,7 @@ class ColorTest(unittest.IsolatedAsyncioTestCase):
                              ended(10, "feat/ask loses tests", "feat/ask")],
                      [agent("a", "feat/code"), agent("b", "feat/rev", description="Review it")],
                      [held("feat/check")], [base(merge())])
-        watch = Watch(given)
+        watch = Watch(given, at_rest=True)
         async with watch.app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             blocks = {text.strip(): background for y in range(40) for _, text, *_, background in pieces(watch.app, y)}
@@ -117,12 +139,14 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
     after = dict(tasks=[task("feat/x", "Other")],
                  bases=[base(merge("feat/new", "m2", ago(MINUTE), "新的 title"), merge())])
 
-    def lit(self, watch, y):
-        """The columns of a line that the light is on"""
-        found = [(at, at + cell_len(text)) for at, text, _, _, background in pieces(watch.app, y)
-                 if background in (GOLD, ORANGE)]
-        self.assertTrue(all(end == start for (_, end), (start, _) in zip(found, found[1:])), found)
-        return (found[0][0], found[-1][1]) if found else None
+    async def frames(self, watch, pilot):
+        """How many it draws in a second besides the page itself, which it puts together once a second at most"""
+        canvas = watch.app.canvas
+        with mock.patch.object(canvas, "show", wraps=canvas.show) as show, \
+                mock.patch.object(canvas, "change", wraps=canvas.change) as change:
+            await pilot.pause(0.9)
+        self.assertLessEqual(show.call_count, 2)
+        return change.call_count - show.call_count
 
     def rows(self, watch, title="新的 title"):
         """(the line of its event, its line under Done)"""
@@ -130,32 +154,34 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
         done = next(n for n, line in enumerate(watch.lines) if title in line and "ago ║" in line)
         return event, done
 
-    async def test_a_light_passes_over_the_event_and_the_done_row_and_leaves_stars(self):
-        watch = Watch(look(**self.before))
-        async with watch.app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause()
-            await watch.show(pilot, look(**self.after))
-            still, seen = watch.lines[1:], []  # the first line tells the time
-            for passed in (0.2, 0.6, 1, 1.4, 1.8):
-                watch.now = NOW + passed
-                watch.app.draw()
-                self.assertEqual(watch.lines[1:], still)
-                event, done = (self.lit(watch, y) for y in self.rows(watch))
-                self.assertEqual(event, done)
-                self.assertLess(event[1] - event[0], 40)
-                seen.append(event)
-            self.assertEqual(seen, sorted(seen))
-            self.assertLess(seen[0][0], 10)
-            self.assertGreater(seen[-1][1], 90)
-            watch.now = NOW + 2
-            watch.app.draw()
-            self.assertEqual([self.lit(watch, y) for y in self.rows(watch)], [None, None])
-            line = watch.lines[self.rows(watch)[0]]
-            self.assertIn("You receive loot: [新的 title]", line)
-            for _ in range(2):
-                self.assertEqual(look_of(watch.app, "You receive loot: [新的 title]"), (DIM, False))
-                self.assertEqual(look_of(watch.app, "[新的 title]"), (ORANGE, True))
-                await press(pilot, "j", "k")
+    async def test_the_done_row_lights_up_once_and_fades_and_the_event_does_not(self):
+        for size in ((100, 30), (160, 40), (180, 50)):
+            watch = Watch(look(**self.before))
+            async with watch.app.run_test(size=size) as pilot:
+                await pilot.pause()
+                await watch.show(pilot, look(**self.after))
+                still, seen = watch.lines[1:], []  # the first line tells the time
+                for passed in (0, 0.2, 0.4, 0.6, 0.8, 0.95):
+                    watch.now = NOW + passed
+                    watch.app.draw()
+                    self.assertEqual(watch.lines[1:], still)
+                    event, done = self.rows(watch)
+                    self.assertEqual(lit_rows(watch), [done])
+                    [color] = {background for at, *_, background in pieces(watch.app, done)
+                               if 2 <= at < watch.app.page.rows_width - 2}
+                    # It was selected before it merged, and still is
+                    self.assertEqual(color, mix(ORANGE, 0.85 * (1 - passed), SELECTED))
+                    seen.append(luminance(color))
+                self.assertEqual(seen, sorted(seen, reverse=True))
+                for passed in (1, 1.5, 60):
+                    watch.now = NOW + passed
+                    watch.app.draw()
+                    self.assertEqual(lit_rows(watch), [])
+                self.assertIn("You receive loot: [新的 title]", watch.lines[event])
+                for _ in range(2):
+                    self.assertEqual(look_of(watch.app, "You receive loot: [新的 title]"), (DIM, False))
+                    self.assertEqual(look_of(watch.app, "[新的 title]"), (ORANGE, True))
+                    await press(pilot, "j", "k")
 
     async def test_only_what_is_new_lights_up(self):
         watch = Watch(look(**self.after))
@@ -164,15 +190,14 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
             for passed in (0, 0.5, 1):
                 watch.now = NOW + passed
                 watch.app.draw()
-                self.assertFalse(any(self.lit(watch, y) for y in range(30)))
+                self.assertEqual(lit_rows(watch), [])
             self.assertIn("You receive loot: [新的 title]", watch.text)
             newer = merge("feat/x", "m3", ago(0), "Other")
             await watch.show(pilot, look(bases=[base(newer, *self.after["bases"][0].merges)]))
-            watch.now += 1
+            watch.now += 0.5
             watch.app.draw()
-            # The third is what tells that all tasks merged
-            self.assertEqual(sum(bool(self.lit(watch, y)) for y in range(30)), 3)
-            self.assertTrue(all(self.lit(watch, y) for y in self.rows(watch, "Other")))
+            # The first is what tells that all tasks merged
+            self.assertEqual(lit_rows(watch), [2, self.rows(watch, "Other")[1]])
 
     async def test_a_merge_lights_up_once_however_much_happens_after_it(self):
         """The feed keeps only the newest events, and the merge stays under Done until it is delivered"""
@@ -191,7 +216,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
                 await watch.show(pilot, replace(merged, board=replace(busy)))
                 watch.now += 1
                 watch.app.draw()
-                self.assertFalse(any(self.lit(watch, y) for y in range(30)))
+                self.assertEqual(lit_rows(watch), [])
                 self.assertIsNone(watch.app.lighting)
 
     async def test_the_next_look_does_not_begin_the_light_again(self):
@@ -199,21 +224,21 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             await watch.show(pilot, look(**self.after))
-            watch.now += 1.8
+            watch.now += 0.9
             await watch.show(pilot, look(**self.after))
-            self.assertGreater(self.lit(watch, self.rows(watch)[1])[1], 90)
-            watch.now += 0.4
+            self.assertEqual(lit_rows(watch), [self.rows(watch)[1]])
+            watch.now += 0.2
             watch.app.draw()
-            self.assertFalse(any(self.lit(watch, y) for y in range(30)))
+            self.assertEqual(lit_rows(watch), [])
 
     async def test_old_merges_that_can_be_read_only_later_do_not_light_up(self):
         watch = Watch(look([task()]))
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             await watch.show(pilot, look([task()], bases=[base(merge())]))
-            watch.now += 1
+            watch.now += 0.5
             watch.app.draw()
-            self.assertFalse(any(self.lit(watch, y) for y in range(30)))
+            self.assertEqual(lit_rows(watch), [])
 
     async def test_a_task_that_began_and_merged_between_two_reads_lights_up(self):
         watch = Watch(look())
@@ -221,11 +246,11 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             watch.now = LATER
             await watch.show(pilot, look(bases=[base(merge(at=NOW + 30))], now=LATER))
-            watch.now += 1
+            watch.now += 0.5
             watch.app.draw()
-            self.assertTrue(all(self.lit(watch, y) for y in self.rows(watch, "Search")))
+            self.assertIn(self.rows(watch, "Search")[1], lit_rows(watch))
 
-    async def test_the_light_passes_on_the_tasks_own_page_too(self):
+    async def test_the_event_does_not_light_up_on_the_tasks_own_page_either(self):
         watch = Watch(look(**self.before))
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
@@ -233,29 +258,23 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
                 await press(pilot, "j")
             await press(pilot, "enter")
             await watch.show(pilot, look(**self.after))
-            watch.now += 1
+            watch.now += 0.5
             watch.app.draw()
             y = next(n for n, line in enumerate(watch.lines) if "You receive loot: [新的 title]" in line)
-            self.assertTrue(self.lit(watch, y))
+            self.assertEqual({background for *_, background in pieces(watch.app, y)} - {BACKGROUND}, {None})
 
-    async def test_the_screen_is_drawn_more_often_only_while_the_light_passes(self):
+    async def test_the_screen_is_drawn_more_often_only_while_a_row_is_lit(self):
         watch = Watch(look(**self.before))
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
 
-            async def drawn():
-                with mock.patch.object(watch.app, "draw", wraps=watch.app.draw) as draw:
-                    await pilot.pause(0.9)
-                return draw.call_count
-
-            self.assertLessEqual(await drawn(), 2)
             await watch.show(pilot, look(**self.after))
-            self.assertGreaterEqual(await drawn(), 5)
+            self.assertGreaterEqual(await self.frames(watch, pilot), 5)
             watch.now += 3
             await pilot.pause(0.3)
-            self.assertLessEqual(await drawn(), 2)
+            self.assertEqual(await self.frames(watch, pilot), 0)
 
-    async def test_the_light_sends_only_the_lines_it_is_on(self):
+    async def test_a_frame_sends_only_the_lines_that_are_lit(self):
         watch = Watch(look(**self.before))
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
@@ -265,7 +284,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
             with mock.patch.object(watch.app.canvas, "refresh") as refresh:
                 watch.now += 0.2
                 watch.app.draw()
-            self.assertEqual(sorted(region.y for region in refresh.call_args[0]), sorted(self.rows(watch)))
+            self.assertEqual([region.y for region in refresh.call_args[0]], [self.rows(watch)[1]])
 
     async def test_without_colors_nothing_moves(self):
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
@@ -273,9 +292,9 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
             async with watch.app.run_test(size=(100, 30)) as pilot:
                 await pilot.pause()
                 await watch.show(pilot, look(**self.after))
-                watch.now += 1
+                watch.now += 0.5
                 watch.app.draw()
-                self.assertFalse(any(self.lit(watch, y) for y in range(30)))
+                self.assertEqual(lit_rows(watch), [])
                 self.assertIn("You receive loot: [新的 title]", watch.text)
 
     async def test_an_agent_that_finished_gets_a_green_check_mark_and_no_light(self):
@@ -283,11 +302,11 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await press(pilot, "e")
             await watch.show(pilot, look(tasks=[task("feat/x", "Other")], agents=[finished()]))
-            watch.now += 1
+            watch.now += 0.5
             watch.app.draw()
             self.assertIn("✓ agent finished: Finished work", watch.text)
             self.assertEqual(look_of(watch.app, "✓")[0], GREEN)
-            self.assertFalse(any(self.lit(watch, y) for y in range(30)))
+            self.assertEqual(lit_rows(watch), [])
 
     async def test_bad_news_looks_as_before(self):
         watch = Watch(look([task(), task("feat/s", "Stuck", changed=ago(3 * HOUR))], [ended(2, "check failed")],
@@ -330,12 +349,12 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
             self.assertRegex(watch.text, r"You receive loot: \[integ\S*\.\.\.\] ")
 
 
-class SweepTest(unittest.TestCase):
+class FlashTest(unittest.TestCase):
     def test_it_changes_no_text_and_never_the_width(self):
         for text in ("全文搜尋與站內信 abc", "👩‍👩‍👧 家庭帳號", "e\u0301" * 12, "❤\ufe0f a", ""):
-            line = [("> ", TEXT), (text, DIM), (" " * 9, TEXT)]
+            line = [("║ ", FRAME), ("> ", TEXT), (text, DIM), (" " * 9, TEXT), (" ║", FRAME)]
             for tenths in range(11):
-                made = sweep(line, tenths / 10)
+                made = flash(line, ORANGE, tenths / 10)
                 self.assertEqual("".join(piece for piece, _ in made), "".join(piece for piece, _ in line))
                 self.assertEqual(length(made), length(line))
 

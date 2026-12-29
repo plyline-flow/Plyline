@@ -105,9 +105,20 @@ def too_small(width, height) -> List[Line]:
     return lines + [fill([], width)] * (height - len(lines))
 
 
-def footer(keys, width) -> Line:
-    """The first keys go where there isn't room for all, as the arrows are what anybody tries"""
+def with_motion(keys, width, setting: Setting):
+    """The keys with the one that turns motion off and on before the last, unless another would have to go for it"""
+    every = [*keys[:-1], ("m", "motion"), *keys[-1:]]
+    return keys if setting.no_color or length(offered(every)) > width else every
+
+
+def offered(keys) -> Line:
     line: Line = []
     for key, does in keys:
         line += [("   " if line else " ", DIM), (key, bold(TEXT)), (f" {does}", DIM)]
+    return line
+
+
+def footer(keys, width) -> Line:
+    """The first keys go where there isn't room for all, as the arrows are what anybody tries"""
+    line = offered(keys)
     return footer(keys[1:], width) if len(keys) > 1 and length(line) > width else fill(line, width)

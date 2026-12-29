@@ -17,15 +17,15 @@ from . import board_view, detail_view, lists, top_view
 from .board import TASK, EventKind
 from .board_view import Choice
 from .drawing import BACKGROUND, DIM, encodable, fill
+from .effects import Places
 from .feed import Feed, Look
+from .motion import EVERY, Motion, arrows
 from .news import Fresh, News
-from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer
+from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer, with_motion
 from .words import agent_key, listed, unseen
 
 # How often to look for news, and how often to draw the passing time
 LOOK_EVERY, DRAW_EVERY = 0.25, 1
-# How long the light stays on what just came up, and how often to draw while it does
-LIGHT, LIGHT_EVERY = 2, 1 / 12
 SCROLL_KEYS = [("Up/Down", "scroll"), ("Esc", "back"), ("q", "quit")]
 
 
@@ -42,11 +42,18 @@ class Canvas(Widget, can_focus=True):
         self.app.draw()
 
     def show(self, lines):
-        strips = [Strip([Segment(encodable(text, self.encoding), Style.parse(style)) for text, style in line if text],
-                        self.size.width) for line in lines]
-        changed = [Region(0, y, self.size.width, 1) for y, strip in enumerate(strips)
-                   if y >= len(self.strips) or self.strips[y] != strip]
-        self.strips = strips
+        self.strips = [*self.strips[:len(lines)], *[None] * (len(lines) - len(self.strips))]
+        self.change(dict(enumerate(lines)))
+
+    def change(self, lines):
+        """Shows these lines, by their number, and leaves the others"""
+        changed = []
+        for y, line in lines.items():
+            strip = Strip([Segment(encodable(text, self.encoding), Style.parse(style)) for text, style in line if text],
+                          self.size.width)
+            if self.strips[y] != strip:
+                self.strips[y] = strip
+                changed.append(Region(0, y, self.size.width, 1))
         if changed:
             self.refresh(*changed)
 
@@ -63,7 +70,7 @@ class Dashboard(App):
         Binding("up,k", "move(-1)"), Binding("down,j", "move(1)"),
         Binding("pageup", "page(-1)"), Binding("pagedown", "page(1)"),
         Binding("enter", "open"), Binding("escape", "leave"), Binding("d", "all_done"),
-        Binding("e", "all_events"),
+        Binding("e", "all_events"), Binding("m", "motion"),
         # Before Textual's own, which only tells about another key
         Binding("q,ctrl+c", "quit", priority=True),
     ]
@@ -84,8 +91,9 @@ class Dashboard(App):
         self.chosen_at = None
         self.drawn = None  # the choice, the size and the first line of the detail page, as last shown
         self.news = News()
-        self.lit = {}  # {key: when it showed} of what the light is still on
-        self.lighting = None  # the timer that draws it
+        self.motion = Motion(not self.no_color, encoding)
+        self.places = Places()  # where something may move on the page as last drawn
+        self.lighting = None  # the timer that draws what moves
         self.encoding = encoding
         self.canvas = None
         self.stopped_by = None  # the number of the signal that ends it
@@ -163,25 +171,25 @@ class Dashboard(App):
                 self.choice.events_top = after.index(first)
 
     def announce(self, fresh: Fresh):
-        """Rings once, however much needs the person now, and begins the light on what came up"""
+        """Rings once, however much needs the person now, and has what came up light up"""
         if fresh.needs:
             self.bell()
-        if self.no_color:
-            return
-        self.lit.update(dict.fromkeys([*fresh.merged, *fresh.needs], self.clock()))
-        if self.lit and self.lighting is None:
-            self.lighting = self.set_interval(LIGHT_EVERY, self.pass_light)
+        self.motion.read(self.shown.board, fresh, self.clock())
 
-    def pass_light(self):
-        self.lit = {key: since for key, since in self.lit.items() if 0 <= self.clock() - since < LIGHT}
-        if not self.lit:
+    def move(self):
+        """Draws only what moves, without putting the page together again"""
+        now = self.clock()
+        self.canvas.change(self.motion.frame(now))
+        self.move_on(now)
+
+    def move_on(self, now):
+        """Has frames drawn as long as something moves, and no longer"""
+        goes_on = self.motion.goes_on(now)
+        if goes_on and self.lighting is None:
+            self.lighting = self.set_interval(EVERY, self.move)
+        elif not goes_on and self.lighting is not None:
             self.lighting.stop()
             self.lighting = None
-        self.draw()
-
-    def lights(self, now):
-        """{key: how far the light got, from 0 to 1}"""
-        return {key: (now - since) / LIGHT for key, since in self.lit.items() if 0 <= now - since < LIGHT}
 
     def settle(self):
         """Makes what shows at this size the person's choice, as they act on what they see"""
@@ -191,10 +199,15 @@ class Dashboard(App):
     def draw(self):
         width, height = self.canvas.size if self.canvas else (0, 0)
         if width and height:
-            self.canvas.show(self.lines(width, height, self.clock()))
+            now = self.clock()
+            lines = self.lines(width, height, now)
+            self.motion.lay(lines, self.places)
+            moved = self.motion.frame(now)
+            self.canvas.show([moved.get(y, line) for y, line in enumerate(lines)])
+            self.move_on(now)
 
     def lines(self, width, height, now):
-        self.page = None
+        self.page, self.places = None, Places()
         if width < MIN_WIDTH or height < MIN_HEIGHT:
             return top_view.too_small(width, height)
         if self.shown.board is None:
@@ -206,8 +219,8 @@ class Dashboard(App):
             choice, self.chosen_at = self.choice, size
         else:
             choice = replace(self.choice)
-        self.page = board_view.draw(self.shown, self.setting, choice, width, height, now, self.lights(now),
-                                    self.news.combo)
+        self.page = board_view.draw(self.shown, self.setting, choice, width, height, now, self.news.combo)
+        self.places = self.page.places
         self.drawn = choice, size, self.detail_top
         return self.page.lines
 
@@ -215,7 +228,7 @@ class Dashboard(App):
         new = unseen(listed(self.shown.board, self.choice.all_events), self.choice.seen)
         top = [top_view.header(self.shown, self.setting, width, now, new),
                *top_view.notices(self.shown, self.setting, width, height, now), []]
-        parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now, self.lights(now))
+        parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now)
         body = [line for part in parts for line in part]
         places = [(at, line, len(part)) for at, part in enumerate(parts) for line in range(len(part))]
         room = height - len(top) - 1
@@ -230,11 +243,15 @@ class Dashboard(App):
             first = places.index((part, 0, len(parts[part]))) + line * len(parts[part]) // count
             first = min(first, self.detail_most)
         self.drawn = self.choice, (width, height), first
+        stream, color = arrows(body, detail_view.find(self.shown.board, self.detail))
+        self.places = Places(stream=[(len(top) + y - first, at) for y, at in stream if first <= y < first + room],
+                             stream_color=color)
         body = body[first:first + room]
         body += [[]] * (room - len(body))
         beyond = lists.beyond(self.detail_most + room, room, first)
         keys = SCROLL_KEYS if self.detail_most else SCROLL_KEYS[1:]
-        end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", DIM)]
+        left = width - len(beyond) - 1
+        end = footer(with_motion(keys, left, self.setting), left) + [(f"{beyond} ", DIM)]
         return [fill(line, width) for line in (*top, *body, end)]
 
     async def on_event(self, event):
@@ -285,6 +302,10 @@ class Dashboard(App):
         if self.page and "e" in self.page.offers:
             self.choice.all_events, self.choice.events_top = not self.choice.all_events, 0
             self.draw()
+
+    def action_motion(self):
+        self.motion.toggle()
+        self.draw()
 
     def on_click(self, event: events.Click):
         self.saw()
