@@ -167,7 +167,7 @@ class ListWaitsTest(ListCase):
             wait.kill()
             wait.wait()
             # Windows lets a dead process's locks go a moment later
-            self.until(lambda: not self.states()["killed"].running, "the killed wait still counts as running")
+            self.until_state("killed", lambda state: not state.running, "the killed wait still counts as running")
             self.assertAdds("killed", f"plyline wait was killed while waiting for the lock, since {AGE} ago")
 
     def test_a_wait_behind_the_lock_its_killed_run_left_says_so(self):
@@ -467,7 +467,7 @@ class ReadOnlyTest(ListCase):
             self.until_phase("killed", wait_state.WAITING)
             wait.kill()
             wait.wait()
-            self.until(lambda: not self.states()["killed"].running, "the killed wait still counts as running")
+            self.until_state("killed", lambda state: not state.running, "the killed wait still counts as running")
         lock, = (self.common / "plyline" / "waits").glob("*.lock")
         os.chmod(lock, 0o444)
         self.addCleanup(os.chmod, lock, 0o644)

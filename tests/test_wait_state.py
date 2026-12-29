@@ -41,15 +41,21 @@ class StateCase(PlylineTest):
             self.assertLess(time.monotonic(), deadline, f"{what}; the states are {self.states()}")
             time.sleep(0.05)
 
-    def until_phase(self, branch, phase, other_than=None):
+    def until_state(self, branch, holds, what):
+        """The first state of the branch that this holds for. A look can find none, such as before the wait first
+        writes one"""
         seen = []
 
         def there():
             state = self.states().get(branch)
             seen.append(state)
-            return state is not None and state.phase == phase and state.pid != other_than
-        self.until(there, f"{branch} never got to {phase}")
+            return state is not None and holds(state)
+        self.until(there, what)
         return seen[-1]
+
+    def until_phase(self, branch, phase, other_than=None):
+        return self.until_state(branch, lambda state: state.phase == phase and state.pid != other_than,
+                                f"{branch} never got to {phase}")
 
     def hold_checks(self, then_exit=0):
         """Makes every check last until let_go() is called, and then end with this code"""
@@ -299,8 +305,8 @@ class EndedFromOutsideTest(StateCase):
         wait.terminate()
         wait.wait(timeout=LONG)
         # Windows lets a dead process's locks go a moment later
-        self.until(lambda: not self.states()["stopped"].running, "the terminated wait still counts as running")
-        state = self.states()["stopped"]
+        state = self.until_state("stopped", lambda state: not state.running,
+                                 "the terminated wait still counts as running")
         # Windows has no SIGTERM, so there the process ends without a chance to write anything
         expected = ((wait_state.CHECKING, None, None) if sys.platform == "win32"
                     else (wait_state.ENDED, 143, "stopped by SIGTERM"))
@@ -318,7 +324,7 @@ class EndedFromOutsideTest(StateCase):
             wait.kill()
             wait.wait()
             # Windows lets a dead process's locks go a moment later
-            self.until(lambda: not self.states()["killed"].running, "the killed wait still counts as running")
+            self.until_state("killed", lambda state: not state.running, "the killed wait still counts as running")
             left = self.files()
             self.assertEqual(self.states()["killed"].phase, wait_state.WAITING)
             self.assertEqual(self.files(), left)
@@ -391,6 +397,49 @@ class FilesTest(StateCase):
         with self.just_before_the_next_lock(lambda: reporter.__exit__(ValueError, ValueError("it broke"), None)):
             state = self.states()["ending"]
         self.assertEqual((state.phase, state.reason), (wait_state.ENDED, "it broke"))
+
+    @contextlib.contextmanager
+    def denied(self, is_denied):
+        """Refuses to read a state file whenever this holds for how many reads came before, and gives the pauses made"""
+        read_text, reads, pauses = Path.read_text, [], []
+
+        def read(path, *args, **kwargs):
+            reads.append(path)
+            if is_denied(len(reads) - 1):
+                raise PermissionError(13, "Permission denied", str(path))
+            return read_text(path, *args, **kwargs)
+        with mock.patch.object(Path, "read_text", read), mock.patch("time.sleep", pauses.append):
+            yield pauses
+
+    def test_a_state_that_is_being_replaced_when_it_is_read_still_shows(self):
+        reporter = wait_state.Reporter(Git(self.main), "moving")
+        self.addCleanup(reporter.__exit__, None, None, None)
+        reporter.enter(wait_state.APPROVAL)
+        for name, read in (("first", 0), ("second", 1)):
+            with self.subTest(name), self.denied(lambda before: before == read):
+                self.assertEqual(list(self.states()), ["moving"])
+
+    def test_files_nobody_may_read_hold_up_a_look_no_longer_than_one_does(self):
+        looks = []
+        for count in (1, 20):
+            for number in range(count):
+                self.leave_a_failure(f"task-{number}")
+            with self.denied(lambda before: True) as pauses:
+                self.assertEqual(self.states(), {})
+            looks.append(sum(pauses))
+        self.assertGreater(looks[0], 0)
+        self.assertEqual(looks[0], looks[1])
+        self.assertLess(looks[1], 0.5)
+
+    def test_a_file_that_is_gone_or_holds_something_else_is_not_read_again(self):
+        self.leave_a_failure("good")
+        path, = (self.common / "plyline" / "waits").glob("*.json")
+        path.with_name("broken.json").write_text("{}")
+        with self.denied(lambda before: False) as pauses:
+            self.assertEqual(list(self.states()), ["good"])
+            with mock.patch.object(Path, "glob", lambda folder, _: [folder / "gone.json"]):
+                self.assertEqual(self.states(), {})
+        self.assertEqual(pauses, [])
 
     def test_a_repo_where_nothing_waited_yet_has_no_states(self):
         self.assertEqual(wait_state.read(self.common), [])
