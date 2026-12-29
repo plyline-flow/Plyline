@@ -9,13 +9,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from scene import screen_lines
+from scene import Screened, screen_lines
 from support import PlylineTest, plyline_command
 
 from plyline import settings
 from plyline.dashboard.background_git import BackgroundGit
 from plyline.dashboard.feed import Feed
-from plyline.dashboard.screen import Dashboard
 from plyline.git import Git
 
 PATIENCE = 90
@@ -56,7 +55,7 @@ class WalkCase(unittest.IsolatedAsyncioTestCase, PlylineTest):
 
     def open(self):
         loaded = settings.load(Git(self.main))
-        return Dashboard(Feed(BackgroundGit(self.main, loaded.remote), loaded), "shop")
+        return Screened(Feed(BackgroundGit(self.main, loaded.remote), loaded), "shop")
 
     async def sees(self, pilot, *patterns):
         """Waits until the screen shows them all, and returns its lines"""

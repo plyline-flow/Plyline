@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from scene import (APPROVE, DIFF, NOW, Page, Phase, Watch, base, checking, ended, held, look, merge, press, request,
-                   task)
+                   settle, task)
 from plyline.approval import listing, summary
 from plyline.dashboard.drawing import BACKGROUND
 from rich.cells import cell_len
@@ -116,6 +116,60 @@ class ContentTest(PageCase):
             for n in range(80):
                 self.assertIn(f"+ line {n:03} ", whole)
             self.assertIn(" -     def test_three(self): ", whole)
+
+    async def test_the_last_line_says_how_much_there_is_below(self):
+        """AC2"""
+        watch = self.ready(diff=LONG_DIFF)
+        async with watch.app.run_test(size=(60, 14)) as pilot:
+            await press(pilot, "enter")
+            for keys in ((), ("a",), ("down",)):
+                await press(pilot, *keys)
+                self.assertRegex(watch.lines[-1], r" \d{3} below $")
+
+    async def until(self, pilot, watch, key, text):
+        for _ in range(200):
+            if text in squeezed(watch):
+                return
+            await pilot.press(key)
+        self.fail(f"{key} never led to {text!r}: {squeezed(watch)}")
+
+    async def test_the_question_tells_how_much_of_the_changes_was_never_on_the_screen(self):
+        """AC2"""
+        watch = self.ready(diff=LONG_DIFF)
+        async with watch.app.run_test(size=(60, 14)) as pilot:
+            await press(pilot, "enter", "a")
+            self.assertQuestion(watch)
+            # Eleven lines of DIFF, two of git's and the 80 of the file: none of them had room yet
+            self.assertIn("? You haven't seen the last 93 lines of the changes.", squeezed(watch))
+            await self.until(pilot, watch, "pagedown", "last 3 lines of the changes")
+            self.assertQuestion(watch)
+            await self.until(pilot, watch, "down", "last line of the changes")
+            await self.until(pilot, watch, "pageup", "[Login]")
+            self.assertIn("? You haven't seen the last line of the changes.", squeezed(watch))
+            await self.until(pilot, watch, "pagedown", "for feat/login? y approve")
+            await self.until(pilot, watch, "pageup", "[Login]")
+            await press(pilot, "escape", "a")
+            self.assertNotIn("You haven't seen", squeezed(watch))
+            self.put(watch, Phase.READY, diff=LONG_DIFF, digest="3f2a9c1d", reason="another")
+            await settle(pilot)
+            await press(pilot, "a")
+            self.assertIn("? You haven't seen the last 93 lines of the changes.", squeezed(watch))
+            await press(pilot, "y")
+            self.assertEqual(len(watch.feed.approver.sent), 1)
+
+    async def test_a_branch_too_long_for_the_question_shows_how_it_begins_and_ends(self):
+        long = "feat/" + "one-of-many-words-" * 12
+        for end in ("first", "second"):
+            for diff in (DIFF, LONG_DIFF):
+                branch = f"{long}{end}"
+                watch = Watch(look([task(branch)], [ended(10, "loses tests", branch)]))
+                self.put(watch, Phase.READY, branch=branch, diff=diff)
+                async with watch.app.run_test(size=(60, 14)) as pilot:
+                    await press(pilot, "enter", "a")
+                    question = squeezed(watch).split("Approve 1 test lost (3f2a9c1d) for ")[1]
+                    self.assertRegex(question.split("?")[0].replace(" ", ""), rf"^feat/one-of-.*\.\.\..*words-{end}$")
+                    self.assertIn("y approve", watch.lines[-1])
+                    self.assertIn("lines of the changes. y approve", question)
 
     async def test_text_that_could_deceive_shows_what_is_in_it(self):
         """AC2"""

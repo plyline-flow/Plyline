@@ -109,7 +109,9 @@ An agent is `running`, `finished`, `stopped` when you or its session stopped it,
 
 The page of a task that waits for your approval begins with what you would allow. It has the same lists as [`plyline approve`](commands.md#reasons-and-approvals): how many tests are lost, the agent's reason, the tests removed, the markers added and the hollow tests. Below them is the whole change to the test files, however long, as `git diff` shows it. The task's steps, agents and events follow after that.
 
-Once all of it is there, the last line offers `a approve`. Press `a`, and the dashboard asks whether to approve these changes for this branch. `y` approves, Esc or `n` cancels, and nothing is written before `y`. On the main page and on any other task's page, `a` does nothing.
+Once all of it is there, the last line offers `a approve`. Press `a`, and the dashboard asks whether to approve these changes for this branch. `y` approves, Esc or `n` cancels, and nothing is written before `y`. If you haven't scrolled to the end of the changes, the question says how many lines you haven't seen. On the main page and on any other task's page, `a` does nothing.
+
+A key counts only for what was on the screen when you pressed it. An `a` typed before the changes showed does nothing, nor does a `y` typed before the question did, or before it showed again in a window of another size. To tell, the dashboard asks the terminal for a reply behind each such page. Text you paste never approves anything, except for a single `y` pasted into a console that hands over pasted text as if it were typed, such as older ones on Windows.
 
 After `y`, the dashboard reads the task once more. If the commit, the reason, the tests or the diff is no longer what you read, it approves nothing, shows the new content from the top and asks you to read it again. Otherwise it records the approval in `refs/plyline/approved/<branch>` as your own, like `plyline approve` at a terminal. It never overwrites an approval somebody else recorded meanwhile.
 

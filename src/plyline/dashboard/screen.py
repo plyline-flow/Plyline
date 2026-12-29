@@ -2,6 +2,7 @@
 extra installs, and the only one that imports Textual"""
 import time
 from dataclasses import replace
+from functools import partial
 
 # Before Rich, which comes with it: the command tells that the extra is missing by this one's name
 from textual import events
@@ -15,6 +16,7 @@ from rich.style import Style
 from rich.text import Text
 
 from . import approval_view, board_view, detail_view, lists, top_view
+from .answering import HASTE, SILENCE, Answering
 from .board import TASK, EventKind, Stage, TaskRow
 from .board_view import Choice
 from .drawing import BACKGROUND, DIM, TEXT, bold, encodable, fill
@@ -30,6 +32,7 @@ LOOK_EVERY, DRAW_EVERY = 0.25, 1
 # How long the light stays on what just came up, and how often to draw while it does
 LIGHT, LIGHT_EVERY = 2, 1 / 12
 TOP = 0, 0, 1
+ANSWERS = "a", "y"  # the keys that count only when what they answer was on the screen
 SCROLL_KEYS = [("Up/Down", "scroll"), ("Esc", "back"), ("q", "quit")]
 
 
@@ -40,6 +43,7 @@ class Canvas(Widget, can_focus=True):
         super().__init__()
         self.encoding = encoding
         self.strips = []
+        self.unsent = set()  # the lines that changed since the terminal got them
 
     def on_resize(self):
         # Not when the app is told, which is before this has its new size
@@ -51,8 +55,13 @@ class Canvas(Widget, can_focus=True):
         changed = [Region(0, y, self.size.width, 1) for y, strip in enumerate(strips)
                    if y >= len(self.strips) or self.strips[y] != strip]
         self.strips = strips
+        self.unsent = {y for y in self.unsent if y < len(strips)} | {region.y for region in changed}
         if changed:
             self.refresh(*changed)
+
+    def render_lines(self, crop):
+        self.unsent.difference_update(range(crop.y, crop.bottom))
+        return super().render_lines(crop)
 
     def render_line(self, y):
         # With a style, since Textual fails on a line without one where NO_COLOR is set
@@ -63,15 +72,12 @@ class Dashboard(App):
     CSS = f"Screen, Canvas {{ background: {BACKGROUND}; width: 100%; height: 100%; }}"
     ENABLE_COMMAND_PALETTE = False
     ALLOW_SELECT = False  # it would keep the clicks that select a row
-    BINDINGS = [
-        Binding("up,k", "move(-1)"), Binding("down,j", "move(1)"),
-        Binding("pageup", "page(-1)"), Binding("pagedown", "page(1)"),
-        Binding("enter", "open"), Binding("escape", "leave"), Binding("d", "all_done"),
-        Binding("e", "all_events"),
-        Binding("a", "ask"), Binding("y", "confirm"), Binding("n", "decline"),
-        # Before Textual's own, which only tells about another key
-        Binding("q,ctrl+c", "quit", priority=True),
-    ]
+    # Each with priority, so that a key has done what it does before the next one is looked at. For ctrl+c also because
+    # Textual's own only tells about another key
+    BINDINGS = [Binding(keys, action, priority=True) for keys, action in (
+        ("up,k", "move(-1)"), ("down,j", "move(1)"), ("pageup", "page(-1)"), ("pagedown", "page(1)"),
+        ("enter", "open"), ("escape", "leave"), ("d", "all_done"), ("e", "all_events"),
+        ("a", "ask"), ("y", "confirm"), ("n", "decline"), ("q,ctrl+c", "quit"))]
 
     def __init__(self, feed: Feed, repo, clock=time.time, encoding="utf-8"):
         super().__init__()
@@ -90,6 +96,8 @@ class Dashboard(App):
         self.drawn = None  # the choice, the size and the first line of the detail page, as last shown
         self.reviewing = Reviewing(feed.approver)
         self.offers = ()  # of the keys about an approval, those the page shows as last drawn
+        self.answering = Answering()
+        self.confirming = None  # the timer of a y that may turn out to begin a pasted text
         self.leaving = None  # the branches whose approval has to be through before it closes
         self.news = News()
         self.lit = {}  # {key: when it showed} of what the light is still on
@@ -223,6 +231,29 @@ class Dashboard(App):
         width, height = self.canvas.size if self.canvas else (0, 0)
         if width and height:
             self.canvas.show(self.lines(width, height, self.clock()))
+            # Without the time, which changes a page but not what there is to answer
+            self.answering.expect((self.reviewing.page if self.offers else None, self.reviewing.asking, width, height))
+            self.ask_terminal()
+
+    def post_display_hook(self):
+        self.ask_terminal()
+
+    def ask_terminal(self):
+        """Finds out when the terminal shows what there is to answer, once it was sent all of it"""
+        # Not while it closes, or the shell would get the reply
+        if self.is_running and self.canvas and not self.canvas.unsent:
+            question = self.answering.question()
+            if question:
+                self.write(question)
+                self.set_timer(SILENCE, partial(self.no_reply, self.answering.subject))
+
+    def write(self, text):
+        self._driver.write(text)
+        self._driver.flush()
+
+    def no_reply(self, subject):
+        # The clock that the times of the keys are from
+        self.answering.waited(subject, events.Event().time)
 
     def lines(self, width, height, now):
         lines = self.page_lines(width, height, now)
@@ -258,7 +289,8 @@ class Dashboard(App):
                                  self.reviewing.parts(width))
         body = [line for part in parts for line in part]
         places = [(at, line, len(part)) for at, part in enumerate(parts) for line in range(len(part))]
-        below = approval_view.bottom(page, asking, width, height)
+        left = self.reviewing.unseen(width)
+        below = approval_view.bottom(page, asking, width, height, left)
         room = height - len(top) - len(below) - 1
         self.detail_most = max(0, len(body) - room)
         if self.chosen_at == (width, height):
@@ -271,6 +303,10 @@ class Dashboard(App):
             first = places.index((part, 0, len(parts[part]))) + line * len(parts[part]) // count
             first = min(first, self.detail_most)
         self.drawn = self.choice, (width, height), first
+        part, line, count = places[min(first + room, len(places)) - 1]
+        self.reviewing.saw(part + (line == count - 1) - detail_view.ABOUT)
+        if asking and self.reviewing.unseen(width) != left:
+            return self.detail_lines(width, height, now)
         body = body[first:first + room]
         body += [[]] * (room - len(body))
         beyond = lists.beyond(self.detail_most + room, room, first)
@@ -282,10 +318,18 @@ class Dashboard(App):
         return [fill(line, width) for line in (*top, *body, *below, end)]
 
     async def on_event(self, event):
-        # Before the key does anything, as it may lead to a page without the events
-        if isinstance(event, events.Key) and not event.is_forwarded:
+        if isinstance(event, events.CursorPosition):
+            self.answering.replied(event.x, event.y, event.time)
+        elif isinstance(event, events.Key) and not event.is_forwarded:
+            hasty = self.answering.hasty(event.time)
+            if self.confirming:
+                self.confirming.stop()
+                self.confirming = None if hasty else self.confirm()
+            # Before the key does anything, as it may lead to a page without the events
             self.saw()
             self.call_after_refresh(self.draw)
+            if event.key in ANSWERS and (hasty or not self.answering.takes(event.time)):
+                return
         await super().on_event(event)
 
     def action_move(self, by):
@@ -330,6 +374,11 @@ class Dashboard(App):
             self.draw()
 
     def action_confirm(self):
+        if "y" in self.offers:
+            self.confirming = self.set_timer(HASTE, self.confirm)
+
+    def confirm(self):
+        self.confirming = None
         if "y" in self.offers:
             self.reviewing.confirm()
             self.review()

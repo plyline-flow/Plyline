@@ -1,5 +1,7 @@
 """Made-up tasks, waits and agents for the tests of the screen, put together by the dashboard's own code"""
+import re
 import sys
+import time
 import types
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +23,7 @@ from plyline.dashboard.screen import Dashboard  # noqa: E402
 from plyline.overview import Base, Delivery, Held, Merge, Overview, Task  # noqa: E402
 from plyline.risk import Tests  # noqa: E402
 from plyline.wait_state import CHECKING, ENDED, WAITING, State  # noqa: E402
+from textual.events import CursorPosition, Key  # noqa: E402
 
 NOW = 1_700_000_000
 MINUTE, HOUR = 60, 3600
@@ -130,13 +133,28 @@ class StillFeed:
         self.stopped = True
 
 
+class Screened(Dashboard):
+    """At a terminal that replies, as Textual's own for tests takes no notice of what it is sent"""
+    replies = True
+
+    def write(self, text):
+        row, column = map(int, re.match(r"\x1b\[(\d+);(\d+)H\x1b\[6n", text).groups())
+        if self.replies:
+            self.type(CursorPosition(column - 1, row - 1))
+
+    def type(self, *typed):
+        """What comes in from the terminal: keys, given by their character, and events"""
+        for event in typed:
+            self._driver.send_message(Key(event, event) if isinstance(event, str) else event)
+
+
 class Watch:
     """The app with a clock the test sets"""
 
     def __init__(self, first, **options):
         self.now = NOW
         self.feed = StillFeed(first)
-        self.app = Dashboard(self.feed, "shop", clock=lambda: self.now, **options)
+        self.app = Screened(self.feed, "shop", clock=lambda: self.now, **options)
 
     async def show(self, pilot, new):
         self.feed.look = new
@@ -162,6 +180,15 @@ def screen_lines(app):
 
 
 async def press(pilot, *keys):
-    await pilot.press(*keys)
+    """Each key once the person can see what the one before led to"""
+    for key in keys:
+        await pilot.press(key)
+        await settle(pilot)
+
+
+async def settle(pilot):
     await pilot.pause()
     await pilot.pause()
+    app, deadline = pilot.app, time.monotonic() + 30
+    while app.is_running and (app.confirming or app.answering.since is None) and time.monotonic() < deadline:
+        await pilot.pause(0.01)
