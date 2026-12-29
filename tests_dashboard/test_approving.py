@@ -147,7 +147,7 @@ class ApprovingTest(ApprovingCase):
         worktree = self.asks()
         app = self.open()
         async with app.run_test(size=(100, 50)) as pilot:
-            digest = re.search(r"([0-9a-f]{8}) *\n", (await self.opens(pilot)).split("Needs your approval")[1])[1]
+            digest = re.search(r"Needs your approval ═+ ([0-9a-f]{8}) ═", await self.opens(pilot))[1]
             await pilot.press("a")
             app.feed.stop()  # so that the page is as the person saw it before the news came
             app.feed.approver.git._closed = False
