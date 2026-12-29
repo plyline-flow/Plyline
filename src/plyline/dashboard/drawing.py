@@ -32,6 +32,22 @@ def cut(text, width):
     return f"{set_cell_size(text, width - 3).rstrip()}..."
 
 
+def cut_middle(text, width):
+    """The text in at most this many columns, with dots between how it begins and how it ends"""
+    if cell_len(text) <= width:
+        return text
+    parts = pieces(text)
+    head = tail = ""
+    for first, last in zip(parts, reversed(parts)):
+        if cell_len(head + first + tail) > width - 3:
+            break
+        head += first
+        if cell_len(head + last + tail) > width - 3:
+            break
+        tail = last + tail
+    return f"{head}...{tail}"
+
+
 def cell(text, width, right=False):
     """The text in exactly this many columns"""
     short = cut(text, width)

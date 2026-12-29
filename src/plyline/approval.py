@@ -62,7 +62,8 @@ def summary(tests: risk.Tests):
     return ", ".join(parts) or "tests changed"
 
 
-def listing(tests: risk.Tests):
+def sections(tests: risk.Tests):
+    """What a person reads about the tests: (heading, the (path, name or line) pairs below it), in the order to read"""
     lost = tests.lost()
     # Nets names out the way lost() does, so a test moved to another file shows on neither list
     again = Counter(name for _, name in tests.removed)
@@ -76,17 +77,22 @@ def listing(tests: risk.Tests):
     losing = Counter(path for path, _ in lost)
     added = [(path, name) for path, name in fresh if path in losing]
     gained = Counter(path for path, _ in added)
-    renames = "".join(f"\n{path} adds as many tests as it removes, so these may be renames. A renamed test counts as"
-                      f" removed; keeping the old names can spare the task the reason or the approval."
-                      for path in losing if losing[path] == gained[path])
-    removed = "".join(f"\n  {path}: {name}" for path, name in lost)
-    new = "".join(f"\n  {path}: {name}" for path, name in added)
-    markers = "".join(f"\n  {path}: {line}" for path, line in tests.markers)
-    hollow = "".join(f"\n  {path}: {item}" for path, item in tests.hollow)
-    return ((f"\nTests removed:{removed}" if removed else "")
-            + (f"\nTests added:{new}" if new else "") + renames
-            + (f"\nMarkers added:{markers}" if markers else "")
-            + (f"\nHollow tests:{hollow}" if hollow else ""))
+    renames = [(f"{path} adds as many tests as it removes, so these may be renames. A renamed test counts as"
+                f" removed; keeping the old names can spare the task the reason or the approval.", [])
+               for path in losing if losing[path] == gained[path]]
+    named = [("Tests removed:", lost), ("Tests added:", added)]
+    others = [("Markers added:", tests.markers), ("Hollow tests:", tests.hollow)]
+    return [section for section in named if section[1]] + renames + [section for section in others if section[1]]
+
+
+def listing(tests: risk.Tests):
+    return "".join(f"\n{heading}" + "".join(f"\n  {path}: {name}" for path, name in found)
+                   for heading, found in sections(tests))
+
+
+def answers(git: Git, approved_sha, digest):
+    """Whether the approval, if there is one, is of the changes with this digest"""
+    return approved_sha is not None and git.message(approved_sha).splitlines()[0] == f"{risk.APPROVED} {digest}"
 
 
 def approve_commands(branch, digest):
@@ -101,9 +107,7 @@ def vet(git: Git, settings: Settings, branch, base_sha, head, record: Optional[R
     records about it"""
     review = risk.review(git, base_sha, head, settings.risk_paths, settings.commands)
     reason = record.fields.get("risk") if record else None
-    wanted = f"{risk.APPROVED} {review.approval_digest}"
-    needs_approval = bool(review.approval_digest) and (
-        approved_sha is None or git.message(approved_sha).splitlines()[0] != wanted)
+    needs_approval = bool(review.approval_digest) and not answers(git, approved_sha, review.approval_digest)
     # Removed tests and skip markers can be legitimate in unattended runs; hollow tests can be fixed on the spot
     can_self_approve = settings.self_approve and not review.tests.hollow
     if review.reason_digest and not risk.reason_given(reason, review.reason_digest):

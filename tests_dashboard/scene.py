@@ -1,6 +1,9 @@
 """Made-up tasks, waits and agents for the tests of the screen, put together by the dashboard's own code"""
+import re
 import sys
+import time
 import types
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
@@ -9,18 +12,34 @@ from support import INSTALLED, SRC  # noqa: E402
 if not INSTALLED:
     sys.path.insert(0, str(SRC))
 
+from plyline.approval import Request  # noqa: E402
+from plyline.dashboard.approver import Page, Phase  # noqa: E402
+from plyline.dashboard.board import READ_AND_APPROVE as APPROVE  # noqa: E402
 from plyline.dashboard.board import build  # noqa: E402
 from plyline.dashboard.claude_source import Agent, Snapshot  # noqa: E402
 from plyline.dashboard.claude_source import State as AgentState  # noqa: E402
 from plyline.dashboard.feed import Look  # noqa: E402
-from plyline.dashboard.screen import Dashboard  # noqa: E402
+from plyline.dashboard.screen import ANSWERS, Dashboard  # noqa: E402
 from plyline.overview import Base, Delivery, Held, Merge, Overview, Task  # noqa: E402
+from plyline.risk import Tests  # noqa: E402
 from plyline.wait_state import CHECKING, ENDED, WAITING, State  # noqa: E402
+from textual.events import CursorPosition, Key  # noqa: E402
 
 NOW = 1_700_000_000
 MINUTE, HOUR = 60, 3600
 BASE = "plyline/beta"
-APPROVE = "Approve or reject it in the conversation with your agent"
+DIFF = """diff --git a/test_lib.py b/test_lib.py
+index 1111111..2222222 100644
+--- a/test_lib.py
++++ b/test_lib.py
+@@ -1,6 +1,4 @@ class LibTest:
+ import unittest
+-    def test_three(self):
+-        self.assertEqual(1, 1)
++    @unittest.skip("slow")
+     def test_two(self):
+         pass
+"""
 
 
 def ago(seconds):
@@ -68,6 +87,35 @@ def look(tasks=(), waits=(), agents=(), locks=(), bases=None, unread=(), problem
     return Look(**{"board": made, "read_at": now, "target": "main", **more})
 
 
+def request(branch="feat/login", removed=(("test_lib.py", "test_three"),), markers=(), hollow=(), added=(),
+            digest="3f2a9c1d", reason="6f1a9c2b it no longer applies", head="abc1234def", diff=DIFF):
+    return Request(branch, "Login", reason, Tests(list(added), list(removed), list(markers), list(hollow)), digest,
+                   head, None, diff)
+
+
+class StillApprover:
+    """Has the pages the test gives it, and keeps what is sent"""
+
+    def __init__(self):
+        self.pages, self.sent = {}, []
+
+    def open(self, branch, at):
+        return self.pages.setdefault(branch, Page(branch, Phase.READING))
+
+    def close(self, branch):
+        pass
+
+    def send(self, page):
+        self.sent.append(page)
+        self.pages[page.branch] = replace(page, phase=Phase.SENDING, said="")
+
+    def sending(self):
+        return [branch for branch, page in self.pages.items() if page.phase is Phase.SENDING]
+
+    def outcome(self, branch):
+        return self.pages[branch].said
+
+
 class StillFeed:
     """Shows what the test gives it"""
     bases, remote_every, began = (BASE,), 10, NOW
@@ -75,6 +123,7 @@ class StillFeed:
 
     def __init__(self, first):
         self.look = first
+        self.approver = StillApprover()
         self.stopped = False
 
     def start(self):
@@ -84,13 +133,28 @@ class StillFeed:
         self.stopped = True
 
 
+class Screened(Dashboard):
+    """At a terminal that replies, as Textual's own for tests takes no notice of what it is sent"""
+    replies = True
+
+    def write(self, text):
+        row, column = map(int, re.match(r"\x1b\[(\d+);(\d+)H\x1b\[6n", text).groups())
+        if self.replies:
+            self.type(CursorPosition(column - 1, row - 1))
+
+    def type(self, *typed):
+        """What comes in from the terminal: keys, given by their character, and events"""
+        for event in typed:
+            self._driver.send_message(Key(event, event) if isinstance(event, str) else event)
+
+
 class Watch:
     """The app with a clock the test sets. at_rest is for tests of how a page looks while nothing moves on it"""
 
     def __init__(self, first, at_rest=False, **options):
         self.now = NOW
         self.feed = StillFeed(first)
-        self.app = Dashboard(self.feed, "shop", clock=lambda: self.now, **options)
+        self.app = Screened(self.feed, "shop", clock=lambda: self.now, **options)
         if at_rest:
             self.app.motion.toggle()
 
@@ -118,6 +182,17 @@ def screen_lines(app):
 
 
 async def press(pilot, *keys):
-    await pilot.press(*keys)
+    """Those that answer once the person can see what the keys before led to"""
+    for key in keys:
+        if key in ANSWERS:
+            await settle(pilot)
+        await pilot.press(key)
+    await settle(pilot)
+
+
+async def settle(pilot):
     await pilot.pause()
     await pilot.pause()
+    app, deadline = pilot.app, time.monotonic() + 30
+    while app.is_running and (app.confirming or app.answering.since is None) and time.monotonic() < deadline:
+        await pilot.pause(0.01)

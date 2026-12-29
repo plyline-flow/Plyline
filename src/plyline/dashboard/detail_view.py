@@ -13,6 +13,8 @@ ARROW = " -> "
 
 Item = Union[TaskRow, DoneRow, Agent]
 Part = List[Line]  # what belongs together: at any width a page has the same parts, though not as many lines
+# How many parts of a task's page say what it is about, before what it asks for
+ABOUT = 3
 
 
 def find(board: Board, key) -> Optional[Item]:
@@ -22,8 +24,8 @@ def find(board: Board, key) -> Optional[Item]:
     return next((agent for agent in board.unmatched if agent_key(agent) == key), None)
 
 
-def draw(board: Board, key, seen, width, now) -> List[Part]:
-    """All of it, however long: the screen scrolls it"""
+def draw(board: Board, key, seen, width, now, approval: Sequence[Part] = ()) -> List[Part]:
+    """All of it, however long: the screen scrolls it. approval is what the task asks the person to approve"""
     width -= 2
     item = find(board, key)
     if isinstance(item, TaskRow):
@@ -35,7 +37,8 @@ def draw(board: Board, key, seen, width, now) -> List[Part]:
     else:
         parts = [[[("This isn't listed any more", bold(TEXT))], [],
                   [("The task was dropped or delivered, or the agent ended a while ago.", DIM)]]]
-    return [[[(" ", TEXT), *line] for line in part] for part in parts]
+    parts = [[[(" ", TEXT), *line] for line in part] for part in parts]
+    return [*parts[:ABOUT], *approval, *parts[ABOUT:]]
 
 
 def task(row: TaskRow, board: Board, seen, width, now) -> List[Part]:

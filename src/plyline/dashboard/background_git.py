@@ -13,6 +13,8 @@ from ..git import Git, GitError, as_text
 TIMEOUT = 30
 # The first look at a repo can have many commits to bring over, and one that is cut off begins again from nothing
 FETCH_TIMEOUT = 120
+# Seconds a push that is told to stop gets for removing its lock files, before it is killed
+END_LIMIT = 1
 ENVIRONMENT = {
     "GIT_TERMINAL_PROMPT": "0",
     # Empty, so that git doesn't go on to core.askPass and SSH_ASKPASS
@@ -41,8 +43,9 @@ def batch_ssh(command):
     return f"{command} {BATCH}"
 
 
-def _end(process):
-    """Stops the command along with what it started, such as ssh"""
+def _end(process, pushes):
+    """Stops the command along with what it started, such as ssh. A push that is killed outright can leave the lock
+    file of a ref behind, which keeps out every later one; Windows has no other way to stop it"""
     if sys.platform == "win32":
         with contextlib.suppress(OSError, subprocess.TimeoutExpired):
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], stdin=subprocess.DEVNULL,
@@ -51,6 +54,10 @@ def _end(process):
         process.kill()
     else:
         with contextlib.suppress(ProcessLookupError, PermissionError):
+            if pushes:
+                os.killpg(process.pid, signal.SIGTERM)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(END_LIMIT)
             os.killpg(process.pid, signal.SIGKILL)
 
 
@@ -61,7 +68,7 @@ class BackgroundGit(Git):
         super().__init__(cwd, remote)
         self.timeout, self.fetch_timeout = timeout, fetch_timeout
         self._changing = threading.Lock()
-        self._running = set()
+        self._running = {}  # {process: whether it pushes}
         self._closed = False
         self._ssh = None
 
@@ -85,28 +92,29 @@ class BackgroundGit(Git):
         apart = ({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32"
                  else {"start_new_session": True})
         timeout = self.fetch_timeout if args[0] == "fetch" else self.timeout
+        pushes = args[0] == "push"
         with self._changing:
             if self._closed:
                 raise GitError("the dashboard is closing")
             process = subprocess.Popen(
                 ["git", *READ_ONLY, *args], cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, env={**os.environ, **ENVIRONMENT, **(env or {})}, **apart)
-            self._running.add(process)
+            self._running[process] = pushes
         try:
             out, err = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            _end(process)
+            _end(process, pushes)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 process.communicate(timeout=1)
             raise GitError(f"git {args[0]} gave no answer for {timeout:g}s, so it was stopped")
         finally:
             with self._changing:
-                self._running.discard(process)
+                del self._running[process]
         return subprocess.CompletedProcess(args, process.returncode, as_text(out, keep_cr), as_text(err))
 
     def close(self):
         with self._changing:
             self._closed = True
-            running = list(self._running)
-        for process in running:
-            _end(process)
+            running = dict(self._running)
+        for process, pushes in running.items():
+            _end(process, pushes)

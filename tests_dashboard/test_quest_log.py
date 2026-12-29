@@ -196,6 +196,17 @@ class PinnedTest(QuestTest):
                             self.assertEqual(len(watch.selected), 1)
                             self.assertIn("QUEST COMPLETE" if size != (60, 14) else "[Task 3]", watch.text)
 
+    async def test_a_task_without_a_page_has_its_own_next_step_only_where_there_is_room(self):
+        asking = [task(f"feat/t{n}", f"Task {n}", status="waiting: approval") for n in range(3)]
+        given = dict(tasks=[task(), *asking], unread=["feat/lost"], waits=[
+            ended(10, "feat/login removes 2 tests"), ended(10, "feat/lost adds markers", "feat/lost")])
+        apart, together = "Approve or reject it in the conversation with your agent", f"{APPROVE}, or answer in the"
+        for size, shown, left_out in (((100, 30), apart, together), ((60, 14), together, apart)):
+            watch = await self.seen(size, **given)
+            self.assertIn(APPROVE, watch.text)
+            self.assertIn(shown, watch.text)
+            self.assertNotIn(left_out, watch.text)
+
     async def test_the_others_shrink_before_what_needs_the_person_does(self):
         given = dict(tasks=[task(f"feat/t{n:02}", f"Task {n:02}") for n in range(20)],
                      waits=[ended(10, "feat/t07 removes 2 tests", "feat/t07")])

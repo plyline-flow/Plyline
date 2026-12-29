@@ -184,6 +184,8 @@ class NextStepsTest(PlylineTest):
                      "run `plyline deliver`",
                      "Never push to the integration branch",
                      "Run `plyline approve` only with `--digest`",
+                     "Never approve in `plyline dashboard`",
+                     "Don't press its keys for them",
                      "Never rename or move tests",
                      "never touch a lock"):
             self.assertIn(kept, rules)

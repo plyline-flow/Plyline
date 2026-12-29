@@ -4,7 +4,8 @@ import unittest
 import test_dashboard_board as made
 from test_dashboard_board import HOUR, MINUTE, ago, build, held, steps, task
 
-from plyline.dashboard.board import Stage, Step
+from plyline.dashboard.board import EventKind, Stage, Step
+from plyline.dashboard.news import News
 from plyline.overview import Approval
 from plyline.wait_state import APPROVAL
 
@@ -58,6 +59,27 @@ class StayingForApprovalTest(made.BoardTest):
     def test_a_task_whose_record_moved_still_asks(self):
         [item] = build(waits=[self.staying()], unread=["feat/login"]).attention
         self.assertIn("adds markers", item.text)
+
+    def test_the_wait_that_stays_has_the_event_of_one_that_ended(self):
+        for state in (made.wait(code=10, reason=self.WHY), self.staying()):
+            with self.subTest(state.phase):
+                events = [event for event in build([task()], [state]).events if event.owner == "task:feat/login"]
+                self.assertEqual([(event.kind, event.text, event.time) for event in events],
+                                 [(EventKind.NEEDS_APPROVAL, "needs your approval", ago(5 * MINUTE))])
+
+    def test_going_from_a_wait_that_ended_to_one_that_stays_is_no_news(self):
+        news = News()
+        news.read(build([task()]), made.NOW)
+        self.assertEqual(news.read(build([task()], [made.wait(code=10)]), made.NOW).needs, ["task:feat/login"])
+        for state in (self.staying(since=ago(MINUTE)), self.staying(since=ago(MINUTE), refused="p1"),
+                      self.staying(since=ago(MINUTE), running=False)):
+            self.assertEqual(news.read(build([task()], [state]), made.NOW).needs, [])
+
+    def test_the_next_step_is_on_its_page_unless_it_has_no_row_to_open(self):
+        [item] = build([task()], [self.staying()]).attention
+        self.assertEqual(item.next_step, "Enter to read and approve")
+        [item] = build(waits=[self.staying()], unread=["feat/login"]).attention
+        self.assertEqual(item.next_step, "Approve or reject it in the conversation with your agent")
 
     def test_a_check_another_machine_began_clears_it(self):
         self.assertStage(Stage.CHECKING, [task()], [self.staying()], locks=[held(acquired=ago(30))])
