@@ -1,7 +1,8 @@
 """Lines of text measured in terminal columns, where a Chinese character takes two, and frames around them
 
 Pieces of a line are plain text next to a style. Nothing reads markup in them, so a title may hold [red] or [link]."""
-from typing import List, Optional, Sequence, Tuple
+from functools import lru_cache
+from typing import List, Sequence, Tuple
 
 from rich.cells import cell_len, set_cell_size
 
@@ -104,22 +105,11 @@ def on(line: Line, background) -> Line:
     return [(text, style if " on " in style else f"{style} on {background}") for text, style in line]
 
 
+@lru_cache(maxsize=1024)
 def mix(color, part, under=BACKGROUND):
     """That much of the color in the one below it"""
     pairs = [(int(color[at:at + 2], 16), int(under[at:at + 2], 16)) for at in (1, 3, 5)]
     return "#" + "".join(f"{round(front * part + back * (1 - part)):02x}" for front, back in pairs)
-
-
-def paint(line: Line, backgrounds: Sequence[Optional[str]]) -> Line:
-    """The line in as many columns as there are colors, each column on its own; None leaves one as it is"""
-    done: Line = []
-    at = 0
-    for text, style in fill(line, len(backgrounds)):
-        for piece in pieces(text):
-            behind = backgrounds[min(at, len(backgrounds) - 1)]
-            append(done, piece, f"{style} on {behind}" if behind else style)
-            at += cell_len(piece)
-    return done
 
 
 def append(line: Line, text, style):

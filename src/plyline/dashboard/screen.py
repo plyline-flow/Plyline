@@ -27,7 +27,7 @@ from .news import Fresh, News
 from .reviewing import Reviewing
 from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer, with_motion
 from .verbatim import plain
-from .words import agent_key, listed, unseen
+from .words import agent_key, listed, marks, unseen
 
 # How often to look for news, and how often to draw the passing time
 LOOK_EVERY, DRAW_EVERY = 0.25, 1
@@ -56,14 +56,14 @@ class Canvas(Widget, can_focus=True):
 
     def change(self, lines):
         """Shows these lines, by their number, and leaves the others"""
-        changed = []
+        changed, width = [], self.size.width
         for y, line in lines.items():
             strip = Strip([Segment(encodable(text, self.encoding), Style.parse(style)) for text, style in line if text],
-                          self.size.width)
+                          width)
             if self.strips[y] != strip:
                 self.strips[y] = strip
                 self.unsent.add(y)
-                changed.append(Region(0, y, self.size.width, 1))
+                changed.append(Region(0, y, width, 1))
         if changed:
             self.refresh(*changed)
 
@@ -91,7 +91,7 @@ class Dashboard(App):
         super().__init__()
         self.feed, self.clock = feed, clock
         self.setting = Setting(repo, feed.git.remote, feed.bases, feed.remote_every, feed.began,
-                               self.no_color)
+                               self.no_color, marks(self.no_color, encoding))
         self.shown = Look()
         self.choice = Choice()
         self.page = None  # the main page as last drawn; None while another one shows

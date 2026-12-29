@@ -63,7 +63,7 @@ class OpenTest(EventsTest):
                     self.assertEqual(self.left_out(watch), (0, every - len(rows)))
                     self.assertRegex(watch.text, r"approval +\[Task 00\]")
                     self.assertIn(APPROVE, watch.text)
-                    self.assertIn("Merge lock", watch.text)
+                    self.assertIn("Done 9", watch.text)
                     self.assertEqual(len(watch.selected), 1)
 
     async def test_the_tasks_keep_some_rows_where_there_is_room(self):

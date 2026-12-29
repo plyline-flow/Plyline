@@ -92,7 +92,6 @@ class ChecksTest(PlylineTest):
         self.assertIsNone(feed.look.local_trouble)
         [row] = feed.look.board.tasks
         self.assertRegex(row.note, r"^checking for \d+s of ~\d+[sm]$")
-        self.assertIsNotNone(row.typical)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,8 @@
-"""How a line looks while something moves on it: a row that lights up once, a light that breathes, fireworks, and the
+"""How a line looks while something moves on it: a row that lights up once, a sign that breathes, fireworks, and the
 light that runs along the arrows between a task's steps
 
 Each takes a line of the page at rest and changes its colors. Only fireworks add characters, and only where nothing
 stands."""
-import enum
 import math
 import random
 from dataclasses import dataclass, field
@@ -12,7 +11,8 @@ from typing import Dict, List, NamedTuple, Sequence, Tuple
 
 from rich.cells import cell_len
 
-from .drawing import BACKGROUND, FRAME, GOLD, ORANGE, PURPLE, Line, append, bold, mix, pieces
+from .drawing import BACKGROUND, FRAME, GOLD, ORANGE, PURPLE, Line, append, bold, length, mix, pieces
+from .words import SIGN_WIDTH, STATE_WIDTH
 
 # How much of its color a row has as it lights up
 FLASH = 0.85
@@ -20,27 +20,26 @@ FLASH = 0.85
 READABLE = 4.5
 WHITE, BLACK = "#ffffff", "#000000"
 AMBER = "#ffd27a"
-REACHED = 0.36  # how much of a stage's color stands behind the step a task is at while nothing moves
-APPROVAL_PERIOD, CHECK_PERIOD = 3, 2  # seconds from one breath to the next
-# How much of the color there is from the darkest to the brightest moment
-CELL_BREATH, APPROVAL_BREATH, SIGN_BREATH = (0.20, 0.52), (0.68, 1), (0.58, 1)
-# Purple is darker than gold, so the text on it needs more of the color
-CHECK_BREATH = 0.72, 1
-# Behind a selected row the darkest moments of the others would be too close to its background
-SELECTED_SIGN_BREATH = 0.75, 1
 SPARKS, SPARK_LASTS = 34, 1.6
 SIGNS, ASCII_SIGNS = "*·+★", "*.+*"
 # In a sky of this size a burst has this reach, and it shrinks along with a smaller one
-SKY, REACH = (116, 10), (24, 5)
+SKY, REACH = (116, 26), (30, 9)
 STREAM_SPEED, STREAM_PAUSE = 8, 4  # columns a second, and how many pass between two lights
-STREAM = FLASH, REACHED  # how bright the light is, and the column behind it
+STREAM = FLASH, 0.36  # how bright the light is, and the column behind it
 
 
-class Breath(enum.Enum):
-    """What breathes on a line"""
-    APPROVAL = "approval"
-    CHECK_CELL = "check cell"
-    CHECK_BLOCK = "check block"  # where the row has no cells
+class Breath(NamedTuple):
+    """What gets darker and brighter on a line: what tells the state of its task and has this color"""
+    color: str
+    period: float  # seconds from one breath to the next
+    darkest: float  # how much of the color there is at the darkest moment
+    darkest_selected: float  # the same on the background of the selected row
+
+
+# On a row's first line and on the one with its steps. A word has to stay readable, which takes more of purple than of
+# the brighter gold. A step only has to be seen
+NEED_BREATHS = Breath(GOLD, 3, 0.58, 0.75), Breath(GOLD, 3, 0.5, 0.5)
+CHECK_BREATHS = Breath(PURPLE, 2, 0.7, 0.85), Breath(PURPLE, 2, 0.5, 0.5)
 
 
 @dataclass
@@ -66,9 +65,9 @@ class Spark(NamedTuple):
 
 def _sparks() -> List[Spark]:
     dice = random.Random(5)  # the same ones each time, as somebody chose them by eye
-    return [Spark(born, x / SKY[0], y / SKY[1], color, 2 * math.pi * n / SPARKS + dice.uniform(-0.1, 0.1),
+    return [Spark(born, x, y, color, 2 * math.pi * n / SPARKS + dice.uniform(-0.1, 0.1),
                   dice.uniform(0.45, 1), dice.randrange(len(SIGNS)))
-            for born, x, y, color in ((0, 62, 5, GOLD), (0.6, 92, 4, ORANGE), (1.2, 32, 6, AMBER))
+            for born, x, y, color in ((0, 0.53, 0.5, GOLD), (0.6, 0.79, 0.4, ORANGE), (1.2, 0.28, 0.6, AMBER))
             for n in range(SPARKS)]
 
 
@@ -123,45 +122,26 @@ def flash(line: Line, color, part) -> Line:
 
 
 def breathe(line: Line, breath: Breath, now) -> Line:
-    if breath is Breath.APPROVAL:
-        return _breathe(line, GOLD, GOLD, APPROVAL_BREATH, _level(now, APPROVAL_PERIOD), "!")
-    level = _level(now, CHECK_PERIOD)
-    if breath is Breath.CHECK_CELL:
-        return _breathe(line, PURPLE, mix(PURPLE, REACHED), CELL_BREATH, level)
-    return _breathe(line, PURPLE, PURPLE, CHECK_BREATH, level)
-
-
-def _level(now, period):
-    """From 0 to 1 and back"""
-    return (1 - math.cos(2 * math.pi * now / period)) / 2
-
-
-def _between(ends, level):
-    low, high = ends
-    return low + (high - low) * level
-
-
-def _breathe(line: Line, color, at_rest, ends, level, sign=None) -> Line:
-    """at_rest is the background to change; sign is a text to change along with it"""
+    level = (1 - math.cos(2 * math.pi * now / breath.period)) / 2
     within = inside(line)
     done: Line = []
+    column = 0
     for text, style in line[within]:
         is_bold, ink, behind = parts(style)
-        if behind == at_rest:
-            style = styled(is_bold, ink, mix(color, _between(ends, level)))
-        elif sign and text.strip() == sign:
-            breath = SELECTED_SIGN_BREATH if behind else SIGN_BREATH
-            style = styled(is_bold, mix(color, _between(breath, level)), behind)
+        # The name after it has the same color where the task needs the person
+        if ink == breath.color and column < SIGN_WIDTH + STATE_WIDTH:
+            darkest = breath.darkest_selected if behind else breath.darkest
+            style = styled(is_bold, mix(ink, darkest + (1 - darkest) * level, behind or BACKGROUND), behind)
         done.append((text, style))
+        column += cell_len(text)
     return [*line[:within.start], *done, *line[within.stop:]]
 
 
-def fireworks(lines: Sequence[Line], since, signs) -> List[Line]:
-    """The lines of a box with what is in the sky this many seconds after the first burst"""
-    width = sum(cell_len(text) for text, _ in lines[0][inside(lines[0])]) if lines else 0
-    height = len(lines)
+def fireworks(lines: Sequence[Line], since, signs) -> Dict[int, Line]:
+    """{which of the lines: the line} of those with something in the sky this many seconds after the first burst"""
+    width, height = length(lines[0]) if lines else 0, len(lines)
     reach_x, reach_y = (most * min(1, size / whole) for most, size, whole in zip(REACH, (width, height), SKY))
-    found: List[Dict[int, Tuple[str, str]]] = [{} for _ in lines]
+    found: Dict[int, Dict[int, Tuple[str, str]]] = {}
     for spark in BURSTS:
         age = (since - spark.born) / SPARK_LASTS
         if 0 <= age < 1:
@@ -169,25 +149,41 @@ def fireworks(lines: Sequence[Line], since, signs) -> List[Line]:
             y = round(spark.y * height + reach_y * far * math.sin(spark.angle))
             if 0 <= y < height:
                 x = round(spark.x * width + reach_x * far * math.cos(spark.angle))
-                found[y][x] = signs[spark.sign], bold(mix(spark.color, 1 - 0.85 * age))
-    return [_scatter(line, sparks) if sparks else line for line, sparks in zip(lines, found)]
+                found.setdefault(y, {})[x] = signs[spark.sign], bold(mix(spark.color, 1 - 0.85 * age))
+    return {y: _scatter(lines[y], sparks) for y, sparks in found.items()}
 
 
 def _scatter(line: Line, sparks: Dict[int, Tuple[str, str]]) -> Line:
-    """The line with these signs, by their column in the box, where nothing stands. The space between two words isn't
-    such a place, nor is one with a color behind it"""
-    within = inside(line)
-    cells = [(piece, style) for text, style in line[within] for piece in pieces(text)]
+    """The line with these signs, by their column, where it is empty and has no color behind it"""
+    empty = _empty(tuple(text for text, _ in line))
+    found: Dict[int, List[Tuple[int, Tuple[str, str]]]] = {}
+    for column in sorted(empty.keys() & sparks.keys()):
+        piece, at = empty[column]
+        found.setdefault(piece, []).append((at, sparks[column]))
     done: Line = []
-    column = 0
-    for at, (piece, style) in enumerate(cells):
-        around = "".join(text for text, _ in cells[max(0, at - 1):at + 2])
-        if column in sparks and not around.strip(" ") and not parts(style)[2]:
-            append(done, *sparks[column])
-        else:
-            append(done, piece, style)
-        column += cell_len(piece)
-    return [*line[:within.start], *done, *line[within.stop:]]
+    for n, (text, style) in enumerate(line):
+        start = 0
+        for at, spark in found.get(n, ()) if not parts(style)[2] else ():
+            done += [(text[start:at], style), spark]
+            start = at + 1
+        done.append((text[start:], style))
+    return done
+
+
+# Taking the texts apart is what would cost the most in a frame, and they stay the same from one to the next
+@lru_cache(maxsize=256)
+def _empty(texts: Tuple[str, ...]) -> Dict[int, Tuple[int, int]]:
+    """{column: (which of the texts, which character of it)} of where a line is empty. The space between two words isn't
+    such a place, nor is one next to a frame"""
+    column, cells = 0, []
+    for n, text in enumerate(texts):
+        at = 0
+        for piece in pieces(text):
+            cells.append((column, n, at, piece == " "))
+            column += cell_len(piece)
+            at += len(piece)
+    return {column: (n, at) for i, (column, n, at, _) in enumerate(cells)
+            if all(is_blank for *_, is_blank in cells[max(0, i - 1):i + 2])}
 
 
 def stream(lines: Sequence[Line], places: Places, now) -> Dict[int, Line]:

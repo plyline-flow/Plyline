@@ -95,8 +95,8 @@ class Motion:
             part = FLASH * (1 - (now - lit.since) / lit.lasts)
             moved[y] = flash(moved.get(y, lines[y]), lit.color, part)
         for since in self._bursts():
-            sky = [moved.get(y, lines[y]) for y in places.sky]
-            moved.update(zip(places.sky, fireworks(sky, now - since, self._signs)))
+            lit = fireworks([moved.get(y, lines[y]) for y in places.sky], now - since, self._signs)
+            moved.update({places.sky[at]: line for at, line in lit.items()})
         if places.stream:
             moved.update(stream(lines, places, now))
         before, self._moved = self._moved, moved
