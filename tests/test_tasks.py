@@ -4,7 +4,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from support import BASE, PlylineTest, git, identify, write
+from support import BASE, LockHolder, PlylineTest, git, identify, write
 
 
 class TasksTest(PlylineTest):
@@ -97,11 +97,10 @@ class TasksTest(PlylineTest):
         self.assertNotIn("stalled", line)
 
     def test_list_marks_tasks_idle_past_stale_and_a_push_counts_as_activity(self):
-        quiet = self.start("quiet")
-        busy = self.start("busy")
-        git(self.main, "config", "plyline.stale", "2")
-        time.sleep(3)
-        write(busy, {"feature_busy.py": "def main(): pass\n"}, "more work")
+        self.started_hours_ago("quiet", 1.5)
+        busy = self.started_hours_ago("busy", 1.5)
+        git(self.main, "config", "plyline.stale", "1h")
+        write(busy, {"feature_busy.py": "def main(): return 1\n"}, "more work")
         self.push(busy)
         listed = self.plyline(self.main, "list").out.splitlines()
         self.assertIn("[stalled", next(l for l in listed if " quiet " in f" {l} "))
@@ -119,6 +118,7 @@ class TasksTest(PlylineTest):
         git(worktree, "add", "-A")
         git(worktree, "commit", "-q", "-m", f"work of {branch}", env=aged)
         self.push(worktree)
+        return worktree
 
     def test_list_without_a_stale_setting_marks_tasks_idle_over_two_hours(self):
         self.started_hours_ago("older", 2.5)
@@ -264,6 +264,15 @@ class TasksTest(PlylineTest):
 
     def test_list_says_when_nothing_is_in_progress(self):
         self.assertExit(self.plyline(self.main, "list"), 0, "nothing in progress")
+
+    def test_list_shows_who_is_merging_into_which_base_after_the_tasks(self):
+        self.start("feat/search")
+        with LockHolder(self.store, renew=False):
+            listed = self.plyline(self.main, "list")
+        self.assertExit(listed, 0)
+        self.assertEqual(listed.out.splitlines(), [
+            f"[in progress] feat/search -> {BASE} | Task feat/search | scope of feat/search | started | idle 0m",
+            f"[merging] someone-else into {BASE}"])
 
     def test_list_with_a_branch_shows_each_update_of_its_record_oldest_first(self):
         worktree = self.start("feat/search")

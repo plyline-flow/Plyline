@@ -24,7 +24,7 @@ When you give the lead its task, tell it how to split:
 The rules are written for an agent that talks to a person, and a subagent's task comes from the lead:
 
 - What the rules and Plyline's output say to tell the person, a subagent tells the lead: a stalled task, a `wait` that ended with 4, a check that failed twice for no reason it can find. Ask the lead to pass each of these on to you when it arrives, without waiting for the other subagents.
-- A task that loses tests ends with 10 and waits for your approval. The rules count only a yes you gave in the agent's own conversation, and never another agent's word, so a subagent can't act on the lead's report that you agreed, and the lead can't decide for you. Have the lead show you the listed tests. If you say yes in its conversation, it records that with `plyline approve <branch> --digest <digest>` and tells the subagent to run the same `wait` command again. You can also run `plyline approve <branch>` at a terminal yourself. To let the subagents go on without you, run `plyline init --self-approve` before you start the lead: a subagent's reason then stands for your approval, and `plyline deliver` marks the merge `[self-approved]`; see [Letting agents approve lost tests](commands.md#letting-agents-approve-lost-tests).
+- A task that loses tests ends with 10 and waits for your approval. The rules count only a yes you gave in the agent's own conversation, and never another agent's word, so a subagent can't act on the lead's report that you agreed, and the lead can't decide for you. Have the lead show you the listed tests. Meanwhile the subagent runs `plyline wait --for-approval` in the background, as the 10 message tells it to, and other tasks go on merging. If you say yes in the lead's conversation, the lead records that with `plyline approve <branch> --digest <digest>`; you can also approve the task yourself, in [`plyline dashboard`](dashboard.md#approving-a-task) or with `plyline approve <branch>` at a terminal. Either way the subagent's command then merges the task. If you say no, the lead has the subagent end that command before it reworks the task. To let the subagents go on without you, run `plyline init --self-approve` before you start the lead: a subagent's reason then stands for your approval, and `plyline deliver` marks the merge `[self-approved]`; see [Letting agents approve lost tests](commands.md#letting-agents-approve-lost-tests).
 - A subagent that ends early leaves its task registered. The rules let another agent continue a task only when you hand it over yourself, so tell the lead which tasks to give to a new subagent and which to drop.
 
 The [`plyline-long-task`](https://github.com/plyline-flow/skills) skill gives a lead in Claude Code these instructions, along with a plan file it can resume from and the review below.
@@ -43,7 +43,7 @@ A subagent merges its task as soon as it is done, unless whoever gave it the tas
    ```
 
    If `plyline.remote` names another remote, it fetches from that one. If it is `.`, it skips the fetch and runs `git diff <integration branch>...HEAD`.
-3. The lead releases that commit by giving the subagent the whole command, `plyline wait --head <commit>`.
+3. The lead releases that commit by giving the subagent the whole command, `plyline wait --head <commit>`. When the task also needs your approval, the subagent goes on with the command `wait` then prints, `plyline wait --head <commit> --for-approval`.
 
 With `--head`, `wait` merges only that commit. When a failed check or a conflict takes a new commit, `wait` tells the subagent to push it and stop again, and the lead reviews and releases the new one; see [Merging only a reviewed commit](commands.md#merging-only-a-reviewed-commit). Nothing but the agents enforces the review: a subagent that runs `plyline wait` without `--head` merges whatever its branch holds.
 
@@ -54,6 +54,8 @@ Claude Code limits background work in a session nobody attends, such as a run wi
 - A background command [gets 30 minutes](https://code.claude.com/docs/en/tools-reference#time-limit-for-background-commands) unless the agent asks for more, up to 2 hours. `BASH_DEFAULT_TIMEOUT_MS` changes the default.
 - When the run exits, Claude Code stops the commands a background subagent started. The run [waits for background subagents](https://code.claude.com/docs/en/headless#background-tasks-at-exit) for 10 idle minutes at most, which `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` changes.
 - Claude Code [doesn't start agent teams](https://code.claude.com/docs/en/agent-teams) in such a run; it starts ordinary subagents.
+
+These limits also end a `plyline wait --for-approval` that stays longer. The task keeps showing as in need of an approval, and once you gave it, somebody has to run the command again.
 
 A session you work in from a terminal has no time limit on background commands.
 
@@ -70,7 +72,7 @@ On a board such as [Multica](https://www.multica.ai/docs), you assign an issue t
    ```text
    If `git config plyline.check` prints anything, Plyline delivers the work, not the branch this run started on. Commit only in the worktree `plyline start` opens, and never copy or cherry-pick that work onto the `agent/...` branch. Leaving that branch without commits is correct here.
 
-   Run `plyline wait` as a background command with the longest timeout your tool allows, and end the run only after it has reported back.
+   Run `plyline wait` as a background command with the longest timeout your tool allows, and end the run only after it has reported back. If it says a person has to approve the task, don't run it with `--for-approval`: ask on the issue and end the run, since the answer starts a new one.
 
    Before you end the run, comment on the issue with the line `plyline wait` printed, such as "merged into plyline/beta as <commit>". If it did not merge, say so and why, and do not move the issue to in_review.
    ```

@@ -12,6 +12,20 @@ Installing from PyPI over a `plyline` you installed from git leaves the git vers
 
 To upgrade, run `uv tool upgrade plyline` or `pipx upgrade plyline`. `plyline list` and `plyline start` print a line when PyPI has a newer release than the one installed. They look it up at most once a day, and without a network they print nothing. To pin a version, turn the lookup off with `git config --global plyline.updateCheck false`.
 
+### Installing the dashboard
+
+[`plyline dashboard`](dashboard.md) needs a few more Python packages, which come with the `dashboard` extra. Installing just `plyline` adds none of them, and every other command works without them. Use the line for whatever you install Plyline with:
+
+```bash
+uv tool install "plyline[dashboard]"
+pipx install --force "plyline[dashboard]"
+python -m pip install --upgrade "plyline[dashboard]"
+```
+
+If `uv` warns that `plyline` doesn't have an extra named `dashboard`, it kept an installed version from before the dashboard. Run `uv tool upgrade plyline`, which then adds the extra too.
+
+To try the dashboard from `plyline/beta` before it is released: `uv tool install "plyline[dashboard] @ git+https://github.com/plyline-flow/Plyline@plyline/beta"`.
+
 ## The integration branch
 
 The integration branch is `plyline/beta` unless you pick another with `--base`. The default has a name of its own so that it doesn't collide with a `beta` the rest of your team uses. Don't pick a branch people push to without Plyline: their commits would reach it unchecked. In a repo with no commits, make the first commit and then create the integration branch with `git branch plyline/beta`.

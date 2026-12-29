@@ -19,14 +19,16 @@ jobs:
   # Real git and local repos only, so it runs as is on each system agents use
   test-core:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    name: test-core (${{ matrix.os }}, shares ${{ matrix.shares }} of ${{ matrix.of }})
+    # tests-passed finds the jobs by the start of this name
+    name: test-core (${{ matrix.os }}, ${{ matrix.shares && format('shares {0} of {1}', matrix.shares, matrix.of) || 'the rest' }})
     strategy:
       fail-fast: false
       matrix:
         # A job runs its shares at once. The lock tests mostly wait, so Ubuntu runs all four in one job. Starting git
-        # is slow on Windows and keeps the CPU busy, so there each job runs two, and the rest go to other jobs. More
-        # jobs would leave fewer of the account's concurrent jobs for a second run. macOS is left out for now: its
-        # jobs waited 10 to 15 minutes in the queue for a runner on some runs
+        # is slow on Windows and keeps the CPU busy, so there each job runs two. What isn't in the shares has a job of
+        # its own on each system, as the dashboard's tests alone take 3 to 10 minutes. More jobs would leave fewer of
+        # the account's concurrent jobs for a second run. macOS is left out for now: its jobs waited 10 to 15 minutes in
+        # the queue for a runner on some runs
         include:
           # The oldest Python the package supports, on the Ubuntu that setup-python still builds it for.
           # The oldest git too: no distro ships 2.31, so it is built from source. Windows keeps the
@@ -36,12 +38,15 @@ jobs:
             oldest-git: true
             shares: "1 2 3 4"
             of: 4
-          - {os: windows-latest, python: "3.12", shares: "1 2", of: 8}
-          - {os: windows-latest, python: "3.12", shares: "3 4", of: 8}
-          - {os: windows-latest, python: "3.12", shares: "5 6", of: 8}
-          - {os: windows-latest, python: "3.12", shares: "7 8", of: 8}
+          - {os: ubuntu-24.04, python: "3.9", oldest-git: true, rest: true}
+          - {os: windows-latest, python: "3.12", shares: "1 2", of: 10}
+          - {os: windows-latest, python: "3.12", shares: "3 4", of: 10}
+          - {os: windows-latest, python: "3.12", shares: "5 6", of: 10}
+          - {os: windows-latest, python: "3.12", shares: "7 8", of: 10}
+          - {os: windows-latest, python: "3.12", shares: "9 10", of: 10}
+          - {os: windows-latest, python: "3.12", rest: true}
     runs-on: ${{ matrix.os }}
-    # A job takes about 2 minutes; without a limit a hung test holds a runner for GitHub's 6 hours
+    # A job takes up to about 12 minutes; without a limit a hung test holds a runner for GitHub's 6 hours
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -51,16 +56,22 @@ jobs:
       - if: matrix.oldest-git
         uses: ./.github/actions/oldest-git
       # xargs ends with an error when any share fails. On Windows it comes with Git Bash
-      - run: printf '%s\n' ${{ matrix.shares }} | xargs -P4 -I{} python tests/shard.py {} ${{ matrix.of }}
+      - if: matrix.shares
+        run: printf '%s\n' ${{ matrix.shares }} | xargs -P4 -I{} python tests/shard.py {} ${{ matrix.of }}
         shell: bash
-      # The rest is quick, so one job per system runs it
-      - if: startsWith(matrix.shares, '1 ')
+      # One job per system runs the rest
+      - if: matrix.rest
         run: python -m unittest discover -s playground
       # Installs it the way users do, so the command and the rules shipped with it are checked too
-      - if: startsWith(matrix.shares, '1 ')
+      - if: matrix.rest
         run: python -m pip install .
-      - if: startsWith(matrix.shares, '1 ')
+      - if: matrix.rest
         run: plyline rules
+      # Last, so everything above runs without Textual, as for most users
+      - if: matrix.rest
+        run: python -m pip install ".[dashboard]"
+      - if: matrix.rest
+        run: python -m unittest discover -s tests_dashboard
 
   tests-passed:
     # If this job were skipped after an upstream failure, GitHub would count it as passing;

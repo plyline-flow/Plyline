@@ -99,6 +99,14 @@ def installed_problems(version, rules, version_output, rules_output):
     return problems
 
 
+def dashboard_problems(code, output):
+    """What is wrong with how plyline dashboard ended where only the plain package is installed"""
+    if code == 8 and "plyline[dashboard]" in output:
+        return []
+    return ["without its extra, plyline dashboard has to end with 8 and say how to install it, but it exited with"
+            f" {code} and printed {output.strip()!r}"]
+
+
 def readme_problems(description, version, files):
     """What would lead nowhere on the release's PyPI page: a relative link, or a link into the repo that isn't
     pinned to the release's tag or names a file or folder the release doesn't have"""
@@ -138,6 +146,7 @@ class Tool:
     def __init__(self, folder):
         self.env = clean_env(UV_TOOL_DIR=str(folder / "tools"), UV_TOOL_BIN_DIR=str(folder / "bin"))
         self.executable = folder / "bin" / ("plyline.exe" if os.name == "nt" else "plyline")
+        self.python = folder / "tools" / "plyline" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
     def install(self, *args):
         """Runs uv tool install with the given arguments and returns its exit code and output"""
@@ -145,10 +154,14 @@ class Tool:
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return result.returncode, result.stdout
 
-    def run(self, *args):
-        result = subprocess.run([str(self.executable), *args], env=self.env, text=True, encoding="utf-8",
+    def result(self, *args):
+        """Runs plyline in the clone, since most commands need a repo, and returns its exit code and output"""
+        result = subprocess.run([str(self.executable), *args], cwd=ROOT, env=self.env, text=True, encoding="utf-8",
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        return result.stdout
+        return result.returncode, result.stdout
+
+    def run(self, *args):
+        return self.result(*args)[1]
 
     def problems(self, version, rules):
         return installed_problems(version, rules, self.run("--version"), self.run("rules"))

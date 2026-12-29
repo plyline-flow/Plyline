@@ -75,12 +75,20 @@ def build_parser():
     waiting.add_argument("--head", type=commit_id, metavar="<commit>",
                          help="merge only this commit, such as one a person reviewed, given as 7 or more hex digits of"
                               " its id: stop with 8 when the worktree or the task's branch is at another one")
+    waiting.add_argument("--for-approval", action="store_true",
+                         help="when a person has to approve the task first, stay until they do instead of stopping with"
+                              " 10; other tasks merge meanwhile, and plyline.timeout doesn't count that time")
 
     send = commands.add_parser("deliver", help="list what the integration branch brings, to send it on")
     send.add_argument("--base", help="the integration branch, instead of plyline.base")
     send.add_argument("--into", help="the branch it goes to, instead of the remote's default branch")
     send.add_argument("--since", help="list from this commit instead of where the base forked from --into")
     send.add_argument("--until", help="list up to and including this commit instead of up to the tip")
+
+    board = commands.add_parser("dashboard", help="watch the tasks on a full-screen board; needs plyline[dashboard]")
+    board.add_argument("--base", action="append", default=[],
+                       help="the integration branch, instead of plyline.base and those of the tasks; repeat for more")
+    board.add_argument("--into", help="the branch it goes to, instead of the remote's default branch")
     return parser
 
 
@@ -158,10 +166,45 @@ def check_base(git: Git, base):
     print(f"\nWarning: {base} doesn't exist on {git.remote}, and plyline start needs it; {create}")
 
 
+def dashboard(git: Git, settings, bases, into):
+    try:
+        from .dashboard.background_git import BackgroundGit
+        from .dashboard.feed import Feed
+        from .dashboard.screen import Dashboard
+        from .dashboard.stopping import ended_by_signals
+    except ModuleNotFoundError as error:
+        # Anything else missing is a broken install, which the extra wouldn't fix
+        if error.name != "textual":
+            raise
+        raise Stop(FAILED, "plyline dashboard needs Textual, which comes with the dashboard extra. Install it with"
+                           " whichever installed plyline:\n"
+                           '  uv tool install "plyline[dashboard]"\n'
+                           '  pipx install --force "plyline[dashboard]"')
+    # Without stdin no key would end it, and Textual draws on stderr except on Windows
+    for name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, name)
+        if not (stream and stream.isatty()):
+            raise Stop(FAILED, f"plyline dashboard needs a terminal to draw on, and {name} isn't one; for the tasks as"
+                               " text, run plyline list")
+    # Not from the folder this runs in: a task's worktree goes once the task is merged
+    repo = git.main_checkout() or Path(git.common_dir())
+    feed = Feed(BackgroundGit(repo, git.remote), settings, bases, into)
+    screen = sys.__stdout__ if sys.platform == "win32" else sys.__stderr__
+    app = Dashboard(feed, repo.name, encoding=getattr(screen, "encoding", None) or "utf-8")
+    with ended_by_signals(app):
+        try:
+            app.run()
+        finally:
+            feed.stop()
+    # Textual prints what went wrong itself when the app crashes, and returns as if it had been closed
+    return FAILED if app.return_code else 0
+
+
 def main(argv=None):
     # Agents often read plyline wait from one pipe or log in the background: a block-buffered stdout would hold back
-    # each step until the end, after the stderr it led to, and leave a long wait looking silent
-    sys.stdout.reconfigure(line_buffering=True)
+    # each step until the end, after the stderr it led to, and leave a long wait looking silent.
+    # A title or test name that stdout can't encode, as on Windows, must not end the command
+    sys.stdout.reconfigure(line_buffering=True, errors="backslashreplace")
     args = build_parser().parse_args(argv)
     try:
         if args.command == "rules":
@@ -193,11 +236,13 @@ def main(argv=None):
                 tasks.list_tasks(git, settings)
             update.notice(settings)
         elif args.command == "wait":
-            return wait.run(git, settings, args.head)
+            return wait.run(git, settings, args.head, args.for_approval)
         elif args.command == "hook":
             hook.check(git, settings)
         elif args.command == "deliver":
             deliver.deliver(git, settings, args.base or settings.base, args.since, args.into, args.until)
+        elif args.command == "dashboard":
+            return dashboard(git, settings, args.base, args.into)
         return 0
     except Stop as stop:
         print(stop.message, file=sys.stderr if stop.code else sys.stdout)

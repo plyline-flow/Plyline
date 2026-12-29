@@ -2,7 +2,8 @@
 
 VERSION must be X.Y.Z, or X.Y.ZrcN for a release candidate, above the newest v* tag and not on PyPI yet. The sdist and the wheel are then built from the
 commit with the builder release.yml uses, the wheel's description must have only links that work on PyPI, each is
-installed with uv tool install, and the commit's tests run against the installed wheel's plyline. Needs git, uv and
+installed with uv tool install, and the commit's tests run against the installed wheel's plyline: tests/ without the
+dashboard extra, where plyline dashboard must say how to install it, and tests_dashboard/ with it. Needs git, uv and
 the network (PyPI, and the builder's own dependencies).
 """
 import io
@@ -14,8 +15,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from checks import (INIT, RULES, ROOT, Tool, clean_env, failures, git, on_pypi, readme_problems, show, version_in,
-                    version_problem)
+from checks import (INIT, RULES, ROOT, Tool, clean_env, dashboard_problems, failures, git, on_pypi, readme_problems,
+                    show, version_in, version_problem)
 
 # release.yml runs python3 -m build; this is the same tool, run by uv so the project needs no dependency for it
 BUILD = ["uvx", "--from", "build", "pyproject-build"]
@@ -50,10 +51,10 @@ def description(wheel):
     return archive.read(metadata).decode("utf-8").partition("\n\n")[2]
 
 
-def run_tests(source, executable):
+def run_tests(source, executable, folder="tests", python=sys.executable):
     """Runs the commit's tests against the installed plyline and returns the failed ones, or None when all pass"""
-    print(f"Running {source / 'tests'} against {executable}; this takes a few minutes", flush=True)
-    result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=source, text=True,
+    print(f"Running {source / folder} against {executable}; this can take a few minutes", flush=True)
+    result = subprocess.run([str(python), "-m", "unittest", "discover", "-s", folder], cwd=source, text=True,
                             encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             env=clean_env(PLYLINE_EXECUTABLE=str(executable), PYTHONDONTWRITEBYTECODE="1"))
     print(result.stdout, end="")
@@ -92,11 +93,22 @@ def main():
             print(out, end="")
             problems.append(f"uv tool install {package.name} exited with {code}")
             continue
-        problems += [f"{package.name}: {problem}" for problem in tool.problems(version, rules)]
+        found = tool.problems(version, rules) + dashboard_problems(*tool.result("dashboard"))
+        problems += [f"{package.name}: {problem}" for problem in found]
+    extra = Tool(folder / "dashboard-install")
+    code, out = extra.install(f"plyline[dashboard] @ {wheel.as_uri()}")
+    if code:
+        print(out, end="")
+        problems.append(f"uv tool install {wheel.name} with the dashboard extra exited with {code}")
     if not problems:
         failed = run_tests(source, tools[wheel].executable)
         if failed:
             problems.append("tests failed against the installed wheel:\n" + "\n".join(f"  {line}" for line in failed))
+        # Run by the install's own Python, the only one that has Textual
+        failed = run_tests(source, extra.executable, "tests_dashboard", extra.python)
+        if failed:
+            problems.append("dashboard tests failed against the wheel installed with the dashboard extra:\n"
+                            + "\n".join(f"  {line}" for line in failed))
 
     for problem in problems:
         print(f"FAIL: {problem}")

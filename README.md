@@ -31,9 +31,21 @@ You set your test command once, give your agents tasks as usual, and review at t
 - **Made for you if** you run two or more agents at once on a project with tests.
 - **You don't need it yet if** you run one agent at a time.
 
+## The dashboard
+
+`plyline dashboard` shows the work on one page in your terminal: what waits for you, which task is being checked, what each Claude Code subagent does, and what is done but not in `main` yet.
+
+<p align="center">
+  <img src="docs/dashboard.gif" width="840" alt="Animation of the dashboard in a terminal with three tasks. Drop the CSV export removed a test, so it turns gold and waits for you. Add a wishlist merges in the meantime. Enter opens the page of the gold task: the agent's reason, the test that was removed and the change to the test file. The keys a and y approve it, and Esc goes back. The task then moves to the Merge box, is checked there and merges, and so does the last one, Split up checkout. The dashboard says QUEST COMPLETE, 3 tasks merged.">
+</p>
+
+Here a task removed a test, so it waits for your approval while another one merges. You open its page, read what changed and press `a` and `y` to [approve it](docs/dashboard.md#approving-a-task). The task then goes on to its checks. Apart from approvals, the dashboard changes nothing.
+
+It is optional: see [how to install it](#watch-the-tasks).
+
 ## Why
 
-Without Plyline, both A and B from the example above merge, and every agent after that builds on a broken branch. With Plyline, the broken combination never reaches `plyline/beta`, which the docs call the integration branch.
+Without Plyline, both A and B from the example at the top merge, and every agent after that builds on a broken branch. With Plyline, the broken combination never reaches `plyline/beta`, which the docs call the integration branch.
 
 | | Without Plyline | With Plyline |
 |---|---|---|
@@ -70,7 +82,7 @@ The integration branch only ever receives merges that passed the checks on top o
 
 ## Install
 
-Python 3.9 or later and git 2.31 or later. Plyline needs no other Python packages. CI tests it on Linux and Windows, but not on macOS yet. With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
+Python 3.9 or later and git 2.31 or later. Plyline needs no other Python packages, except for `plyline dashboard`. CI tests it on Linux and Windows, but not on macOS yet. With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
 
 ```bash
 uv tool install plyline    # or: pipx install plyline
@@ -125,7 +137,18 @@ plyline status "writing tests"                     # update the status, at least
 plyline wait                                       # done: merge once the checks pass on the merge
 ```
 
-`plyline wait` ends with an exit code that tells the agent what to do next, such as fixing a check that failed on the merge or resolving a conflict. Changes to risky files, such as CI files, need a written reason from the agent, and a task that loses tests waits for your approval. See [Reasons and approvals](docs/commands.md#reasons-and-approvals), also for agents that run while you are away.
+`plyline wait` ends with an exit code that tells the agent what to do next, such as fixing a check that failed on the merge or resolving a conflict. Changes to risky files, such as CI files, need a written reason from the agent, and a task that loses tests waits for your approval while the others go on merging. See [Reasons and approvals](docs/commands.md#reasons-and-approvals), also for agents that run while you are away.
+
+### Watch the tasks
+
+[The dashboard](#the-dashboard) comes with an extra. Install that, run the dashboard in the repo or any of its worktrees, and press `q` to close it:
+
+```bash
+uv tool install "plyline[dashboard]"    # or: pipx install --force "plyline[dashboard]"
+plyline dashboard
+```
+
+[Its own page](docs/dashboard.md) explains the stages, the keys and what it can't see.
 
 ## Ways to use it
 
@@ -153,6 +176,7 @@ plyline wait                                       # done: merge once the checks
 
 - [Installing and setting up](docs/setup.md): upgrades, other branch names, new repos and agent rules
 - [Commands and settings](docs/commands.md), with every exit code
+- [The dashboard](docs/dashboard.md): keys, stages and limits
 - [How it works](docs/how-it-works.md): design choices, comparison with a merge queue and limits
 - [Ways to run your agents](docs/dispatch.md): one agent per task, a lead with subagents, or a board
 - [Skills](https://github.com/plyline-flow/skills): for Claude Code, a lead that splits a long task among subagents

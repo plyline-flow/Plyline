@@ -13,6 +13,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "CodingMan" }]
 
+[project.optional-dependencies]
+dashboard = ["textual>=8.2,<9"]
+
 [project.urls]
 Homepage = "https://github.com/plyline-flow/Plyline"
 Documentation = "https://github.com/plyline-flow/Plyline#docs"

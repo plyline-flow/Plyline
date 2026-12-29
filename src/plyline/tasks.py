@@ -1,9 +1,10 @@
 """Tasks: each is a branch plus a record under refs/plyline/work/, so everyone sees who is doing what"""
+import sys
 import time
 from pathlib import Path
 from typing import Dict, NamedTuple
 
-from . import agent_section
+from . import agent_section, wait_state
 from .errors import Stop
 from .git import Git, GitError, Push
 from .settings import Settings
@@ -76,6 +77,7 @@ def start(git: Git, settings: Settings, branch, title, scope, base):
         raise Stop(1, taken)
     if pushed is Push.FAILED:
         raise GitError(f"can't reach {git.remote} to register {branch}")
+    wait_state.forget(git, branch)
     if git.local:
         git.run("worktree", "add", "-q", str(path), branch)
     else:
@@ -143,6 +145,7 @@ def drop(git: Git, branch):
         if git.local:
             git.run("switch", "-q", branch)
         raise Stop(8, f"{branch} changed while dropping it, or {git.remote} can't be reached; try again")
+    wait_state.forget(git, branch)
     root = clear_carried(git)
     print(f"Dropped {branch}. From outside the worktree, run:")
     print(f"  git worktree remove {root.cwd}")
@@ -182,32 +185,46 @@ def history(git: Git, branch):
     print("\n".join(lines))
 
 
+def printable(text):
+    """The text with whatever stdout can't encode escaped: a file name in a side note must not end the whole list"""
+    encoding = sys.stdout.encoding or "utf-8"
+    return text.encode(encoding, "backslashreplace").decode(encoding)
+
+
 def list_tasks(git: Git, settings: Settings):
-    refs = git.remote_refs(f"{WORK}*", f"{LOCKS}*", "refs/heads/*")
-    works = sorted(ref for ref in refs if ref.startswith(WORK))
-    locks = sorted(ref for ref in refs if ref.startswith(LOCKS))
-    branches = [f"refs/heads/{ref[len(WORK):]}" for ref in works if f"refs/heads/{ref[len(WORK):]}" in refs]
-    # One fetch for everything: one per task takes a second or more each on a hosted remote
-    git.fetch(*works, *branches, *locks)
+    from . import overview, wait_status  # they import this module, so at the top they would wait for each other
+    from .approval import APPROVALS
+    read_at = time.time()
+    refs = git.remote_refs(f"{WORK}*", f"{LOCKS}*", f"{APPROVALS}*", "refs/heads/*")
+    states = {state.branch: state for state in wait_state.read(git.common_dir())}
+    branches, locked = overview.task_branches(refs), overview.locked_bases(refs)
+    known = {}
+    overview.bring(git, refs, [f"{prefix}{branch}" for branch in branches for prefix in (WORK, "refs/heads/")]
+                   + [f"{APPROVALS}{branch}" for branch in branches if branch in states]
+                   + [f"{LOCKS}{base}" for base in locked], known)
+    notes = overview.read_notes(git, refs, known)
+    # One that moved between the listing and the fetch is left out; the next list shows it
+    found = [task for task in (overview.read_task(refs, known, notes, branch) for branch in branches) if task]
+    if states:
+        found, left = wait_status.with_history(git, found, list(states.values()), {})
+        states = wait_status.current_states(found, left)
+    held = wait_status.current_locks(
+        overview.Overview(found, [], [overview.read_lock(git, refs, known, notes, base) for base in locked], []),
+        states, read_at) if states else {}
     now = time.time()
     lines = []
     any_stalled = False
-    for ref in works:
-        branch = ref[len(WORK):]
-        present = [sha for sha in (refs[ref], refs.get(f"refs/heads/{branch}")) if sha and git.has(sha)]
-        if refs[ref] not in present:
-            continue  # it moved between the listing and the fetch; the next list shows it
-        record = Record.parse(git.message(refs[ref]))
-        idle = now - max(git.commit_time(sha) for sha in present)
+    for task in found:
+        idle = now - task.changed
         stalled = idle > settings.stale
         any_stalled = any_stalled or stalled
         mark = f"[stalled {idle_text(idle)}]" if stalled else "[in progress]"
-        fields = record.fields
-        lines.append(f"{mark} {branch} -> {fields.get('base', '?')} | {record.title} | {fields.get('scope', '')}"
-                     f" | {fields.get('status', '')} | idle {idle_text(idle)}")
-    for ref in locks:
-        holder = git.message(refs[ref]).split()[1] if git.has(refs[ref]) else "?"
-        lines.append(f"[merging] {holder} into {ref[len(LOCKS):]}")
+        base = "?" if task.base is None else task.base
+        told = wait_status.told(task, states.get(task.branch), held.get(task.base), read_at, now)
+        lines.append(f"{mark} {task.branch} -> {base} | {task.title} | {task.scope} | {task.status}"
+                     f" | idle {idle_text(idle)}" + (f" | {printable(told)}" if told else ""))
+    for base in locked:
+        lines.append(f"[merging] {overview.lock_holder(refs, notes, base) or '?'} into {base}")
     print("\n".join(lines) if lines else "nothing in progress")
     if any_stalled:
         print("Agents: a task marked [stalled ...] is still taken: never take it over on your own. Tell the person who"

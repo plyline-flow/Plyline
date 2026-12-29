@@ -97,10 +97,13 @@ class NextStepsTest(PlylineTest):
         self.give_reason(worktree)
         result = self.plyline(worktree, "wait")
         self.assertExit(result, 10, "test_three")
-        end = tail(result, 2)
+        end = tail(result, 5)
         self.assertIn('plyline status "waiting: approval"', end)
-        self.assertIn("why each test goes or is skipped, then stop", end)
-        self.assertIn("run plyline wait again once they say they did", end)
+        self.assertIn("why each test goes or is skipped", end)
+        self.assertIn("run this in the background", end)
+        self.assertIn("  plyline wait --for-approval\n", end)
+        self.assertIn("If they say no, end that command before you change the task", end)
+        self.assertIn("If you can't run it in the background, stop until they answer", end)
 
     def test_risky_changes_end_with_how_to_write_the_reason(self):
         result = self.plyline(self.start("ci", WORKFLOW), "wait")
@@ -175,11 +178,14 @@ class NextStepsTest(PlylineTest):
                      "Every feature ships with tests",
                      "run `plyline drop` in its worktree",
                      "commit everything and run `plyline wait` in its worktree, in the background if you can",
+                     "run `plyline wait --for-approval` in the background",
                      "ends by printing what to do next: do exactly that",
                      "Never merge the integration branch into any branch but your task's",
                      "run `plyline deliver`",
                      "Never push to the integration branch",
                      "Run `plyline approve` only with `--digest`",
+                     "Never approve in `plyline dashboard`",
+                     "Don't press its keys for them",
                      "Never rename or move tests",
                      "never touch a lock"):
             self.assertIn(kept, rules)

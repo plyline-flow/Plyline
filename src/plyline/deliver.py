@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 from . import risk
 from .approval import SELF_APPROVED
+from .changes import changed_files
 from .errors import Stop
 from .git import Git, GitError
 from .settings import NO_CHECK, Settings
@@ -81,6 +82,11 @@ def wait_merge(subject, found, parents):
     return MERGE_SUBJECT.match(subject) if len(parents) == 2 and found.get("check") else None
 
 
+def merge_title(body, branch):
+    """The title the task's record gave the merge"""
+    return next((line for line in body.splitlines() if line.strip()), branch)
+
+
 def merged_through_wait(git: Git, sha):
     """Whether the first-parent line up to sha holds a merge plyline wait made"""
     candidates = git.out("log", "--first-parent", "--merges", "--grep=^check: ", "--format=%H", sha).split()
@@ -97,7 +103,7 @@ def risky_changes(git: Git, settings: Settings, commit):
     paths = list(settings.risk_paths) + risk.check_files(git, (parent, commit), settings.commands)
     found, tests = risk.hits(git, parent, commit, paths), risk.test_changes(git, parent, commit)
     marks = []
-    if risk.changed_files(git, parent, commit, paths):
+    if changed_files(git, parent, commit, paths):
         marks.append(RISK)
     if risk.loses_tests(found, tests):
         marks.append(TESTS)
@@ -120,7 +126,7 @@ def entry(git: Git, settings: Settings, commit):
     changed = f"    {size(git, f'{commit}^1..{commit}')}"
     lines = []
     if merged:
-        title = next((line for line in body.splitlines() if line.strip()), merged[1])
+        title = merge_title(body, merged[1])
         checks = found.get("check", [])
         unchecked = checks == [NO_CHECK]
         shown = []
