@@ -86,7 +86,7 @@ class ApprovingTest(ApprovingCase):
     async def test_the_row_lights_up_blue_once_the_approval_took_effect(self):
         """AC23, with the lock held so that the task stays queued, and a clock that keeps the light at its brightest"""
         worktree = self.asks()
-        self.wait_for(worktree, "--for-approval")
+        waiting = self.wait_for(worktree, "--for-approval")
         now = time.time()
         app = self.open(clock=lambda: now)
         with LockHolder(self.store):
@@ -99,6 +99,8 @@ class ApprovingTest(ApprovingCase):
                 [at] = [y for y, line in enumerate(text.splitlines()) if re.search(r"queued +\[Drop a test\]", line)]
                 behind = [background for _, _, _, _, background in pieces(app, at)]
                 self.assertIn(mix(BLUE, FLASH, SELECTED), behind)
+        # A wait that is killed can leave a git behind, which keeps Windows from removing the worktree
+        self.assertEqual(await self.ends(waiting), 0)
 
     async def test_without_a_wait_it_says_to_run_one_and_that_merges(self):
         """AC4 and AC6"""
