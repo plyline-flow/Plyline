@@ -263,6 +263,8 @@ class OrderTest(AnsweringCase):
     async def asks_in_time(self):
         watch = self.ready()
         async with watch.app.run_test(size=(100, 30)) as pilot:
+            # On a slow machine the terminal gets the main page only by now, and is asked about that one too
+            await press(pilot, "enter", "escape")
             canvas, got, missing = watch.app.canvas, {}, []
             draw, write = canvas.render_lines, watch.app.write
 
@@ -275,7 +277,8 @@ class OrderTest(AnsweringCase):
                 write(text)
 
             with mock.patch.object(canvas, "render_lines", drawing), mock.patch.object(watch.app, "write", asking):
-                await press(pilot, "enter", "escape", "enter", "a", "escape", "a")
+                for key in ("enter", "escape", "enter", "a", "escape", "a"):
+                    await press(pilot, key)
             self.assertEqual(missing, [[]] * 6)
 
 
