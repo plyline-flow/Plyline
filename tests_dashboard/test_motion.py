@@ -90,6 +90,28 @@ class StageTest(MotionTest):
         self.assertEqual(await self.flashes("checking", "failed", "queued"), [None] * 2)
         self.assertEqual(await self.flashes("review", "idle", "review"), [None] * 2)
 
+    async def test_an_approval_that_was_given_lights_the_row_in_the_color_of_what_comes_next(self):
+        self.assertEqual(await self.flashes("approval", "queued"), [mix(BLUE, 0.425, SELECTED)])
+        self.assertEqual(await self.flashes("approval", "checking"), [mix(PURPLE, 0.425, SELECTED)])
+
+    async def test_coming_to_need_an_approval_lights_the_row_in_gold_only(self):
+        for before in ("review", "queued", "checking"):
+            # Half of its two seconds have three quarters left
+            self.assertEqual(await self.flashes(before, "approval"), [mix(GOLD, 0.6375, SELECTED)])
+
+    async def test_a_clock_that_is_set_back_does_not_light_a_row_again(self):
+        for passed in (0.3, 5):
+            for stage in ("review", "approval"):
+                watch = Watch(at_stage("coding"))
+                async with watch.app.run_test(size=(100, 30)) as pilot:
+                    await pilot.pause()
+                    await watch.show(pilot, at_stage(stage))
+                    self.assertEqual(lit_rows(watch), [row(watch)])
+                    self.at(watch, NOW + passed)
+                    for later in range(-20, 30):
+                        self.at(watch, NOW + later / 10)
+                        self.assertEqual(lit_rows(watch), [])
+
     async def test_it_lights_up_again_when_it_gets_ahead_again(self):
         found = await self.flashes("checking", "coding", "queued", "checking")
         self.assertEqual([color is not None for color in found], [False, True, True])
@@ -271,6 +293,23 @@ class FireworksTest(MotionTest):
                     self.assertGreater(sum(map(bool, counts)), 15)
                     self.assertEqual(set(counts[28:]), {0})
                     self.assertLess(FIREWORKS_LAST, 3)
+
+    async def test_a_clock_that_is_set_back_does_not_bring_them_again(self):
+        for passed in (0.9, 5):
+            for keys in ((), ("enter", "escape")):
+                watch = Watch(self.before)
+                async with watch.app.run_test(size=(100, 30)) as pilot:
+                    await pilot.pause()
+                    await watch.show(pilot, self.after)
+                    self.at(watch, NOW + passed)
+                    self.at(watch, NOW - 2)
+                    await press(pilot, *keys)
+                    self.assertIsNone(watch.app.lighting)
+                    for later in range(-20, 40):
+                        watch.now = NOW + later / 10
+                        watch.app.draw()
+                        self.assertFalse(any(sign in watch.text for sign in "·★"))
+                        self.assertEqual(lit_rows(watch), [])
 
     async def test_the_colors_are_gold_orange_and_a_pale_gold(self):
         line = [("║ ", FRAME), (" " * 116, TEXT), (" ║", FRAME)]

@@ -178,13 +178,12 @@ class Dashboard(App):
 
     def move(self):
         """Draws only what moves, without putting the page together again"""
-        now = self.clock()
-        self.canvas.change(self.motion.frame(now))
-        self.move_on(now)
+        self.canvas.change(self.motion.frame(self.clock()))
+        self.move_on()
 
-    def move_on(self, now):
+    def move_on(self):
         """Has frames drawn as long as something moves, and no longer"""
-        goes_on = self.motion.goes_on(now)
+        goes_on = self.motion.goes_on()
         if goes_on and self.lighting is None:
             self.lighting = self.set_interval(EVERY, self.move)
         elif not goes_on and self.lighting is not None:
@@ -204,7 +203,7 @@ class Dashboard(App):
             self.motion.lay(lines, self.places)
             moved = self.motion.frame(now)
             self.canvas.show([moved.get(y, line) for y, line in enumerate(lines)])
-            self.move_on(now)
+            self.move_on()
 
     def lines(self, width, height, now):
         self.page, self.places = None, Places()

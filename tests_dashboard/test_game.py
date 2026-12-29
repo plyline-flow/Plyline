@@ -85,6 +85,10 @@ class ApprovalTest(GameTest):
 
     async def test_the_row_lights_up_once_for_two_seconds_and_the_text_stays(self):
         for size in SIZES:
+            plain = Watch(look([task()], [asking()]), at_rest=True)
+            async with plain.app.run_test(size=size) as pilot:
+                await pilot.pause()
+                resting = [pieces(plain.app, y) for y in range(size[1])]
             watch = Watch(look([task()]))
             async with watch.app.run_test(size=size) as pilot:
                 await pilot.pause()
@@ -96,8 +100,11 @@ class ApprovalTest(GameTest):
                     self.assertTrue(self.framed(watch))
                     seen.append(luminance(self.color(watch, y)))
                     self.assertEqual(watch.lines[1:], still)
-                    # What to do about it stands in a line of its own, which isn't lit
                     self.assertEqual(lit_rows(watch), [y])
+                    # What to do about it stands in a line of its own, which isn't lit
+                    step = next(y for y, line in enumerate(watch.lines) if APPROVE in line)
+                    self.assertNotEqual(step, y)
+                    self.assertEqual(pieces(watch.app, step), resting[step])
                 # It only fades, and never comes back
                 self.assertEqual(seen, sorted(seen, reverse=True))
                 self.assertGreater(seen[0], 4 * seen[-1])

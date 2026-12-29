@@ -58,7 +58,7 @@ In a lower window each task takes one line without cells, and the line at the bo
 While the dashboard is open, it points out what is new:
 
 - When a task comes to need your approval, the terminal bell rings and its row lights up gold, then fades over 2 seconds.
-- When a task gets further, its first line lights up in the color of the new stage and fades within a second: white for `review`, blue for `queued`, purple for `checking`. If it skipped a stage, only the last one lights up. Going back to an earlier stage doesn't light up.
+- When a task gets further, its first line lights up in the color of the new stage and fades within a second: white for `review`, blue for `queued`, purple for `checking`. So a task you approved lights up as it goes on. If it skipped a stage, only the last one lights up. Going back to an earlier stage doesn't light up.
 - When a task merges, its line in Done lights up orange and fades within a second.
 - When `QUEST COMPLETE` appears, the bell rings, its line lights up gold, and three fireworks go off in the empty part of the box for 3 seconds. They never cover any text, so a box without empty space has none.
 

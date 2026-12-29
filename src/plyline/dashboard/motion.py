@@ -26,7 +26,6 @@ class Flash(NamedTuple):
 
 
 def is_on(since, lasts, now):
-    # The clock can be set back
     return 0 <= now - since < lasts
 
 
@@ -34,7 +33,7 @@ class Motion:
     def __init__(self, possible, encoding):
         self.on = self.possible = possible
         self._signs = SIGNS if takes_unicode(encoding) else ASCII_SIGNS
-        self._steps: Dict[str, int] = {}  # {key: the step a task is at}
+        self._steps: Dict[str, float] = {}  # {key: the step a task is at}
         self._flashes: Dict[str, Flash] = {}
         self._cleared: Dict[str, float] = {}  # {key of a base: when all its tasks were merged}
         self._lines: Sequence[Line] = ()
@@ -50,7 +49,6 @@ class Motion:
         ahead = self._went_ahead(board)
         if not self.on:
             return
-        self._flashes = {key: lit for key, lit in self._flashes.items() if is_on(lit.since, lit.lasts, now)}
         self._flashes.update({row.key: Flash(STAGES[row.stage], now, FADES) for row in ahead})
         self._flashes.update({key: Flash(MERGED, now, FADES) for key in fresh.merged})
         for key in fresh.needs:
@@ -71,6 +69,9 @@ class Motion:
                 at = known if known is not None or board.problem else 0
             if at is None:
                 continue
+            if row.stage is Stage.APPROVAL:
+                # It waits at the step of the queue, and getting there once it has the approval is a step ahead
+                at -= 0.5
             self._steps[row.key] = at
             if known is not None and at > known and row.stage in AHEAD:
                 ahead.append(row)
@@ -87,12 +88,13 @@ class Motion:
         """{line number: the line} of all that may have changed since the last frame"""
         if not self.on:
             return {}
+        self._forget(now)
         lines, places = self._lines, self._places
         moved = {y: breathe(lines[y], breath, now) for y, breath in places.breaths.items()}
-        for y, lit in self._lit(now).items():
+        for y, lit in self._lit().items():
             part = FLASH * (1 - (now - lit.since) / lit.lasts)
             moved[y] = flash(moved.get(y, lines[y]), lit.color, part)
-        for since in self._bursts(now):
+        for since in self._bursts():
             sky = [moved.get(y, lines[y]) for y in places.sky]
             moved.update(zip(places.sky, fireworks(sky, now - since, self._signs)))
         if places.stream:
@@ -100,18 +102,21 @@ class Motion:
         before, self._moved = self._moved, moved
         return {**{y: lines[y] for y in before}, **moved}
 
-    def goes_on(self, now) -> bool:
-        """Whether the next frame can differ from this one"""
-        return self.on and bool(self._places.breaths or self._places.stream or self._lit(now) or self._bursts(now))
+    def goes_on(self) -> bool:
+        """Whether the next frame can differ from the last one"""
+        return self.on and bool(self._places.breaths or self._places.stream or self._lit() or self._bursts())
 
-    def _lit(self, now) -> Dict[int, Flash]:
-        found = {y: self._flashes.get(key) for y, key in self._places.heads.items()}
-        return {y: lit for y, lit in found.items() if lit and is_on(lit.since, lit.lasts, now)}
+    def _forget(self, now):
+        """Drops what is over, and what began later than now: the clock was set back, and would come to it again"""
+        self._flashes = {key: lit for key, lit in self._flashes.items() if is_on(lit.since, lit.lasts, now)}
+        self._cleared = {key: since for key, since in self._cleared.items() if is_on(since, FIREWORKS_LAST, now)}
 
-    def _bursts(self, now) -> List[float]:
-        """When those that still go on began, each once however many bases it is for"""
-        return sorted({self._cleared[key] for key in self._places.heads.values()
-                       if key in self._cleared and is_on(self._cleared[key], FIREWORKS_LAST, now)})
+    def _lit(self) -> Dict[int, Flash]:
+        return {y: self._flashes[key] for y, key in self._places.heads.items() if key in self._flashes}
+
+    def _bursts(self) -> List[float]:
+        """When those that go on began, each once however many bases it is for"""
+        return sorted({self._cleared[key] for key in self._places.heads.values() if key in self._cleared})
 
 
 def arrows(lines: Sequence[Line], item) -> Tuple[Sequence[Tuple[int, int]], str]:
