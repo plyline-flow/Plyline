@@ -29,7 +29,7 @@ from .git import Git, GitError
 WAITING, CHECKING, APPROVAL, ENDED = PHASES = ("waiting", "checking", "approval", "ended")
 # What can go wrong with a file or with asking git where it goes; none of it may reach the wait
 IGNORED = (OSError, ValueError, GitError)
-# Windows refuses to replace a file in the moment a reader has it open
+# Windows refuses to replace a file in the moment a reader has it open, and to open it in the moment it is replaced
 REPLACE_TRIES = 5
 REPLACE_PAUSE = 0.02
 # Exit codes as the cli, the shell for Ctrl-C and Python for an unexpected error give them
@@ -207,7 +207,8 @@ def forget(git: Git, branch):
 
 
 def _load(path):
-    """The state in the file, or None when it is gone or holds something else"""
+    """The state in the file, or None when it is gone or holds something else. Raises PermissionError, which on
+    Windows can mean that the wait is just replacing it"""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         # An older plyline leaves out what it didn't know yet
@@ -215,6 +216,8 @@ def _load(path):
         # JSON as Python reads it can hold NaN, infinity and numbers no time can be told from
         if not math.isfinite(state.since):
             return None
+    except PermissionError:
+        raise
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return None
     fits = all(isinstance(getattr(state, name), kind) for name, kind in TYPES.items())
@@ -268,5 +271,17 @@ def read(common_dir) -> List[State]:
         names = [path.stem for path in (Path(common_dir) / "plyline" / "waits").glob("*.json")]
     except OSError:
         return []
-    found = [_look(_Files(common_dir, name)) for name in names]
+    found, denied = [], [_Files(common_dir, name) for name in names]
+    for tried in range(REPLACE_TRIES):
+        if tried:
+            # Once for all of them, so that many files nobody may read hold up the dashboard no longer than one
+            time.sleep(REPLACE_PAUSE)
+        left, denied = denied, []
+        for files in left:
+            try:
+                found.append(_look(files))
+            except PermissionError:
+                denied.append(files)
+        if not denied:
+            break
     return sorted((state for state in found if state is not None), key=lambda state: state.branch)

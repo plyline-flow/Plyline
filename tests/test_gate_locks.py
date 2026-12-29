@@ -321,7 +321,7 @@ class GateLocksTest(StateCase):
 
     def assertStoppedThenMerges(self, worktree):
         """Once the wait that was just told to stop, and with it its check, has ended"""
-        self.until(lambda: not self.states()["held"].running, "the stopped wait still runs")
+        self.until_state("held", lambda state: not state.running, "the stopped wait still runs")
         # Where that is a kill, the guard ends the check a moment later
         time.sleep(1)
         self.assertEqual([path.name for path in self.locks()], ["index.lock"])
@@ -367,7 +367,7 @@ class GateLocksTest(StateCase):
 
     def test_making_the_gate_anew_can_be_cut_short_at_any_step(self):
         worktree = self.task_whose_submodule_update_was_cut_short()
-        self.until(lambda: not self.states()["held"].running, "the stopped wait still runs")
+        self.until_state("held", lambda state: not state.running, "the stopped wait still runs")
         time.sleep(1)  # where that was a kill, the guard ends the check a moment later
         self.let_go()
         run, base = plyline_git.Git.run, git(self.main, "rev-parse", f"origin/{BASE}")
