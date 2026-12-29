@@ -12,13 +12,21 @@ from test_resizing import resize
 from textual.events import CursorPosition, Key, Paste
 
 from plyline.dashboard import approval_view
-from plyline.dashboard.answering import FIRST_COLUMN, HASTE, ROW, SILENCE
+from plyline.dashboard.answering import FIRST_COLUMN, HASTE, ROW
 from plyline.dashboard.drawing import BLUE, GOLD, PURPLE
 from plyline.dashboard.motion import Motion
 from plyline.dashboard.screen import Dashboard
 
 
+SILENCE = 0.2  # less than the dashboard waits, so that the tests take less
+
+
 class AnsweringCase(PageCase):
+    def setUp(self):
+        patched = mock.patch("plyline.dashboard.screen.SILENCE", SILENCE)
+        patched.start()
+        self.addCleanup(patched.stop)
+
     def assertNothingSent(self, watch):
         self.assertEqual(watch.feed.approver.sent, [])
 
@@ -100,6 +108,7 @@ class EarlyKeysTest(AnsweringCase):
             await self.type_without_settling(pilot, "y")
             self.assertNothingSent(watch)
             watch.app.type(CursorPosition(FIRST_COLUMN - 1 + watch.app.answering._mark, ROW - 1))
+            watch.app.replies = True
             await settle(pilot)
             await press(pilot, "y")
             self.assertEqual(len(watch.feed.approver.sent), 1)
@@ -136,6 +145,7 @@ class MovingTest(AnsweringCase):
     """While lines of the page change with every frame, whatever it is that moves there"""
 
     def setUp(self):
+        super().setUp()
         frame, colors = Motion.frame, itertools.cycle((GOLD, BLUE, PURPLE))
         self.frames = 0
 

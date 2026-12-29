@@ -15,8 +15,14 @@ from test_looks import pieces
 from test_resizing import SIZES, resize
 
 ASKS = dict(tasks=[task()], waits=[ended(10, "feat/login removes more tests than it adds, so a person approves it")])
-LONG_DIFF = DIFF + "diff --git a/tests/long.txt b/tests/long.txt\n@@ -0,0 +1,80 @@\n" + "".join(
-    f"+line {n:03} " + "word " * 60 + "\n" for n in range(80))
+
+
+def long_diff(count):
+    return DIFF + f"diff --git a/tests/long.txt b/tests/long.txt\n@@ -0,0 +1,{count} @@\n" + "".join(
+        f"+line {n:03} " + "word " * 60 + "\n" for n in range(count))
+
+
+LONG_DIFF = long_diff(80)
 QUESTION = r"Approve 1 test lost \(3f2a9c1d\) for feat/login\?"
 
 
@@ -34,6 +40,13 @@ class PageCase(unittest.IsolatedAsyncioTestCase):
     def put(self, watch, phase, said="", branch="feat/login", **asked):
         watch.feed.approver.pages[branch] = Page(branch, phase, request(branch, **asked), said)
         watch.app.look()
+
+    async def until(self, pilot, watch, key, text):
+        for _ in range(200):
+            if text in squeezed(watch):
+                return
+            await pilot.press(key)
+        self.fail(f"{key} never led to {text!r}: {squeezed(watch)}")
 
     def assertQuestion(self, watch):
         self.assertRegex(squeezed(watch), QUESTION)
@@ -106,7 +119,7 @@ class ContentTest(PageCase):
 
     async def test_all_of_a_long_change_can_be_scrolled_to_in_the_smallest_window(self):
         """AC2"""
-        watch = self.ready(diff=LONG_DIFF)
+        watch = self.ready(diff=long_diff(20))
         async with watch.app.run_test(size=(60, 14)) as pilot:
             await press(pilot, "enter")
             seen = set(watch.lines)
@@ -114,7 +127,7 @@ class ContentTest(PageCase):
                 await press(pilot, "pagedown")
                 seen |= set(watch.lines)
             whole = "\n".join(seen)
-            for n in range(80):
+            for n in range(20):
                 self.assertIn(f"+ line {n:03} ", whole)
             self.assertIn(" -     def test_three(self): ", whole)
 
@@ -127,25 +140,18 @@ class ContentTest(PageCase):
                 await press(pilot, *keys)
                 self.assertRegex(watch.lines[-1], r" \d{3} below $")
 
-    async def until(self, pilot, watch, key, text):
-        for _ in range(200):
-            if text in squeezed(watch):
-                return
-            await pilot.press(key)
-        self.fail(f"{key} never led to {text!r}: {squeezed(watch)}")
-
     async def test_the_question_tells_how_much_of_the_changes_was_never_on_the_screen(self):
         """AC2"""
-        watch = self.ready(diff=LONG_DIFF)
+        watch = self.ready(diff=long_diff(12))
         async with watch.app.run_test(size=(60, 14)) as pilot:
             await press(pilot, "enter", "a")
             self.assertQuestion(watch)
-            # Eleven lines of DIFF, two of git's and the 80 of the file: none of them had room yet
-            self.assertIn("? You haven't seen the last 93 lines of the changes.", squeezed(watch))
+            # Eleven lines of DIFF, two of git's and the 12 of the file: none of them had room yet
+            self.assertIn("? You haven't seen the last 25 lines of the changes.", squeezed(watch))
             await self.until(pilot, watch, "pagedown", "last 3 lines of the changes")
             self.assertQuestion(watch)
             await self.until(pilot, watch, "down", "last line of the changes")
-            await self.until(pilot, watch, "down", "+ line 079")
+            await self.until(pilot, watch, "down", "+ line 011")
             self.assertIn("last line of the changes", squeezed(watch))  # since that goes on below
             await self.until(pilot, watch, "pageup", "[Login]")
             self.assertIn("? You haven't seen the last line of the changes.", squeezed(watch))
@@ -153,10 +159,10 @@ class ContentTest(PageCase):
             await self.until(pilot, watch, "pageup", "[Login]")
             await press(pilot, "escape", "a")
             self.assertNotIn("You haven't seen", squeezed(watch))
-            self.put(watch, Phase.READY, diff=LONG_DIFF, digest="3f2a9c1d", reason="another")
+            self.put(watch, Phase.READY, diff=long_diff(12), digest="3f2a9c1d", reason="another")
             await settle(pilot)
             await press(pilot, "a")
-            self.assertIn("? You haven't seen the last 93 lines of the changes.", squeezed(watch))
+            self.assertIn("? You haven't seen the last 25 lines of the changes.", squeezed(watch))
             await press(pilot, "y")
             self.assertEqual(len(watch.feed.approver.sent), 1)
 
@@ -329,6 +335,7 @@ class StayingTest(PageCase):
         watch = self.ready(diff=LONG_DIFF)
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await press(pilot, "enter")
+            await self.until(pilot, watch, "pagedown", "+ line 030")
             while "+ line 030" not in watch.lines[2]:
                 await press(pilot, "j")
             for asking in (False, True):

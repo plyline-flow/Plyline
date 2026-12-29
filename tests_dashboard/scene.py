@@ -19,7 +19,7 @@ from plyline.dashboard.board import build  # noqa: E402
 from plyline.dashboard.claude_source import Agent, Snapshot  # noqa: E402
 from plyline.dashboard.claude_source import State as AgentState  # noqa: E402
 from plyline.dashboard.feed import Look  # noqa: E402
-from plyline.dashboard.screen import Dashboard  # noqa: E402
+from plyline.dashboard.screen import ANSWERS, Dashboard  # noqa: E402
 from plyline.overview import Base, Delivery, Held, Merge, Overview, Task  # noqa: E402
 from plyline.risk import Tests  # noqa: E402
 from plyline.wait_state import CHECKING, ENDED, WAITING, State  # noqa: E402
@@ -182,10 +182,12 @@ def screen_lines(app):
 
 
 async def press(pilot, *keys):
-    """Each key once the person can see what the one before led to"""
+    """Those that answer once the person can see what the keys before led to"""
     for key in keys:
+        if key in ANSWERS:
+            await settle(pilot)
         await pilot.press(key)
-        await settle(pilot)
+    await settle(pilot)
 
 
 async def settle(pilot):
