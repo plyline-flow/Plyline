@@ -6,7 +6,7 @@ screen yet. So behind each page with something new to answer, the terminal is as
 it got there, in the same stream the keys come in: what comes before the reply was pressed before the page showed."""
 
 # A terminal that never replied gets this long to show a page, which leaves what was typed before it time to be read
-SILENCE = 0.3
+SILENCE = 1
 # No one types two keys this fast. Older Windows consoles hand over a pasted text as keys
 HASTE = 0.02
 # Where the cursor is sent before the question, so that each reply tells what it is about. Not in the first line, as a

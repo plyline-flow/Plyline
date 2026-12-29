@@ -15,7 +15,7 @@ class Reviewing:
         self.page: Optional[Page] = None  # what the screen shows
         self.asking = False
         self.read = 0  # how many of its parts, from the first on, were on the screen
-        self._drawn = None  # (the page, the width, its parts), as a long diff takes a while to cut into lines
+        self._drawn = None  # (what is asked for, the width, its parts), as a long diff takes a while to cut into lines
 
     def follow(self, branch, at) -> bool:
         """Shows what is known by now about the branch, or nothing for None. Returns whether that is something new"""
@@ -55,7 +55,8 @@ class Reviewing:
         """With the free column every page has at its left"""
         if self.page is None:
             return []
-        if self._drawn is None or self._drawn[0] is not self.page or self._drawn[1] != width:
-            self._drawn = self.page, width, [[[(" ", TEXT), *line] for line in part]
-                                             for part in approval_view.parts(self.page, width - 2)]
+        asked = self.page.asked
+        if asked is None or self._drawn is None or self._drawn[:2] != (asked, width):
+            self._drawn = asked, width, [[[(" ", TEXT), *line] for line in part]
+                                         for part in approval_view.parts(self.page, width - 2)]
         return self._drawn[2]

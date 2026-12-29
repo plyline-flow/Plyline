@@ -221,6 +221,16 @@ class OrderTest(AnsweringCase):
     async def test_the_terminal_is_asked_only_once_it_got_all_of_the_page(self):
         await self.asks_in_time()
 
+    async def test_a_terminal_that_goes_back_to_the_shell_is_not_asked(self):
+        watch = self.ready()
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, "enter", "q")
+        with mock.patch.object(watch.app, "write") as write:
+            watch.app.answering.expect("another page")
+            watch.app.canvas.unsent.clear()
+            watch.app.post_display_hook()  # which Textual calls while it closes as well
+            self.assertEqual(write.mock_calls, [])
+
     async def test_it_is_so_while_lines_move(self):
         with mock.patch.object(Motion, "goes_on", return_value=True), \
                 mock.patch.object(Motion, "frame", lambda motion, now: {5: [(f"{time.monotonic()}", GOLD)]}):

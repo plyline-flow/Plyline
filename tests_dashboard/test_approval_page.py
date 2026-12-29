@@ -7,6 +7,7 @@ from unittest import mock
 from scene import (APPROVE, DIFF, NOW, Page, Phase, Watch, base, checking, ended, held, look, merge, press, request,
                    settle, task)
 from plyline.approval import listing, summary
+from plyline.dashboard import approval_view
 from plyline.dashboard.drawing import BACKGROUND
 from rich.cells import cell_len
 from test_drawing import contrast
@@ -144,6 +145,8 @@ class ContentTest(PageCase):
             await self.until(pilot, watch, "pagedown", "last 3 lines of the changes")
             self.assertQuestion(watch)
             await self.until(pilot, watch, "down", "last line of the changes")
+            await self.until(pilot, watch, "down", "+ line 079")
+            self.assertIn("last line of the changes", squeezed(watch))  # since that goes on below
             await self.until(pilot, watch, "pageup", "[Login]")
             self.assertIn("? You haven't seen the last line of the changes.", squeezed(watch))
             await self.until(pilot, watch, "pagedown", "for feat/login? y approve")
@@ -254,6 +257,28 @@ class KeysTest(PageCase):
                         await pilot.pause()
                     self.assertFalse(watch.app.is_running)
                     self.assertEqual(closing.call_args.kwargs["message"].plain, f"feat/login: {said}")
+
+    async def test_the_same_content_is_cut_into_lines_only_once(self):
+        """A large one takes seconds, in which nobody would see that the key did anything"""
+        watch = self.ready()
+        with mock.patch.object(approval_view, "parts", wraps=approval_view.parts) as cut:
+            async with watch.app.run_test(size=(100, 30)) as pilot:
+                await press(pilot, "enter")
+                self.assertEqual(cut.call_count, 1)
+                await press(pilot, "a", "y")
+                self.assertIn("Recording your approval", watch.text)
+                for phase, said in ((Phase.READY, "Not approved: no"), (Phase.APPROVED, "Approved 3f2a9c1d")):
+                    self.put(watch, phase, said)
+                    await settle(pilot)
+                    self.assertIn(said, watch.text)
+                    self.assertIn("+     @unittest.skip", watch.text)
+                self.assertEqual(cut.call_count, 1)
+                self.put(watch, Phase.READY, diff=DIFF.replace("slow", "slower"))
+                await settle(pilot)
+                self.assertIn("slower", watch.text)
+                self.put(watch, Phase.STOPPED, "no task is registered")
+                await settle(pilot)
+                self.assertIn("Can't be approved now", watch.text)
 
     async def test_how_it_went_shows_wherever_the_page_is_scrolled_to(self):
         """AC5, AC7"""
