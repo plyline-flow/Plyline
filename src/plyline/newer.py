@@ -2,7 +2,7 @@
 conflicts or its check fails. All of it comes from the commits, so no agent has to leave a note for another."""
 from typing import List, NamedTuple
 
-from . import risk
+from .changes import changed_files
 from .deliver import WITHOUT_WAIT, fields, wait_merge
 from .git import Git, GitError
 
@@ -35,10 +35,10 @@ def describe(git: Git, commit):
 def newer_merges(git: Git, base_sha, head, conflicts=()):
     """Newest first. A task that merged the base into its branch has those merges already, so they aren't listed"""
     commits = git.out("rev-list", "--first-parent", base_sha, f"^{head}").split()
-    changed = {commit: set(risk.changed_files(git, f"{commit}^1", commit, EVERYTHING)) for commit in commits}
+    changed = {commit: set(changed_files(git, f"{commit}^1", commit, EVERYTHING)) for commit in commits}
     files = set(conflicts)
     if not any(files & paths for paths in changed.values()):
-        files = set(risk.changed_files(git, git.out("merge-base", base_sha, head), head, EVERYTHING))
+        files = set(changed_files(git, git.out("merge-base", base_sha, head), head, EVERYTHING))
     return [Newer(describe(git, commit), sorted(files & changed[commit])) for commit in commits]
 
 
