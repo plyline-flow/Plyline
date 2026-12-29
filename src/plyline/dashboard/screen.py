@@ -20,17 +20,17 @@ from .answering import HASTE, SILENCE, Answering
 from .board import TASK, EventKind, Stage, TaskRow
 from .board_view import Choice
 from .drawing import BACKGROUND, DIM, TEXT, bold, encodable, fill
+from .effects import Places
 from .feed import Feed, Look
+from .motion import EVERY, Motion, arrows
 from .news import Fresh, News
 from .reviewing import Reviewing
-from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer
+from .top_view import MIN_HEIGHT, MIN_WIDTH, Setting, footer, with_motion
 from .verbatim import plain
 from .words import agent_key, listed, unseen
 
 # How often to look for news, and how often to draw the passing time
 LOOK_EVERY, DRAW_EVERY = 0.25, 1
-# How long the light stays on what just came up, and how often to draw while it does
-LIGHT, LIGHT_EVERY = 2, 1 / 12
 TOP = 0, 0, 1
 ANSWERS = "a", "y"  # the keys that count only when what they answer was on the screen
 SCROLL_KEYS = [("Up/Down", "scroll"), ("Esc", "back"), ("q", "quit")]
@@ -50,12 +50,20 @@ class Canvas(Widget, can_focus=True):
         self.app.draw()
 
     def show(self, lines):
-        strips = [Strip([Segment(encodable(text, self.encoding), Style.parse(style)) for text, style in line if text],
-                        self.size.width) for line in lines]
-        changed = [Region(0, y, self.size.width, 1) for y, strip in enumerate(strips)
-                   if y >= len(self.strips) or self.strips[y] != strip]
-        self.strips = strips
-        self.unsent = {y for y in self.unsent if y < len(strips)} | {region.y for region in changed}
+        self.unsent = {y for y in self.unsent if y < len(lines)}
+        self.strips = [*self.strips[:len(lines)], *[None] * (len(lines) - len(self.strips))]
+        self.change(dict(enumerate(lines)))
+
+    def change(self, lines):
+        """Shows these lines, by their number, and leaves the others"""
+        changed = []
+        for y, line in lines.items():
+            strip = Strip([Segment(encodable(text, self.encoding), Style.parse(style)) for text, style in line if text],
+                          self.size.width)
+            if self.strips[y] != strip:
+                self.strips[y] = strip
+                self.unsent.add(y)
+                changed.append(Region(0, y, self.size.width, 1))
         if changed:
             self.refresh(*changed)
 
@@ -76,7 +84,7 @@ class Dashboard(App):
     # Textual's own only tells about another key
     BINDINGS = [Binding(keys, action, priority=True) for keys, action in (
         ("up,k", "move(-1)"), ("down,j", "move(1)"), ("pageup", "page(-1)"), ("pagedown", "page(1)"),
-        ("enter", "open"), ("escape", "leave"), ("d", "all_done"), ("e", "all_events"),
+        ("enter", "open"), ("escape", "leave"), ("d", "all_done"), ("e", "all_events"), ("m", "motion"),
         ("a", "ask"), ("y", "confirm"), ("n", "decline"), ("q,ctrl+c", "quit"))]
 
     def __init__(self, feed: Feed, repo, clock=time.time, encoding="utf-8"):
@@ -100,8 +108,9 @@ class Dashboard(App):
         self.confirming = None  # the timer of a y that may turn out to begin a pasted text
         self.leaving = None  # the branches whose approval has to be through before it closes
         self.news = News()
-        self.lit = {}  # {key: when it showed} of what the light is still on
-        self.lighting = None  # the timer that draws it
+        self.motion = Motion(not self.no_color, encoding)
+        self.places = Places()  # where something may move on the page as last drawn
+        self.lighting = None  # the timer that draws what moves
         self.encoding = encoding
         self.canvas = None
         self.stopped_by = None  # the number of the signal that ends it
@@ -202,25 +211,24 @@ class Dashboard(App):
                 self.choice.events_top = after.index(first)
 
     def announce(self, fresh: Fresh):
-        """Rings once, however much needs the person now, and begins the light on what came up"""
+        """Rings once, however much needs the person now, and has what came up light up"""
         if fresh.needs:
             self.bell()
-        if self.no_color:
-            return
-        self.lit.update(dict.fromkeys([*fresh.merged, *fresh.needs], self.clock()))
-        if self.lit and self.lighting is None:
-            self.lighting = self.set_interval(LIGHT_EVERY, self.pass_light)
+        self.motion.read(self.shown.board, fresh, self.clock())
 
-    def pass_light(self):
-        self.lit = {key: since for key, since in self.lit.items() if 0 <= self.clock() - since < LIGHT}
-        if not self.lit:
+    def move(self):
+        """Draws only what moves, without putting the page together again"""
+        self.canvas.change(self.motion.frame(self.clock()))
+        self.move_on()
+
+    def move_on(self):
+        """Has frames drawn as long as something moves, and no longer"""
+        goes_on = self.motion.goes_on()
+        if goes_on and self.lighting is None:
+            self.lighting = self.set_interval(EVERY, self.move)
+        elif not goes_on and self.lighting is not None:
             self.lighting.stop()
             self.lighting = None
-        self.draw()
-
-    def lights(self, now):
-        """{key: how far the light got, from 0 to 1}"""
-        return {key: (now - since) / LIGHT for key, since in self.lit.items() if 0 <= now - since < LIGHT}
 
     def settle(self):
         """Makes what shows at this size the person's choice, as they act on what they see"""
@@ -230,7 +238,12 @@ class Dashboard(App):
     def draw(self):
         width, height = self.canvas.size if self.canvas else (0, 0)
         if width and height:
-            self.canvas.show(self.lines(width, height, self.clock()))
+            now = self.clock()
+            lines = self.lines(width, height, now)
+            self.motion.lay(lines, self.places)
+            moved = self.motion.frame(now)
+            self.canvas.show([moved.get(y, line) for y, line in enumerate(lines)])
+            self.move_on()
             # Without the time, which changes a page but not what there is to answer
             self.answering.expect((self.reviewing.page if self.offers else None, self.reviewing.asking, width, height))
             self.ask_terminal()
@@ -263,7 +276,7 @@ class Dashboard(App):
         return lines
 
     def page_lines(self, width, height, now):
-        self.page, self.offers = None, ()
+        self.page, self.offers, self.places = None, (), Places()
         if width < MIN_WIDTH or height < MIN_HEIGHT:
             return top_view.too_small(width, height)
         if self.shown.board is None:
@@ -275,8 +288,8 @@ class Dashboard(App):
             choice, self.chosen_at = self.choice, size
         else:
             choice = replace(self.choice)
-        self.page = board_view.draw(self.shown, self.setting, choice, width, height, now, self.lights(now),
-                                    self.news.combo)
+        self.page = board_view.draw(self.shown, self.setting, choice, width, height, now, self.news.combo)
+        self.places = self.page.places
         self.drawn = choice, size, self.detail_top
         return self.page.lines
 
@@ -285,7 +298,7 @@ class Dashboard(App):
         top = [top_view.header(self.shown, self.setting, width, now, new),
                *top_view.notices(self.shown, self.setting, width, height, now), []]
         page, asking = self.reviewing.page, self.reviewing.asking
-        parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now, self.lights(now),
+        parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now,
                                  self.reviewing.parts(width))
         body = [line for part in parts for line in part]
         places = [(at, line, len(part)) for at, part in enumerate(parts) for line in range(len(part))]
@@ -307,14 +320,19 @@ class Dashboard(App):
         self.reviewing.saw(part + (line == count - 1) - detail_view.ABOUT)
         if asking and self.reviewing.unseen(width) != left:
             return self.detail_lines(width, height, now)
+        stream, color = arrows(body, detail_view.find(self.shown.board, self.detail))
+        self.places = Places(stream=[(len(top) + y - first, at) for y, at in stream if first <= y < first + room],
+                             stream_color=color)
         body = body[first:first + room]
         body += [[]] * (room - len(body))
         beyond = lists.beyond(self.detail_most + room, room, first)
         offered = () if self.leaving else approval_view.keys(page, asking)
         self.offers = tuple(key for key, _ in offered)
+        wide = width - len(beyond) - 1
         # The answers alone, so that nothing else reads like one
-        keys = offered if asking else [*(SCROLL_KEYS[:1] if self.detail_most else ()), *offered, *SCROLL_KEYS[1:]]
-        end = footer(keys, width - len(beyond) - 1) + [(f"{beyond} ", DIM)]
+        keys = offered if asking else with_motion(
+            [*(SCROLL_KEYS[:1] if self.detail_most else ()), *offered, *SCROLL_KEYS[1:]], wide, self.setting)
+        end = footer(keys, wide) + [(f"{beyond} ", DIM)]
         return [fill(line, width) for line in (*top, *body, *below, end)]
 
     async def on_event(self, event):
@@ -409,6 +427,10 @@ class Dashboard(App):
         if self.page and "e" in self.page.offers:
             self.choice.all_events, self.choice.events_top = not self.choice.all_events, 0
             self.draw()
+
+    def action_motion(self):
+        self.motion.toggle()
+        self.draw()
 
     def on_click(self, event: events.Click):
         self.saw()

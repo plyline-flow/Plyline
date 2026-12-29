@@ -1,5 +1,6 @@
 """A key answers only what the person could see when they pressed it, however long the screen took to show it"""
 import asyncio
+import itertools
 import threading
 import time
 import unittest
@@ -12,6 +13,9 @@ from textual.events import CursorPosition, Key, Paste
 
 from plyline.dashboard import approval_view
 from plyline.dashboard.answering import FIRST_COLUMN, HASTE, ROW, SILENCE
+from plyline.dashboard.drawing import BLUE, GOLD, PURPLE
+from plyline.dashboard.motion import Motion
+from plyline.dashboard.screen import Dashboard
 
 
 class AnsweringCase(PageCase):
@@ -22,9 +26,14 @@ class AnsweringCase(PageCase):
         """While the content is cut into lines, for longer than a terminal gets that never replies, this is typed"""
         cut = approval_view.parts
 
+        def type_slowly():
+            for key in typed:
+                watch.app.type(key)
+                time.sleep(HASTE * 2)
+
         def slow(page, width):
             if page.asked:
-                typing = threading.Thread(target=watch.app.type, args=typed)
+                typing = threading.Thread(target=type_slowly)
                 typing.start()
                 typing.join()
                 time.sleep(SILENCE + 0.1)
@@ -123,7 +132,65 @@ class EarlyKeysTest(AnsweringCase):
             self.assertNothingSent(watch)
 
 
+class MovingTest(AnsweringCase):
+    """While lines of the page change with every frame, whatever it is that moves there"""
+
+    def setUp(self):
+        frame, colors = Motion.frame, itertools.cycle((GOLD, BLUE, PURPLE))
+        self.frames = 0
+
+        def moving(motion, now):
+            self.frames += 1
+            color = next(colors)
+            return {**frame(motion, now), **{y: [("moves", color)] for y in (3, 9, 20) if y < len(motion._lines)}}
+
+        for name, given in (("frame", moving), ("goes_on", lambda motion: True)):
+            patched = mock.patch.object(Motion, name, given)
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    async def test_keys_typed_before_the_page_showed_approve_nothing_and_later_ones_do(self):
+        for replies in (True, False):
+            for size in ((60, 24), (100, 30), (160, 40)):
+                watch = self.ready(diff=LONG_DIFF)
+                watch.app.replies = replies
+                async with watch.app.run_test(size=size) as pilot:
+                    with self.subTest(replies=replies, size=size):
+                        with self.stalled(watch, *"yay"):
+                            await press(pilot, "enter")
+                        self.assertNothingSent(watch)
+                        self.assertNoQuestion(watch)
+                        await press(pilot, "a")
+                        self.assertQuestion(watch)
+                        self.assertNotIn("motion", watch.lines[-1])
+                        await press(pilot, "m")
+                        self.assertQuestion(watch)
+                        self.assertNothingSent(watch)
+                        await press(pilot, "y")
+                        self.assertEqual(len(watch.feed.approver.sent), 1)
+
+    async def test_the_terminal_is_asked_about_every_page_within_a_moment(self):
+        watch = self.ready()
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, "enter")
+            for key in ("a", "escape") * 5:
+                before = self.frames
+                await pilot.press(key)
+                deadline = time.monotonic() + 10
+                while watch.app.answering.since is None and time.monotonic() < deadline:
+                    await pilot.pause(0.001)
+                self.assertIsNotNone(watch.app.answering.since)
+                self.assertLess(self.frames - before, 15)
+            before = self.frames
+            await pilot.pause(0.5)
+            self.assertGreater(self.frames, before)
+
+
 class OrderTest(AnsweringCase):
+    def test_no_key_waits_for_another_message_to_come_round(self):
+        """One that did would do its work after those pressed later"""
+        self.assertEqual([binding.key for binding in Dashboard.BINDINGS if not binding.priority], [])
+
     async def queued(self, pilot, *keys):
         """They were typed one after another, and are all there before the first is handled"""
         typed = [Key(key, key) for key in keys]
@@ -152,6 +219,14 @@ class OrderTest(AnsweringCase):
             self.assertIn("Closes once the approval", squeezed(watch))
 
     async def test_the_terminal_is_asked_only_once_it_got_all_of_the_page(self):
+        await self.asks_in_time()
+
+    async def test_it_is_so_while_lines_move(self):
+        with mock.patch.object(Motion, "goes_on", return_value=True), \
+                mock.patch.object(Motion, "frame", lambda motion, now: {5: [(f"{time.monotonic()}", GOLD)]}):
+            await self.asks_in_time()
+
+    async def asks_in_time(self):
         watch = self.ready()
         async with watch.app.run_test(size=(100, 30)) as pilot:
             canvas, got, missing = watch.app.canvas, {}, []

@@ -104,9 +104,9 @@ def on(line: Line, background) -> Line:
     return [(text, style if " on " in style else f"{style} on {background}") for text, style in line]
 
 
-def mix(color, part):
-    """That much of the color in the background"""
-    pairs = [(int(color[at:at + 2], 16), int(BACKGROUND[at:at + 2], 16)) for at in (1, 3, 5)]
+def mix(color, part, under=BACKGROUND):
+    """That much of the color in the one below it"""
+    pairs = [(int(color[at:at + 2], 16), int(under[at:at + 2], 16)) for at in (1, 3, 5)]
     return "#" + "".join(f"{round(front * part + back * (1 - part)):02x}" for front, back in pairs)
 
 
@@ -128,24 +128,6 @@ def append(line: Line, text, style):
         line[-1] = line[-1][0] + text, style
     else:
         line.append((text, style))
-
-
-def sweep(line: Line, part) -> Line:
-    """The line while a light passes over it from left to right; part is how far that got, from 0 to 1"""
-    beam = max(8, length(line) // 6)
-    head = part * (length(line) + beam)
-    done: Line = []
-    at = 0
-    for text, style in line:
-        for piece in pieces(text):
-            behind = head - at
-            if 0 < behind <= beam:
-                lit = f"bold {BACKGROUND} on {GOLD if behind <= beam / 2 else ORANGE}"
-            else:
-                lit = style
-            append(done, piece, lit)
-            at += cell_len(piece)
-    return done
 
 
 def pieces(text) -> List[str]:
@@ -178,9 +160,13 @@ def rule(width) -> Line:
     return [("─" * (width - 4), FRAME)]
 
 
+def takes_unicode(encoding):
+    return encoding.lower().replace("-", "").replace("_", "") in ("utf8", "utf8sig", "cp65001")
+
+
 def encodable(text, encoding):
     """The text as a terminal with this encoding can show it, in as many columns"""
-    if encoding.lower().replace("-", "").replace("_", "") in ("utf8", "utf8sig", "cp65001"):
+    if takes_unicode(encoding):
         return text
     done = []
     for char in text.translate(ASCII_FRAME):

@@ -5,14 +5,18 @@ import time
 import unittest
 
 from scene import APPROVE, screen_lines
-from support import BASE, TESTS, git, write
+from support import BASE, TESTS, LockHolder, git, write
+from test_looks import pieces
 from walking import WalkCase
+
+from plyline.dashboard.drawing import BLUE, SELECTED, mix
+from plyline.dashboard.effects import FLASH
 
 ONE = "    def test_one(self):\n        self.assertEqual(1, 1)\n\n"
 DROP_THREE = TESTS.replace(ONE.replace("one", "three"), "")
 DROP_TWO_AND_THREE = DROP_THREE.replace(ONE.replace("one", "two"), "")
 APPROVED = "refs/plyline/approved/lost"
-READY = r"a approve   Esc back   q quit"
+READY = r"a approve   Esc back   m motion   q quit"
 WHY = "the feature it tests is gone"
 
 
@@ -78,6 +82,23 @@ class ApprovingTest(ApprovingCase):
         merge = self.last_merge()
         self.assertRegex(merge, r"(?m)^approved: \w{8} \(1 test lost\) by \S+$")
         self.assertNotIn("relayed", merge)
+
+    async def test_the_row_lights_up_blue_once_the_approval_took_effect(self):
+        """AC23, with the lock held so that the task stays queued, and a clock that keeps the light at its brightest"""
+        worktree = self.asks()
+        self.wait_for(worktree, "--for-approval")
+        now = time.time()
+        app = self.open(clock=lambda: now)
+        with LockHolder(self.store):
+            async with app.run_test(size=(100, 50)) as pilot:
+                await self.opens(pilot)
+                await self.answers(pilot, "y")
+                await self.sees(pilot, "Recording your approval|queued")
+                await pilot.press("escape")
+                text = await self.sees(pilot, r"queued +\[Drop a test\]")
+                [at] = [y for y, line in enumerate(text.splitlines()) if re.search(r"queued +\[Drop a test\]", line)]
+                behind = [background for _, _, _, _, background in pieces(app, at)]
+                self.assertIn(mix(BLUE, FLASH, SELECTED), behind)
 
     async def test_without_a_wait_it_says_to_run_one_and_that_merges(self):
         """AC4 and AC6"""

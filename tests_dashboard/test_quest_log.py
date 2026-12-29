@@ -53,7 +53,7 @@ class Still:
 
 class QuestTest(unittest.IsolatedAsyncioTestCase):
     async def seen(self, size=(100, 30), keys=(), encoding="utf-8", **given):
-        watch = Watch(look(**given), encoding=encoding)
+        watch = Watch(look(**given), at_rest=True, encoding=encoding)
         async with watch.app.run_test(size=size) as pilot:
             await pilot.pause()
             await press(pilot, *keys)

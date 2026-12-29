@@ -53,9 +53,9 @@ class WalkCase(unittest.IsolatedAsyncioTestCase, PlylineTest):
         (self.agents / f"agent-{name}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records),
                                                          encoding="utf-8")
 
-    def open(self):
+    def open(self, **options):
         loaded = settings.load(Git(self.main))
-        return Screened(Feed(BackgroundGit(self.main, loaded.remote), loaded), "shop")
+        return Screened(Feed(BackgroundGit(self.main, loaded.remote), loaded), "shop", **options)
 
     async def sees(self, pilot, *patterns):
         """Waits until the screen shows them all, and returns its lines"""

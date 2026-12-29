@@ -9,16 +9,14 @@ from typing import List, NamedTuple, Optional, Tuple
 from ..wait_status import duration
 from .board import ANSWER_AGENT, READ_AND_APPROVE, Attention, Board, Stage, Step, TaskRow
 from .claude_source import Agent
-from .drawing import (BACKGROUND, DIM, GOLD, SELECTED, TEXT, Line, bold, cell, cut, fill, frame, length, mix, on,
-                      paint, rule, sweep, wrap)
+from .drawing import (DIM, GOLD, SELECTED, TEXT, Line, bold, cell, cut, fill, frame, length, mix, on,
+                      paint, rule, wrap)
+from .effects import REACHED, Breath, Places
 from .lists import Row, plain, select, visible
 from .words import (AGENTS, AHEAD, BLOCK_WIDTH, STAGES, agent_key, agent_name, agent_note, agent_time, block, link,
                     name, plural, worker)
 
-# How often a row lights up while the light is on it. More than three times a second can set off a seizure
-FLASHES = 3
-# How much of a stage's color stands behind the steps the task is past, and behind the one it is at
-PAST, REACHED = 0.15, 0.36
+PAST = 0.15  # how much of a stage's color stands behind the steps the task is past
 SIGN_WIDTH = 3
 CELLS_AT = SIGN_WIDTH + BLOCK_WIDTH  # the column of a row where the cells begin
 NOTE_AT = CELLS_AT + 1
@@ -46,14 +44,17 @@ class Form(NamedTuple):
 class Quests:
     """What the box has to show, in lines of this width"""
 
-    def __init__(self, board: Board, width, now, lights, no_color):
-        self.board, self.width, self.now, self.lights, self.no_color = board, width, now, lights, no_color
+    def __init__(self, board: Board, width, now, no_color):
+        self.board, self.width, self.now, self.no_color = board, width, now, no_color
         tasks = {row.key: row for row in board.tasks}
         self.pins = [Pin(item, tasks.get(item.key), item.key if item.key in tasks else None)
                      for item in board.attention]
+        self.fixed = {pin.item.key for pin in self.pins if pin.key is None}  # of rows that can't be selected
+        self.places = Places()  # with the lines of the box as last drawn, from 0 on
         self.spare = 0  # how many more lines the notes may take than one each
         lowest = self.form(False, False)
-        self.keys = [key for key in dict.fromkeys(key for _, key in (*lowest.pins, *lowest.rest)) if key]
+        self.keys = [key for key in dict.fromkeys(key for _, key in (*lowest.pins, *lowest.rest))
+                     if key and key not in self.fixed]
         self.others_count = len(lowest.rest)
         self.least = 2 + len(lowest.pins) + min(1, len(lowest.rest))
 
@@ -91,7 +92,7 @@ class Quests:
                 step = step if tall else "Ask your agent to deliver it"
             else:
                 lines, told = self.approval(pin, tall)
-            rows += [(line, pin.key) for line in lines]
+            rows += [(line, pin.item.key) for line in lines]
             following = pins[at + 1].item.next_step if at + 1 < len(pins) else None
             if not told and following != pin.item.next_step:
                 indent = next(indent for indent in (NOTE_AT, SIGN_WIDTH, 0)
@@ -108,18 +109,12 @@ class Quests:
         note = row.note if row else item.text
         color = STAGES[Stage.APPROVAL]
         if not tall:
-            return [self.flash(self.short("!", Stage.APPROVAL.value, color, link, called, who, note, elapsed),
-                               item.key)], False
+            return [self.short("!", Stage.APPROVAL.value, color, link, called, who, note, elapsed)], False
         whole: Line = [(f" {note}.  ", TEXT), (item.next_step, bold(TEXT))]
         told = length(whole) <= self.width - CELLS_AT
         behind = self.cells(row) if row else None
-        return [self.flash(self.head("!", Stage.APPROVAL.value, color, link, called, who, elapsed), item.key),
+        return [self.head("!", Stage.APPROVAL.value, color, link, called, who, elapsed),
                 *([self.below(whole, behind)] if told else self.note(note, TEXT, behind))], told
-
-    def flash(self, line: Line, key) -> Line:
-        if key not in self.lights or not is_lit(self.lights[key]):
-            return line
-        return [(text, f"bold {BACKGROUND} on {GOLD}") for text, _ in line]
 
     def complete(self, item: Attention, tall) -> List[Line]:
         """A base whose tasks all merged"""
@@ -133,8 +128,6 @@ class Quests:
         whole = [*line, (f"  {more}" if more else "", TEXT)]
         apart = tall and length(whole) > self.width
         head = fill(line if apart else whole, self.width)
-        if item.key in self.lights:
-            head = sweep(head, self.lights[item.key])
         rest = wrap(more, self.width - SIGN_WIDTH) if apart else []
         return [head, *([(" " * SIGN_WIDTH, TEXT), (text, TEXT)] for text in rest)]
 
@@ -266,7 +259,24 @@ class Quests:
         more = [f"+{hidden} more need you" if hidden else "", left_out]
         boxed = frame(self.title(), [*lines, *(line for line, _ in extra)], self.width + 4, lead="Quest log",
                       right="elapsed" if self.keys else "", below=", ".join(filter(None, more)))
-        return list(zip(boxed, [None, *(key for _, key in shown), *[None] * (len(extra) + 1)]))
+        self.places = self.moving([key for _, key in shown], form.tall, len(boxed))
+        return list(zip(boxed, [None, *(None if key in self.fixed else key for _, key in shown),
+                                *[None] * (len(extra) + 1)]))
+
+    def moving(self, keys: List[Optional[str]], tall, size) -> Places:
+        """Where something may move, given the key each line in the box is about"""
+        places = Places(sky=range(1, size - 1))
+        asking = {pin.item.key for pin in self.pins if pin.item.branch is not None}
+        checked = {row.key for row in self.board.tasks if row.stage is Stage.CHECKING}
+        for y, (key, before) in enumerate(zip(keys, [None, *keys]), 1):
+            is_head = bool(key) and key != before
+            if is_head:
+                places.heads[y] = key
+            if is_head and key in asking:
+                places.breaths[y] = Breath.APPROVAL
+            elif key in checked and is_head != tall:
+                places.breaths[y] = Breath.CHECK_CELL if tall else Breath.CHECK_BLOCK
+        return places
 
     def pins_in(self, form: Form, room, choice) -> Tuple[List[Row], int]:
         """(what shows of what needs the person, how many are left out). Without its next step nothing helps them, so
@@ -288,11 +298,6 @@ class Quests:
         if count:
             line += [("   ", TEXT), (f"! {count} need{'s' if count == 1 else ''} you", bold(GOLD))]
         return line
-
-
-def is_lit(part):
-    """Whether a light that goes on and off is on, this far through; it begins and ends with it on"""
-    return int(part * (2 * FLASHES - 1)) % 2 == 0
 
 
 def reached(row: TaskRow) -> Optional[int]:

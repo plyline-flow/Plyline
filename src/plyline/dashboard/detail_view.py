@@ -24,16 +24,16 @@ def find(board: Board, key) -> Optional[Item]:
     return next((agent for agent in board.unmatched if agent_key(agent) == key), None)
 
 
-def draw(board: Board, key, seen, width, now, lights, approval: Sequence[Part] = ()) -> List[Part]:
+def draw(board: Board, key, seen, width, now, approval: Sequence[Part] = ()) -> List[Part]:
     """All of it, however long: the screen scrolls it. approval is what the task asks the person to approve"""
     width -= 2
     item = find(board, key)
     if isinstance(item, TaskRow):
-        parts = task(item, board, seen, width, now, lights)
+        parts = task(item, board, seen, width, now)
     elif isinstance(item, DoneRow):
-        parts = done(item, board, seen, width, now, lights)
+        parts = done(item, board, seen, width, now)
     elif item is not None:
-        parts = agent(item, board, seen, width, now, lights)
+        parts = agent(item, board, seen, width, now)
     else:
         parts = [[[("This isn't listed any more", bold(TEXT))], [],
                   [("The task was dropped or delivered, or the agent ended a while ago.", DIM)]]]
@@ -41,7 +41,7 @@ def draw(board: Board, key, seen, width, now, lights, approval: Sequence[Part] =
     return [*parts[:ABOUT], *approval, *parts[ABOUT:]]
 
 
-def task(row: TaskRow, board: Board, seen, width, now, lights) -> List[Part]:
+def task(row: TaskRow, board: Board, seen, width, now) -> List[Part]:
     color = STAGES[row.stage]
     parts = [title(link(name(row)), TEXT, row.stage.value, color, width),
              about(row.branch, None if row.agent is None else worker(row, board.problem), row.elapsed, width),
@@ -61,10 +61,10 @@ def task(row: TaskRow, board: Board, seen, width, now, lights) -> List[Part]:
     if row.unsure:
         parts.append(fact("Agent", "can't tell whether one still runs", width))
     return [*parts, *agents(row.agents, board.problem, width, now),
-            *history(board, row.key, seen, width, now, lights, name(row))]
+            *history(board, row.key, seen, width, now, name(row))]
 
 
-def done(row: DoneRow, board: Board, seen, width, now, lights) -> List[Part]:
+def done(row: DoneRow, board: Board, seen, width, now) -> List[Part]:
     last = max(row.agents, key=lambda agent: agent.last_active or 0, default=None)
     parts = [title(link(name(row)), MERGED, "done", MERGED, width),
              about(row.branch, last and (last.kind or "agent"), row.elapsed, width)]
@@ -81,10 +81,10 @@ def done(row: DoneRow, board: Board, seen, width, now, lights) -> List[Part]:
     if row.elapsed is not None:
         parts.append(fact("Took", f"~{duration(row.elapsed)} from the first agent on", width))
     return [*parts, *agents(row.agents, board.problem, width, now),
-            *history(board, row.key, seen, width, now, lights, name(row))]
+            *history(board, row.key, seen, width, now, name(row))]
 
 
-def agent(item: Agent, board: Board, seen, width, now, lights) -> List[Part]:
+def agent(item: Agent, board: Board, seen, width, now) -> List[Part]:
     state, color = AGENTS[item.state]
     parts = [title(agent_name(item), TEXT, state, color, width),
              [[("An agent that belongs to no task in progress", DIM)], []]]
@@ -94,7 +94,7 @@ def agent(item: Agent, board: Board, seen, width, now, lights) -> List[Part]:
     parts.append(fact("Last", agent_note(item, now) or "nothing yet", width))
     if item.started is not None:
         parts.append(fact("Started", f"{duration(now - item.started)} ago; worked {agent_time(item, now)}", width))
-    return parts + history(board, agent_key(item), seen, width, now, lights)
+    return parts + history(board, agent_key(item), seen, width, now)
 
 
 def title(text, color, state, state_color, width) -> List[Line]:
@@ -181,11 +181,11 @@ def own_events(board: Board, key) -> List[Event]:
     return [event for event in board.events if key in (event.owner, f"agent:{event.agent}")]
 
 
-def history(board: Board, key, seen, width, now, lights, called="") -> List[Part]:
+def history(board: Board, key, seen, width, now, called="") -> List[Part]:
     parts = [[[], heading("Events", width)]]
     items = own_events(board, key)
     if not items:
         return [*parts, [[("None yet", DIM)]]]
     several = len(board.bases) > 1
-    return parts + [[event_line(event, now, event.key not in seen, width, called, several, lights.get(event.key),
-                                own_page=True)] for event in reversed(items)]
+    return parts + [[event_line(event, now, event.key not in seen, width, called, several, own_page=True)]
+                    for event in reversed(items)]

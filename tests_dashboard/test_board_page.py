@@ -155,7 +155,8 @@ class TasksTest(PageTest):
         """AC3"""
         watch = Watch(look([task("feat/b", "Broken"), task("feat/c", "Stuck", changed=ago(3 * HOUR)),
                             task("feat/d", "Ask")],
-                           [ended(2, "check failed", "feat/b"), ended(10, "feat/d loses tests", "feat/d")]))
+                           [ended(2, "check failed", "feat/b"), ended(10, "feat/d loses tests", "feat/d")]),
+                      at_rest=True)
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             colors = {}
@@ -247,6 +248,38 @@ class TasksTest(PageTest):
         at = next(n for n, line in enumerate(lines) if line.startswith("║ >"))
         self.assertIn(f"[{title}]", lines[at])
         self.assertIn("Bash: [bold]ls[/] [@click=quit]", lines[at + 1])
+
+
+class LockTest(PageTest):
+    asks = [f"feat/ask{n}" for n in range(4)]
+    given = dict(tasks=[task("feat/a", "Alpha"), task("feat/b", "Beta", base="next"),
+                        *(task(branch, branch) for branch in asks)],
+                 locks=[held("feat/a"), held("feat/b", name="next")], bases=[base(merge()), base(name="next")],
+                 agents=[agent("a", "feat/a"), agent("b", "feat/b")])
+
+    async def test_a_lock_there_is_no_room_for_is_counted_next_to_the_one_that_shows(self):
+        cut = set()
+        for asking in range(5):
+            waits = [ended(10, "removes 2 tests", branch) for branch in self.asks[:asking]]
+            for keys in ([], ["e"]):
+                for height in (14, 15, 16, 18, 22, 30):
+                    for width in (60, 100):
+                        with self.subTest(asking=asking, keys=keys, size=(width, height)):
+                            lines = await self.seen((width, height), keys, waits=waits, **self.given)
+                            at = next((y for y, line in enumerate(lines) if "Merge lock " in line), None)
+                            if at is None:  # what needs the person took all the room
+                                self.assertGreaterEqual(asking, 3)
+                                continue
+                            boxed = lines[at].startswith("╔")
+                            end = next(y for y, line in enumerate(lines) if y > at and line.startswith("╚")
+                                       ) if boxed else at + 1
+                            shown = lines[at + boxed:end]
+                            known = sum("checking for" in line for line in shown)
+                            self.assertGreaterEqual(known, 1)
+                            self.assertEqual("+1 more" in "".join(shown), known == 1)
+                            if known == 1:
+                                cut.add(boxed)
+        self.assertEqual(cut, {True, False})
 
 
 class DoneTest(PageTest):
@@ -602,6 +635,8 @@ class TerminalTest(PageTest):
 
     async def test_without_colors_the_text_says_the_same(self):
         with_colors = await self.seen(**ten_tasks())
+        # Without colors nothing moves, so there is nothing to turn off
+        with_colors[-1] = with_colors[-1].replace("m motion   ", "").ljust(100)
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
             self.assertEqual(await self.seen(**ten_tasks()), with_colors)
         text = "\n".join(with_colors)
