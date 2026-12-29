@@ -306,7 +306,7 @@ class Dashboard(App):
                *top_view.notices(self.shown, self.setting, width, height, now), []]
         page, asking = self.reviewing.page, self.reviewing.asking
         parts = detail_view.draw(self.shown.board, self.detail, self.choice.seen, width, now,
-                                 self.reviewing.parts(width))
+                                 self.setting.marks, self.reviewing.parts(width))
         body = [line for part in parts for line in part]
         places = [(at, line, len(part)) for at, part in enumerate(parts) for line in range(len(part))]
         left = self.reviewing.unseen(width)

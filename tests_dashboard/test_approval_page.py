@@ -8,7 +8,7 @@ from scene import (APPROVE, DIFF, NOW, Page, Phase, Watch, base, checking, ended
                    settle, task)
 from plyline.approval import listing, summary
 from plyline.dashboard import approval_view
-from plyline.dashboard.drawing import BACKGROUND
+from plyline.dashboard.drawing import BACKGROUND, GOLD, RED, TEXT
 from rich.cells import cell_len
 from test_drawing import contrast
 from test_looks import pieces
@@ -23,6 +23,7 @@ def long_diff(count):
 
 
 LONG_DIFF = long_diff(80)
+PAST, AHEAD = "#7b8794", "#38424c"  # of the steps a task did, and of those it has yet to get to or nobody saw
 QUESTION = r"Approve 1 test lost \(3f2a9c1d\) for feat/login\?"
 
 
@@ -102,6 +103,25 @@ class ContentTest(PageCase):
             for line in DIFF.splitlines():
                 shown = f"{line[0]} {line[1:]}" if line[0] in "+- " and line[:3] not in ("---", "+++") else line
                 self.assertIn(f"\n {shown} ", text)
+
+    async def test_what_is_asked_for_stands_out_in_the_colors_of_the_main_page(self):
+        """AC49"""
+        watch = self.ready(added=(("test_lib.py", "test_four"),))
+        async with watch.app.run_test(size=(100, 40)) as pilot:
+            await press(pilot, "enter")
+
+            def shown(start):
+                """What stands on the line that begins with this"""
+                y = next(y for y, line in enumerate(watch.lines) if line.lstrip(" ═").startswith(start))
+                return pieces(watch.app, y)
+
+            def color(text):
+                return next(color for _, found, color, *_ in shown(text) if text in found)
+
+            self.assertEqual([color("Needs your approval"), color("Changes to the test files")], [GOLD, TEXT])
+            self.assertEqual([color("test_lib.py: test_three"), color("test_lib.py: test_four")], [RED, TEXT])
+            self.assertEqual([(at, found, ink) for at, found, ink, *_ in shown("■") if found == "■"],
+                             [(1, "■", PAST), (3, "■", AHEAD), (5, "■", GOLD), (7, "■", AHEAD), (9, "■", AHEAD)])
 
     async def test_nothing_can_be_approved_before_all_of_it_is_there(self):
         """AC2"""

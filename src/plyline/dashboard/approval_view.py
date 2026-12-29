@@ -28,15 +28,17 @@ def parts(page: Page, width) -> List[Part]:
     if page.phase is Phase.STOPPED:
         return [[[], heading("Can't be approved now", width)], [[(line, GOLD)] for line in wrap(page.said, width)]]
     if page.asked is None:
-        return [[[], heading("Needs your approval", width)],
+        return [[[], heading("Needs your approval", width, color=GOLD)],
                 [[("Reading what there is to approve", DIM)]]]
     asked = page.asked
-    found = [[[], heading("Needs your approval", width, asked.digest)],
+    found = [[[], heading("Needs your approval", width, asked.digest, GOLD)],
              labelled("Allows", f"merging with {summary(asked.tests)}", width, bold(TEXT)),
              labelled("The agent", asked.reason or "gave no reason yet; plyline wait asks it for one", width)]
+    lost = asked.tests.lost()
     for title, items in sections(asked.tests):
+        color = RED if items == lost else TEXT
         found.append([[], *([(line, TEXT)] for line in wrap(plain(title), width))])
-        found += [[[("  ", TEXT), *line] for line in fold(reveal(f"{path}: {name}", TEXT), width - 2)]
+        found += [[[("  ", TEXT), *line] for line in fold(reveal(f"{path}: {name}", color), width - 2)]
                   for path, name in items]
     found.append([[], heading("Changes to the test files", width, asked.head[:7])])
     return found + [diff_line(sign, text, width) for sign, text in diff_lines(asked.diff)]

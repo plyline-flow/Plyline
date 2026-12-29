@@ -194,7 +194,7 @@ class Quests:
 
     def below(self, line: Line, row: Optional[TaskRow] = None) -> Line:
         """A line under the first one, which begins with how far the task is if there is one"""
-        steps = self.steps(row) if row else []
+        steps = squares(row, self.marks) if row else []
         start: Line = [(" " * (SIGN_WIDTH + 1), TEXT), *steps]
         return [*start, (" " * (NAME_AT - length(start)), TEXT), *fill(line, self.width - NAME_AT)]
 
@@ -207,14 +207,6 @@ class Quests:
         if count < len(parts):
             parts = [*parts[:count - 1], cut(" ".join(parts[count - 1:]), width)]
         return [self.below([(part, color)], None if at else row) for at, part in enumerate(parts)]
-
-    def steps(self, row: TaskRow) -> Line:
-        at, line = reached(row), []
-        for n, (_, step) in enumerate(row.steps):
-            mark = ((self.marks.here, STAGES[row.stage]) if n == at else
-                    self.marks.past if step in (Step.DONE, Step.ACTIVE) else self.marks.ahead)
-            line += [(" ", TEXT), mark] if n else [mark]
-        return line
 
     # The box
 
@@ -296,6 +288,16 @@ def reached(row: TaskRow) -> Optional[int]:
     # An agent may still work on a task that failed, which doesn't tell where it failed
     looked_for = Step.FAILED if row.stage is Stage.FAILED else Step.ACTIVE
     return max((at for at, step in enumerate(steps) if step is looked_for), default=None)
+
+
+def squares(row: TaskRow, marks: Marks) -> Line:
+    """A sign for each of its steps"""
+    at, line = reached(row), []
+    for n, (_, step) in enumerate(row.steps):
+        mark = ((marks.here, STAGES[row.stage]) if n == at else
+                marks.past if step in (Step.DONE, Step.ACTIVE) else marks.ahead)
+        line += [(" ", TEXT), mark] if n else [mark]
+    return line
 
 
 def about(key, board: Board, now) -> Line:

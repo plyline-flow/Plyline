@@ -52,7 +52,7 @@ class ResizeTest(unittest.IsolatedAsyncioTestCase):
                         at, state = [piece[:2] for piece in pieces(watch.app, 2) if piece[-1]][-1]
                         self.assertEqual(at + cell_len(state), size[0] - 1)
                         for line in watch.lines:
-                            if line.startswith(" Events ─"):
+                            if line.startswith(" ═ Events ═"):
                                 self.assertEqual(cell_len(line.rstrip()), size[0] - 1)
 
     async def test_the_pages_before_the_first_read_use_the_whole_width(self):
