@@ -10,9 +10,11 @@ from rich.cells import cell_len, set_cell_size
 
 TEXT, DIM, FRAME = "#eef2f4", "#9aa5ae", "#5f5444"
 GREEN, RED = "#8fdcb4", "#ff7a62"
-# With TEXT for white, what games color items with, from common to legendary: the closer to done, the rarer. Apart from
-# RED for what went wrong
+# With TEXT for white, what games color items with, the common ones first: the closer to its merge, the rarer. Apart
+# from RED for what went wrong
 GRAY, BLUE, PURPLE, ORANGE = "#bcc5cc", "#74b6ff", "#c99bff", "#ffa033"
+# Quiet, as nothing is left to do about what has it
+SILVER = "#aab4bf"
 # Only for what needs the person, so that nothing else draws the eye there
 GOLD = "#ffd100"
 BACKGROUND, SELECTED = "#14181d", "#2b343d"

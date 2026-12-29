@@ -6,8 +6,8 @@ from unittest import mock
 
 from scene import (HOUR, MINUTE, NOW, Watch, ago, agent, base, checking, ended, held, look, merge,
                    opened_on, press, task, waiting)
-from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, FRAME, GOLD, ORANGE, PURPLE, RED, SELECTED, TEXT,
-                                       mix)
+from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, FRAME, GOLD, GREEN, PURPLE, RED, SELECTED,
+                                       SILVER, TEXT, mix)
 from plyline.dashboard.effects import FIREWORKS_LAST, SIGNS, fireworks, flash
 from rich.cells import cell_len
 from test_drawing import contrast, luminance
@@ -81,9 +81,8 @@ class StageTest(MotionTest):
                 self.at(watch, watch.now + 0.5)
                 y = row(watch)
                 self.assertIn(lit_rows(watch), ([], [y]))
-                seen = {background for at, *_, background in pieces(watch.app, y) if 60 < at < 98}
-                self.assertEqual(len(seen), 1)
-                found.append(seen.pop() if is_lit(watch, y) else None)
+                *_, background = [piece for piece in pieces(watch.app, y) if piece[0] < 98][-1]
+                found.append(background if is_lit(watch, y) else None)
         return found
 
     async def test_each_step_ahead_lights_the_row_in_the_color_of_its_stage(self):
@@ -97,7 +96,6 @@ class StageTest(MotionTest):
 
     async def test_going_back_lights_nothing(self):
         self.assertEqual(await self.flashes("checking", "queued", "review", "coding", "idle"), [None] * 4)
-        self.assertEqual(await self.flashes("checking", "failed", "queued"), [None] * 2)
         self.assertEqual(await self.flashes("review", "idle", "review"), [None] * 2)
 
     async def test_an_approval_that_was_given_lights_the_row_in_the_color_of_what_comes_next(self):
@@ -105,9 +103,40 @@ class StageTest(MotionTest):
         self.assertEqual(await self.flashes("approval", "checking"), [mix(PURPLE, 0.425, SELECTED)])
 
     async def test_coming_to_need_an_approval_lights_the_row_in_gold_only(self):
-        for before in ("review", "queued", "checking"):
+        for before, under in (("review", SELECTED), ("queued", SELECTED), ("checking", BACKGROUND)):
             # Half of its two seconds have three quarters left
-            self.assertEqual(await self.flashes(before, "approval"), [mix(GOLD, 0.6375, SELECTED)])
+            self.assertEqual(await self.flashes(before, "approval"), [mix(GOLD, 0.6375, under)])
+
+    async def test_a_check_that_fails_lights_the_row_in_red_and_the_next_one_in_purple(self):
+        """AC45 and AC46, also where nobody saw it wait in between"""
+        red, purple = mix(RED, 0.425), mix(PURPLE, 0.425)
+        self.assertEqual(await self.flashes("checking", "failed", "failed", "checking", "failed", "queued", "checking"),
+                         [red, None, purple, red, None, purple])
+
+    async def test_a_conflict_and_a_timeout_light_the_row_in_red_and_other_ends_do_not(self):
+        """AC46: also where nobody saw the check, and once for each time"""
+        for code, lights in ((2, True), (5, True), (4, True), (11, False), (130, False)):
+            with self.subTest(code=code):
+                watch = Watch(at_stage("queued"))
+                async with watch.app.run_test(size=(100, 30)) as pilot:
+                    await pilot.pause()
+                    for passed, since, new in ((1, 1, True), (9, 1, False), (20, 20, True)):
+                        watch.now = NOW + passed
+                        await watch.show(pilot, look([task()], [ended(code, "it ended", since=NOW + since)]))
+                        self.assertEqual(lit_rows(watch), [row(watch)] if lights and new else [])
+                        self.at(watch, watch.now + 1)
+                        self.assertEqual(lit_rows(watch), [])
+                        self.assertEqual(ink(watch, row(watch), "failed"), RED)
+
+    async def test_what_had_failed_at_the_start_or_could_not_be_read_since_lights_nothing(self):
+        """AC46"""
+        watch = Watch(at_stage("failed"))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            self.assertEqual(lit_rows(watch), [])
+            for given in (look([task("feat/other", "Other")], unread=["feat/login"]), at_stage("failed")):
+                await watch.show(pilot, given)
+                self.assertEqual(lit_rows(watch), [])
 
     async def test_a_clock_that_is_set_back_does_not_light_a_row_again(self):
         for passed in (0.3, 5):
@@ -184,39 +213,25 @@ class BreathTest(MotionTest):
                        ended(2, "check failed: make test", "feat/fail")],
                 locks=[held("feat/check")])
 
-    async def test_the_stage_and_the_step_of_a_running_check_breathe_every_two_seconds(self):
-        for keys, darkest in (("", 0.7), ("jjj", 0.85)):
-            watch = Watch(look(**self.cast))
-            async with watch.app.run_test(size=(160, 40)) as pilot:
-                await press(pilot, *keys)
-                under = SELECTED if keys else BACKGROUND
-                stages, steps = [], []
-                for quarters in range(9):
-                    self.at(watch, NOW + quarters / 4)
-                    y = row(watch, "Check")
-                    stages.append(ink(watch, y, "checking"))
-                    sign, color = step(watch, y + 1, 3)
-                    self.assertEqual(sign, "■")
-                    steps.append(color)
-                for seen, least in ((stages, darkest), (steps, 0.5)):
+    async def test_the_name_of_what_is_being_checked_breathes_every_two_seconds(self):
+        """AC45: also where a branch stands before it"""
+        others = [task(f"feat/t{n}", f"Task {n}") for n in range(12)]
+        for size, more, bases in (((160, 40), [], None), ((60, 14), others, None),
+                                  ((100, 30), [], [base(), base(name="a-rather-long-name")])):
+            for keys, darkest, under in (("", 0.7, BACKGROUND), ("j" * (3 + len(more)), 0.85, SELECTED)):
+                watch = Watch(look(**{**self.cast, "tasks": [*self.cast["tasks"], *more], "bases": bases}))
+                async with watch.app.run_test(size=size) as pilot:
+                    await press(pilot, *keys)
+                    self.assertEqual("[Check]" in watch.selected[0], bool(keys))
+                    seen = []
+                    for quarters in range(9):
+                        self.at(watch, NOW + quarters / 4)
+                        seen.append(ink(watch, row(watch, "Check"), "[Check]"))
                     self.assertEqual((seen[0], seen[4], seen[8]), (seen[8], PURPLE, seen[0]))
-                    self.assertSameColor(seen[0], mix(PURPLE, least, under))
+                    self.assertSameColor(seen[0], mix(PURPLE, darkest, under))
                     levels = [luminance(color) for color in seen]
                     self.assertEqual(levels[:5], sorted(set(levels[:5])))
                     self.assertEqual(levels[4:], sorted(set(levels[4:]), reverse=True))
-
-    async def test_where_the_row_takes_one_line_the_stage_breathes(self):
-        tasks = [*self.cast["tasks"], *(task(f"feat/t{n}", f"Task {n}") for n in range(12))]
-        for size in ((60, 14), (100, 30)):
-            watch = Watch(look(**{**self.cast, "tasks": tasks}))
-            async with watch.app.run_test(size=size) as pilot:
-                await press(pilot, *"jj")
-                seen = []
-                for moment in (0, 1, 2):
-                    self.at(watch, NOW + moment)
-                    seen.append(ink(watch, row(watch, "Check"), "checking"))
-                self.assertEqual((seen[1], seen[2]), (PURPLE, seen[0]))
-                self.assertLess(luminance(seen[0]), luminance(PURPLE))
 
     async def test_an_approval_breathes_every_three_seconds_and_its_name_stays(self):
         for size in SIZES:
@@ -241,7 +256,7 @@ class BreathTest(MotionTest):
 
     async def test_only_these_two_change_and_everything_can_be_read_all_the_time(self):
         for size in SIZES:
-            for keys in ("", "j", "jj"):
+            for keys in ("", "j", "jjj"):
                 watch = Watch(look(**self.cast))
                 async with watch.app.run_test(size=size) as pilot:
                     await press(pilot, *keys)
@@ -398,11 +413,16 @@ class StreamTest(MotionTest):
                 for at, text, _, _, background in pieces(watch.app, y)
                 if background not in (None, BACKGROUND) and text in " ->"]
 
-    async def seen(self, stage, size=(100, 30), keys=("enter",)):
+    async def open(self, pilot, watch):
+        while "[Login]" not in watch.selected[0]:
+            await press(pilot, "j")
+        await press(pilot, "enter")
+
+    async def seen(self, stage, size=(100, 30)):
         """(what is lit over three seconds, the lines)"""
         watch = Watch(at_stage(stage))
         async with watch.app.run_test(size=size) as pilot:
-            await press(pilot, *keys)
+            await self.open(pilot, watch)
             lines, found = watch.lines, []
             for step in range(48):
                 self.at(watch, NOW + step / 16)
@@ -437,7 +457,7 @@ class StreamTest(MotionTest):
     async def test_it_goes_on_where_the_page_is_scrolled(self):
         watch = Watch(at_stage("checking"))
         async with watch.app.run_test(size=(60, 14)) as pilot:
-            await press(pilot, "enter")
+            await self.open(pilot, watch)
             for _ in range(12):
                 await press(pilot, "j")
                 for step in range(20):
@@ -465,7 +485,7 @@ class KeyTest(MotionTest):
                 self.assertEqual(watch.app.canvas.strips[1:], strips)
             # The colors are still there
             self.assertEqual(ink(watch, row(watch, "Ask"), "approval"), GOLD)
-            self.assertEqual(ink(watch, row(watch, "Check"), "checking"), PURPLE)
+            self.assertEqual(ink(watch, row(watch, "Check"), "[Check]"), PURPLE)
             await press(pilot, "m")
             self.assertIsNotNone(watch.app.lighting)
             self.assertEqual(watch.lines[1:], lines[1:])
@@ -488,7 +508,7 @@ class KeyTest(MotionTest):
     async def test_a_tasks_page_lists_the_key_too(self):
         watch = Watch(at_stage("checking"))
         async with watch.app.run_test(size=(100, 30)) as pilot:
-            await press(pilot, "enter")
+            await press(pilot, "j", "enter")
             self.assertIn("m motion", watch.lines[-1])
             self.assertIsNotNone(watch.app.lighting)
             await press(pilot, "m")
@@ -562,14 +582,14 @@ class UseTest(MotionTest):
             lines.assert_not_called()
             self.assertEqual(sorted(region.y for region in refresh.call_args[0]),
                              sorted(watch.app.page.places.breaths))
-            self.assertEqual(len(watch.app.page.places.breaths), 4)
+            self.assertEqual(len(watch.app.page.places.breaths), 3)
 
 
 class ReadableTest(unittest.TestCase):
     def test_a_lit_row_can_be_read_at_every_moment_in_every_color(self):
-        for color in (TEXT, BLUE, PURPLE, ORANGE, GOLD):
+        for color in (TEXT, BLUE, PURPLE, GREEN, RED, GOLD):
             for under in (None, SELECTED):
-                for ink in (TEXT, DIM, GOLD, ORANGE, RED):
+                for ink in (TEXT, DIM, GOLD, SILVER, PURPLE, RED):
                     line = [("║ ", FRAME), ("a", f"{ink} on {under}" if under else ink), (" ║", FRAME)]
                     for hundredths in range(86):
                         _, (_, style), _ = flash(line, color, hundredths / 100)

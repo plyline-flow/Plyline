@@ -34,12 +34,13 @@ class Breath(NamedTuple):
     period: float  # seconds from one breath to the next
     darkest: float  # how much of the color there is at the darkest moment
     darkest_selected: float  # the same on the background of the selected row
+    until: float = SIGN_WIDTH + STATE_WIDTH  # the column from which on that color stands for something else
 
 
-# On a row's first line and on the one with its steps. A word has to stay readable, which takes more of purple than of
-# the brighter gold. A step only has to be seen
+# On a row's first line and on the one with its steps. A word has to stay readable. A step only has to be seen
 NEED_BREATHS = Breath(GOLD, 3, 0.58, 0.75), Breath(GOLD, 3, 0.5, 0.5)
-CHECK_BREATHS = Breath(PURPLE, 2, 0.7, 0.85), Breath(PURPLE, 2, 0.5, 0.5)
+# On the name of a task in Merge, wherever it stands on its line. It takes more of purple than of the brighter gold
+CHECK_BREATH = Breath(PURPLE, 2, 0.7, 0.85, math.inf)
 
 
 @dataclass
@@ -129,7 +130,7 @@ def breathe(line: Line, breath: Breath, now) -> Line:
     for text, style in line[within]:
         is_bold, ink, behind = parts(style)
         # The name after it has the same color where the task needs the person
-        if ink == breath.color and column < SIGN_WIDTH + STATE_WIDTH:
+        if ink == breath.color and column < breath.until:
             darkest = breath.darkest_selected if behind else breath.darkest
             style = styled(is_bold, mix(ink, darkest + (1 - darkest) * level, behind or BACKGROUND), behind)
         done.append((text, style))

@@ -7,7 +7,7 @@ from unittest import mock
 
 from scene import (APPROVE, BASE, HOUR, MINUTE, AgentState, Delivery, Watch, ago, agent, base, checking, ended,
                    held, look, merge, opened_on, press, task, waiting)
-from plyline.dashboard.drawing import BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY, ORANGE, PURPLE, RED, SELECTED, TEXT
+from plyline.dashboard.drawing import BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY, PURPLE, RED, SELECTED, SILVER, TEXT
 from plyline.dashboard.words import CODING, IDLE
 from rich.cells import cell_len
 from textual.geometry import Region
@@ -311,8 +311,8 @@ class WholeNoteTest(QuestTest):
 
 class LookTest(QuestTest):
     async def test_each_stage_is_a_bold_word_in_its_color_with_nothing_behind_it(self):
-        stages = {"approval": GOLD, "failed": RED, "stalled": RED, "checking": PURPLE, "queued": BLUE,
-                  "review": TEXT, "coding": GRAY, "idle": DIM}
+        stages = {"approval": GOLD, "failed": RED, "stalled": RED, "queued": BLUE, "review": TEXT, "coding": GRAY,
+                  "idle": DIM}
         for size in ((60, 40), (100, 30), (100, 20), (150, 44)):
             watch = await self.seen(size, keys=("j",), **cast())
             found, behind = {}, set()
@@ -328,15 +328,15 @@ class LookTest(QuestTest):
 
     async def test_names_are_white_notes_gray_and_only_what_needs_the_person_is_gold(self):
         watch = await self.seen((100, 36), **cast())
-        for name, color in (("Ask", GOLD), ("Fail", TEXT), ("Check", TEXT), ("Queue", TEXT), ("Code", TEXT),
-                            ("Stall", TEXT), ("Search", ORANGE)):
+        for name, color in (("Ask", GOLD), ("Fail", TEXT), ("Check", PURPLE), ("Queue", TEXT), ("Code", TEXT),
+                            ("Stall", TEXT), ("Search", SILVER)):
             self.assertEqual(look_of(watch.app, f"[{name}]"), (color, True), name)
         gold = [text for y in range(36) for _, text, color, _, background in pieces(watch.app, y)
                 if GOLD in (color, background) and text.strip()]
         self.assertEqual([text.strip() for text in gold], ["! 1 needs you", "!", "approval", "[Ask]", "■"])
-        orange = [text for y in range(36) for _, text, color, _, background in pieces(watch.app, y)
-                  if ORANGE in (color, background)]
-        self.assertEqual(orange, ["[Search]"])
+        silver = [text for y in range(36) for _, text, color, _, background in pieces(watch.app, y)
+                  if SILVER in (color, background)]
+        self.assertEqual(silver, ["[Search]"])
 
     async def test_the_smallest_window_leaves_room_for_the_names(self):
         watch = await self.seen((60, 14), tasks=[task(f"feat/t{n}", f"A name {n}") for n in range(9)])
@@ -348,16 +348,16 @@ class LookTest(QuestTest):
         given = dict(tasks=[task(), task("feat/cart", "購物車")], waits=[checking(), waiting()], locks=[held()],
                      bases=[base(merge())])
         watch = await self.seen(**given)
-        for says in (r"checking +\[Login\]", r"║   \[Login\]  checking for 3m   then \[購物車\]",
+        for says in (r"queued +\[購物車\]", r"║   \[Login\]  checking for 3m; 1 task waiting behind it",
                      r"\[Search\]  feat/search", r"\[Search\] merged"):
             self.assertRegex(watch.text, says)
-        for keys, name in ((["enter"], "Login"), (["j", "j", "enter"], "Search")):
+        for keys, name in ((["enter"], "購物車"), (["j", "enter"], "Login"), (["j", "j", "enter"], "Search")):
             watch = await self.seen(keys=keys, **given)
             self.assertIn(f" [{name}] ", watch.lines[2])
 
     async def test_without_colors_the_stages_can_be_read(self):
         """By what the terminal gets, as Textual turns the colors into grays on the way"""
-        stages = ("approval", "failed", "stalled", "checking", "queued", "review", "coding", "idle")
+        stages = ("approval", "failed", "stalled", "queued", "review", "coding", "idle")
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
             watch = Watch(look(**cast()))
             async with watch.app.run_test(size=(100, 36)) as pilot:
@@ -376,14 +376,13 @@ class LookTest(QuestTest):
 class StepsTest(QuestTest):
     """The five signs below a task's stage: coding, review, queued, checking, merged"""
     AT = {"Ask": "past ahead here ahead ahead", "Fail": "past ahead past here ahead",
-          "Check": "past ahead past here ahead", "Queue": "past ahead here ahead ahead",
+          "Queue": "past ahead here ahead ahead",
           "Rev": "past here ahead ahead ahead", "Code": "here ahead ahead ahead ahead",
           "Idle": "ahead ahead ahead ahead ahead", "Stall": "ahead ahead ahead ahead ahead"}
 
     async def test_each_stage_shows_how_far_the_task_is(self):
         watch = await self.seen((100, 36), **cast())
-        stages = {"Ask": GOLD, "Fail": RED, "Check": PURPLE, "Queue": BLUE, "Rev": TEXT, "Code": GRAY, "Idle": DIM,
-                  "Stall": RED}
+        stages = {"Ask": GOLD, "Fail": RED, "Queue": BLUE, "Rev": TEXT, "Code": GRAY, "Idle": DIM, "Stall": RED}
         for name, at in self.AT.items():
             colors = {"past": PAST, "here": stages[name], "ahead": AHEAD}
             self.assertEqual(self.steps(watch, name), [("■", colors[word]) for word in at.split()], name)
@@ -415,7 +414,7 @@ class StepsTest(QuestTest):
                                          "".join(sign[word] for word in at.split()), name)
 
     async def test_a_review_that_was_seen_counts_as_past(self):
-        given = dict(tasks=[task()], waits=[checking()], locks=[held()])
+        given = dict(tasks=[task()], waits=[waiting("feat/login")])
         for state, color in ((AgentState.FINISHED, PAST), (AgentState.STOPPED, AHEAD)):
             watch = await self.seen(**given, agents=[agent("r", state=state, description="Review it")])
             self.assertEqual(self.colors(watch, "Login")[1], color)
@@ -431,7 +430,7 @@ class StepsTest(QuestTest):
                     if reached is None:
                         self.assertEqual(found[2:], [AHEAD] * 3)
 
-    async def test_a_check_says_how_long_it_takes_and_its_step_stays_as_it_is(self):
+    async def test_a_check_says_how_long_it_takes_and_has_no_steps(self):
         for since, typical, says in ((40, 80, "checking for 40s of ~1m"), (300, 80, "checking for 5m of ~1m"),
                                      (40, None, "checking for 40s "), (0, 80, "checking for 0s of ~1m")):
             with self.subTest(since=since, typical=typical):
@@ -439,7 +438,7 @@ class StepsTest(QuestTest):
                                         locks=[held(acquired=ago(since))], typical={BASE: typical} if typical else {})
                 self.assertIn(says, watch.text)
                 self.assertEqual("of ~" in watch.text, typical is not None)
-                self.assertEqual(self.steps(watch, "Login")[3], ("■", PURPLE))
+                self.assertNotIn("■", watch.text)
 
     async def test_wide_characters_next_to_the_steps_do_not_move_the_frame(self):
         for width in (60, 61, 100, 101):
@@ -565,8 +564,8 @@ class EventsBoxTest(QuestTest):
 class TooltipTest(QuestTest):
     async def test_a_tasks_page_begins_with_what_it_is(self):
         stages = [("Ask", "approval", GOLD), ("Fail", "failed", RED), ("Stall", "stalled", RED),
-                  ("Check", "checking", PURPLE), ("Queue", "queued", BLUE), ("Rev", "review", TEXT),
-                  ("Code", "coding", CODING), ("Idle", "idle", IDLE)]
+                  ("Queue", "queued", BLUE), ("Rev", "review", TEXT), ("Code", "coding", CODING),
+                  ("Idle", "idle", IDLE), ("Check", "checking", PURPLE)]
         watch = Watch(look(**cast()))
         async with watch.app.run_test(size=(100, 40)) as pilot:
             await pilot.pause()
@@ -585,7 +584,7 @@ class TooltipTest(QuestTest):
             await press(pilot, "enter")
             self.assertRegex(watch.lines[2], r"^ \[Search\] +done +$")
             self.assertRegex(watch.lines[3], "^ feat/search")
-            self.assertEqual(look_of(watch.app, "[Search]"), (ORANGE, True))
+            self.assertEqual(look_of(watch.app, "[Search]"), (SILVER, True))
 
 
 class CompleteTest(QuestTest):
@@ -607,13 +606,13 @@ class DragTest(QuestTest):
     async def test_dragging_back_and_forth_ends_where_it_began(self):
         watch = Watch(look(**cast()))
         async with watch.app.run_test(size=(100, 36)) as pilot:
-            await press(pilot, *"jjjj")
+            await press(pilot, *"jjj")
             before = watch.lines
             for size in (*SIZES, (80, 24), (120, 40), (160, 40), (220, 55), (100, 36)):
                 await resize(pilot, size)
                 self.assertEqual({cell_len(line) for line in watch.lines}, {size[0]})
                 self.assertIn("[Queue]", watch.selected[0])
-                self.assertRegex(watch.text, r"Merge   Done 1 ═.*\n║   \[Check\]  checking for 3m   then \[Queue\] ")
+                self.assertRegex(watch.text, r"Merge   Done 1 ═.*\n║   \[Check\]  checking for 3m; 1 task waiting")
             self.assertEqual(watch.lines, before)
 
 

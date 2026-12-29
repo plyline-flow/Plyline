@@ -6,11 +6,11 @@ from typing import Dict, List, NamedTuple, Sequence, Tuple
 
 from .board import BASE, TASK, Board, Stage, TaskRow
 from .detail_view import ARROW
-from .drawing import DIM, GOLD, Line, takes_unicode, widens_signs
+from .drawing import DIM, GOLD, GREEN, RED, Line, takes_unicode, widens_signs
 from .effects import ASCII_SIGNS, FIREWORKS_LAST, FLASH, SIGNS, Places, breathe, fireworks, flash, stream
-from .news import Fresh
+from .news import SETBACKS, Fresh
 from .quest_view import reached
-from .words import MERGED, STAGES
+from .words import CHECK, STAGES
 
 # How long a row takes to fade once it lit up. One that needs the person takes longer, so that they notice it
 FADES, NEED_FADES = 1, 2
@@ -36,6 +36,7 @@ class Motion:
         if widens_signs():
             self._signs = self._signs.replace("★", "*")
         self._steps: Dict[str, float] = {}  # {key: the step a task is at}
+        self._rows: Dict[str, TaskRow] = {}  # {key: the task as last seen}
         self._flashes: Dict[str, Flash] = {}
         self._cleared: Dict[str, float] = {}  # {key of a base: when all its tasks were merged}
         self._lines: Sequence[Line] = ()
@@ -49,10 +50,14 @@ class Motion:
     def read(self, board: Board, fresh: Fresh, now):
         """What the last look brought"""
         ahead = self._went_ahead(board)
+        tried, failed = self._came_and_went(board)
         if not self.on:
             return
         self._flashes.update({row.key: Flash(STAGES[row.stage], now, FADES) for row in ahead})
-        self._flashes.update({key: Flash(MERGED, now, FADES) for key in fresh.merged})
+        self._flashes.update({key: Flash(CHECK, now, FADES) for key in tried})
+        self._flashes.update({key: Flash(RED, now, FADES) for key in failed})
+        # Not in the color a merged task keeps, which is too quiet to be noticed
+        self._flashes.update({key: Flash(GREEN, now, FADES) for key in fresh.merged})
         for key in fresh.needs:
             is_base = key.startswith(BASE)
             self._flashes[key] = Flash(GOLD, now, FADES if is_base else NEED_FADES)
@@ -81,6 +86,25 @@ class Motion:
         unread = {f"{TASK}{branch}" for branch in board.unread}
         self._steps.update({key: at for key, at in before.items() if key in unread})
         return ahead
+
+    def _came_and_went(self, board: Board) -> Tuple[List[str], List[str]]:
+        """The keys of the tasks that came to be checked, and of those whose wait failed. One that failed in the check
+        before may come at the step it was at"""
+        before = self._rows
+        self._rows = {row.key: row for row in board.tasks}
+        self._rows.update({key: before[key] for key in (f"{TASK}{branch}" for branch in board.unread)
+                           if key in before})
+        tried, failed = [], []
+        for row in board.tasks:
+            was = before.get(row.key)
+            if was is None:
+                continue
+            if row.stage is Stage.CHECKING and was.stage is not Stage.CHECKING:
+                tried.append(row.key)
+            elif (row.stage is Stage.FAILED and (was.stage, was.since) != (row.stage, row.since)
+                  and (was.stage is Stage.CHECKING or row.failure in SETBACKS)):
+                failed.append(row.key)
+        return tried, failed
 
     def lay(self, lines: Sequence[Line], places: Places):
         """The page at rest, as it is until the next call"""

@@ -199,7 +199,8 @@ class Dashboard(App):
         if self.choice.key not in there:
             if self.drawn:
                 # At another size than it was chosen at, the row that shows as selected may be the one next to it
-                self.choice.key, self.choice.order = self.drawn[0].key, self.drawn[0].order
+                drawn = self.drawn[0]
+                self.choice.key, self.choice.order, self.choice.above = drawn.key, drawn.order, drawn.above
             self.choice.key = keys.get(self.choice.key, self.choice.key)
         if self.detail and self.detail not in there:
             self.detail = keys.get(self.detail, self.detail)

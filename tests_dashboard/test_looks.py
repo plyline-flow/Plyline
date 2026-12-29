@@ -8,14 +8,14 @@ from unittest import mock
 from scene import (HOUR, MINUTE, NOW, AgentState, Watch, ago, agent, base, checking, ended, held, look, merge, press,
                    task, waiting)
 from plyline.dashboard.board import KEEP_EVENTS, merge_events
-from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, SELECTED,
-                                       TEXT, length, mix)
+from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY, GREEN, PURPLE, RED, SELECTED,
+                                       SILVER, TEXT, length, mix)
 from plyline.dashboard.effects import flash
 from rich.cells import cell_len
 from test_drawing import luminance
 
 LATER = NOW + 60
-STEPS = {"code": GRAY, "review": TEXT, "lock": BLUE, "check": PURPLE, "plyline/beta": ORANGE}
+STEPS = {"code": GRAY, "review": TEXT, "lock": BLUE, "check": PURPLE, "plyline/beta": SILVER}
 
 
 def pieces(app, y):
@@ -70,11 +70,11 @@ class ColorTest(unittest.IsolatedAsyncioTestCase):
         watch = Watch(given, at_rest=True)
         async with watch.app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            for stage, color in {"coding": GRAY, "review": TEXT, "queued": BLUE, "checking": PURPLE, "failed": RED,
+            for stage, color in {"coding": GRAY, "review": TEXT, "queued": BLUE, "failed": RED,
                                  "stalled": RED, "approval": GOLD, "idle": DIM}.items():
                 self.assertEqual(look_of(watch.app, stage), (color, True))
             below = next(y for y, line in enumerate(watch.lines) if "Merge   Done 1" in line)
-            for text, color in (("[CHECK]", PURPLE), ("[QUEUE]", BLUE), ("[Search]", ORANGE)):
+            for text, color in (("[CHECK]", PURPLE), ("[Search]", SILVER)):
                 self.assertEqual(look_of(watch.app, text, below), (color, True))
         self.assertLess(luminance(DIM), luminance(GRAY))
 
@@ -154,7 +154,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
         for size in ((100, 30), (160, 40), (180, 50)):
             watch = Watch(look(**self.before))
             async with watch.app.run_test(size=size) as pilot:
-                await pilot.pause()
+                await press(pilot, "j")
                 await watch.show(pilot, look(**self.after))
                 still, seen = watch.lines[1:], []  # the first line tells the time
                 for passed in (0, 0.2, 0.4, 0.6, 0.8, 0.95):
@@ -166,7 +166,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
                     [color] = {background for at, *_, background in pieces(watch.app, done)
                                if 2 <= at < watch.app.page.rows_width - 2}
                     # It was selected before it merged, and still is
-                    self.assertEqual(color, mix(ORANGE, 0.85 * (1 - passed), SELECTED))
+                    self.assertEqual(color, mix(GREEN, 0.85 * (1 - passed), SELECTED))
                     seen.append(luminance(color))
                 self.assertEqual(seen, sorted(seen, reverse=True))
                 for passed in (1, 1.5, 60):
@@ -176,7 +176,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("[新的 title] merged", watch.lines[event])
                 for _ in range(2):
                     self.assertIn(("[新的 title]", DIM, False), [piece[1:4] for piece in pieces(watch.app, event)])
-                    self.assertEqual(look_of(watch.app, "[新的 title]", done), (ORANGE, True))
+                    self.assertEqual(look_of(watch.app, "[新的 title]", done), (SILVER, True))
                     await press(pilot, "j", "k")
 
     async def test_only_what_is_new_lights_up(self):
@@ -350,7 +350,7 @@ class FlashTest(unittest.TestCase):
         for text in ("全文搜尋與站內信 abc", "👩‍👩‍👧 家庭帳號", "e\u0301" * 12, "❤\ufe0f a", ""):
             line = [("║ ", FRAME), ("> ", TEXT), (text, DIM), (" " * 9, TEXT), (" ║", FRAME)]
             for tenths in range(11):
-                made = flash(line, ORANGE, tenths / 10)
+                made = flash(line, GREEN, tenths / 10)
                 self.assertEqual("".join(piece for piece, _ in made), "".join(piece for piece, _ in line))
                 self.assertEqual(length(made), length(line))
 

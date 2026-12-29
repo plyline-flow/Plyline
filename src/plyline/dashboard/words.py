@@ -5,10 +5,10 @@ from typing import NamedTuple, Tuple
 from ..wait_status import Failure, duration
 from .board import Board, Event, EventKind, Stage, Step, TaskRow
 from .claude_source import Agent, State
-from .drawing import (BACKGROUND, BLUE, DIM, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, TEXT, Line, bold, cell, cut,
+from .drawing import (BACKGROUND, BLUE, DIM, GOLD, GRAY, GREEN, PURPLE, RED, SILVER, TEXT, Line, bold, cell, cut,
                       fill, length, takes_unicode, widens_signs)
 
-CODE, REVIEW, LOCK, CHECK, MERGED = STEPS = GRAY, TEXT, BLUE, PURPLE, ORANGE  # in the order of a row's steps
+CODE, REVIEW, LOCK, CHECK, MERGED = STEPS = GRAY, TEXT, BLUE, PURPLE, SILVER  # in the order of a row's steps
 STAGES = {Stage.APPROVAL: GOLD, Stage.FAILED: RED, Stage.STALLED: RED, Stage.CHECKING: CHECK, Stage.QUEUED: LOCK,
           Stage.REVIEW: REVIEW, Stage.CODING: CODE, Stage.IDLE: DIM}
 # The blocks behind these two are darker than their colors, so that they don't stand out like the others

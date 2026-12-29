@@ -108,66 +108,175 @@ class NeedsYouTest(PageTest):
                                     f"{APPROVE}")
 
 
-class LockTest(PageTest):
-    async def test_the_lock_shows_who_has_it_for_how_long_and_who_waits(self):
-        """AC2"""
-        text = "\n".join(await self.seen(tasks=[task(), task("feat/cart", "購物車")], waits=[checking(), waiting()],
-                                         locks=[held()]))
-        self.assertRegex(text, r"╔═ Merge   Done 0 ═+╗\n║   \[Login\]  checking for 3m   then \[購物車\] +║\n╚")
-        self.assertRegex(text, r"checking +\[Login\]")
-        self.assertRegex(text, r"queued +\[購物車\]")
+def boxes(lines):
+    """(the lines about tasks in progress, the lines of Merge), each with its title and without what comes after"""
+    end = next((y for y, line in enumerate(lines) if "Combat log " in line), len(lines))
+    at = next(y for y, line in enumerate(lines) if y > 1 and re.search(r"^(╔═)? ?>?Merge |^ Done ", line))
+    return lines[1:at], lines[at:end]
+
+
+class CheckingTest(PageTest):
+    """The task that is being checked stands in Merge, and only there"""
+    given = dict(tasks=[task(), task("feat/cart", "購物車"), task("feat/n", "Next")],
+                 waits=[checking(), waiting(), ended(2, "check failed: make test", "feat/n")], locks=[held()],
+                 bases=[base(merge())])
+
+    async def test_it_leaves_the_tasks_in_progress_and_their_count(self):
+        """AC44"""
+        for size in ((100, 30), (60, 14), (180, 50)):
+            lines = [line[:120] for line in await self.seen(size, **self.given)]
+            tasks, merges = boxes(lines)
+            self.assertIn("In progress 2 ", tasks[0])
+            self.assertNotIn("[Login]", "\n".join(tasks))
+            self.assertEqual(sum("[Login]" in line for line in merges), 1)
+            for name in ("[購物車]", "[Next]"):
+                self.assertEqual(sum(name in line for line in tasks), 1)
+                self.assertNotIn(name, "\n".join(merges))
+
+    async def test_its_line_says_for_how_long_and_how_many_wait(self):
+        """AC45"""
+        lines = await self.seen(**self.given, typical={BASE: 240})
+        _, merges = boxes(lines)
+        self.assertRegex(merges[1], r"^║   \[Login\]  checking for 3m of ~4m; 1 task waiting behind it +║$")
+        self.assertRegex(merges[2], r"^║   \[Search\] ")
+        self.assertNotIn("■", "".join(merges))
+        lines = await self.seen(tasks=[task()], waits=[checking()], locks=[held()])
+        self.assertRegex("\n".join(lines), r"╔═ Merge   Done 0 ═+╗\n║ > \[Login\]  checking for 3m +║\n╚")
+
+    async def test_the_name_gives_way_to_what_goes_on(self):
+        title = "Rename getUser() to fetchUser()"
+        given = {**self.given, "tasks": [task(title=title), *self.given["tasks"][1:]]}
+        self.assertIn(f"║   [{title}]  checking for 3m; 1 task waiting behind it", "\n".join(await self.seen(**given)))
+        self.assertRegex("\n".join(await self.seen((60, 14), **given)),
+                         r"║   \[Rename\S* ?\S*\.\.\.\]  checking for 3m; 1 task waiting")
+
+    async def test_with_nothing_else_the_first_box_says_so(self):
+        text = "\n".join(await self.seen(tasks=[task()], waits=[checking()], locks=[held()]))
+        self.assertIn("In progress 0 ", text)
+        self.assertRegex(text, r"║ No other tasks in progress +║")
+        self.assertNotIn("plyline start", text)
+        self.assertNotIn("No other tasks", "\n".join(await self.seen(**self.given)))
+
+    async def test_who_waits_or_has_a_lock_nobody_checks_with_stays_among_the_tasks(self):
+        """AC44"""
+        given = dict(tasks=[task(), task("feat/cart", "Cart")], bases=[base(merge())])
+        for waits, locks in (([waiting("feat/login"), waiting(since=ago(MINUTE))], []),
+                             ([ended(10, "removes 2 tests", since=ago(MINUTE)), waiting()], [held()]),
+                             ([ended(2, "check failed", since=ago(MINUTE)), waiting()], [held()])):
+            tasks, merges = boxes(await self.seen(**given, waits=waits, locks=locks))
+            for name in ("[Login]", "[Cart]"):
+                self.assertEqual(sum(name in line for line in tasks), 1)
+            self.assertRegex(merges[1], r"^║   \[Search\] ")
 
     async def test_with_several_bases_each_line_says_which_it_is_about(self):
         given = dict(tasks=[task(), task("feat/n", "Next", base="next")], bases=[base(merge()), base(name="next")])
         lines = await self.seen(**given, locks=[held()])
         self.assertTrue(any(line.startswith(f"║   {BASE}  [Login]  checking for 3m ") for line in lines))
-        # Nobody has the other one or waits for it
+        # Nobody has the other one
         self.assertFalse(any(line.startswith("║   next") for line in lines))
         lines = await self.seen(**given, locks=[held("feat/n", name="next"), held()])
+        self.assertTrue(any(line.startswith(f"║ > {BASE}  [Login]  checking for 3m ") for line in lines))
         self.assertTrue(any(line.startswith("║   next          [Next]  checking for 3m ") for line in lines))
-        self.assertTrue(any(line.startswith(f"║   {BASE}  [Login]  checking for 3m ") for line in lines))
+        self.assertIn("No other tasks in progress", "\n".join(lines))
 
-    async def test_a_free_lock_shows_only_who_comes_next(self):
-        tasks = [task(), task("feat/cart", "Cart")]
-        watch = Watch(look(tasks, [waiting("feat/login"), waiting(since=ago(MINUTE))], bases=[base(merge())]))
+    async def test_keys_and_clicks_select_and_open_it(self):
+        """AC45"""
+        watch = Watch(look(**self.given))
         async with watch.app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause()
-            at = next(y for y, line in enumerate(watch.lines) if "Merge   Done 1" in line)
-            self.assertRegex(watch.lines[at + 1], r"^║   \[Login\]  next   then \[Cart\] +║$")
-            self.assertRegex(watch.lines[at + 2], r"^║   \[Search\] ")
-            await watch.show(pilot, look(tasks, bases=[base(merge())]))
-            self.assertRegex(watch.lines[at + 1], r"^║   \[Search\] ")
-            await watch.show(pilot, look(tasks))
-            self.assertRegex(watch.lines[at], "^ Done 0  nothing to deliver to main")
-
-    async def test_the_lines_about_a_lock_cannot_be_selected(self):
-        watch = Watch(look([task()], [checking()], locks=[held()], bases=[base(merge())]))
-        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, "j", "j")
+            self.assertRegex(watch.selected[0], r"^║ > \[Login\]  checking for 3m")
             await press(pilot, "j")
             self.assertIn("[Search]", watch.selected[0])
-            await press(pilot, "k")
-            self.assertIn("[Login]", watch.selected[0])
-            at = next(y for y, line in enumerate(watch.lines) if line.startswith("║   [Login]"))
-            await pilot.click(offset=(8, at))
+            await press(pilot, "k", "enter")
+            self.assertRegex(watch.lines[2], r"^ \[Login\] +checking +$")
+            await press(pilot, "escape", "k")
+            self.assertIn("[購物車]", watch.selected[0])
+            at = next(y for y, line in enumerate(watch.lines) if "[Login]" in line)
+            await pilot.click(offset=(50, at))
             await pilot.pause()
-            self.assertRegex(watch.selected[0], r"checking +\[Login\]")
+            self.assertIn("[Login]", watch.selected[0])
+            await pilot.click(offset=(50, at))
+            await pilot.pause()
+            self.assertIn("Esc back", watch.lines[-1])
 
-    async def test_the_whole_name_shows_where_there_is_room_and_who_comes_next_always(self):
-        title = "Rename getUser() to fetchUser()"
-        given = dict(tasks=[task(title=title), task("feat/cart", "Add a profile page")],
-                     waits=[checking(), waiting()], locks=[held()])
-        text = "\n".join(await self.seen(**given))
-        self.assertIn(f"║   [{title}]  checking for 3m   then [Add a profile page]", text)
-        self.assertRegex("\n".join(await self.seen((60, 14), **given)),
-                         r"║   \[Rename\S* ?\S*\.\.\.\]  checking for 3m   then \[Add a ")
+    async def test_the_selection_goes_along_through_every_stage(self):
+        """AC45 and AC46: queued, checked, failed, fixed, checked again and merged"""
+        others = [task("feat/a", "Alpha"), task("feat/b", "Beta")]
+        busy, old = dict(tasks=[*others, task()]), merge()
+        steps = [(dict(**busy, waits=[waiting("feat/login")]), 0, r"queued +\[Login\]"),
+                 (dict(**busy, waits=[checking()], locks=[held()]), 1, r"> \[Login\]  checking for 3m"),
+                 (dict(**busy, waits=[ended(2, "check failed: make test")]), 0, r"failed +\[Login\]"),
+                 (dict(**busy, agents=[agent()]), 0, r"coding +\[Login\]"),
+                 (dict(**busy, waits=[waiting("feat/login")]), 0, r"queued +\[Login\]"),
+                 (dict(**busy, waits=[checking()], locks=[held()]), 1, r"> \[Login\]  checking for 3m"),
+                 (dict(tasks=others, bases=[base(merge("feat/login", "m2", ago(MINUTE), "Login"), old)]), 1,
+                  r"> \[Login\]  feat/login .*~1m ago")]
+        for size in ((100, 30), (60, 20)):
+            watch = Watch(look(**{"bases": [base(old)], **steps[0][0]}))
+            async with watch.app.run_test(size=size) as pilot:
+                await pilot.pause()
+                while "[Login]" not in watch.selected[0]:
+                    await press(pilot, "j")
+                for given, box, says in steps:
+                    with self.subTest(size=size, says=says):
+                        await watch.show(pilot, look(**{"bases": [base(old)], **given}))
+                        self.assertEqual(len(watch.selected), 1)
+                        self.assertRegex(watch.selected[0], says)
+                        self.assertIn(watch.selected[0], boxes(watch.lines)[box])
+                        # The line that repeats the selected row in a low window has its branch, not its name
+                        self.assertEqual(sum("[Login]" in line for part in boxes(watch.lines) for line in part), 1)
 
-    async def test_a_holder_that_may_be_gone_or_cannot_be_read_is_explained(self):
-        text = "\n".join(await self.seen(tasks=[task()], locks=[held(renewed=ago(HOUR))]))
-        self.assertIn("may be gone: it stopped renewing the lock", text)
+    async def test_a_dropped_one_leaves_the_row_next_to_it_selected_in_the_same_box(self):
+        watch = Watch(look(**self.given))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, "j", "j")
+            self.assertIn("[Login]", watch.selected[0])
+            await watch.show(pilot, look(**{**self.given, "tasks": self.given["tasks"][1:], "locks": []}))
+            self.assertIn("[Search]", watch.selected[0])
+
+
+class LockTest(PageTest):
+    """What is wrong with a lock still shows in Merge"""
+
+    async def test_a_holder_that_may_be_gone_is_told_first(self):
+        """AC47"""
+        for size in ((100, 30), (60, 14)):
+            _, merges = boxes(await self.seen(size, tasks=[task(), task("feat/cart", "Cart")], waits=[waiting()],
+                                              locks=[held(renewed=ago(HOUR))]))
+            self.assertRegex(merges[1], r"^║   \[Login\]  may be gone: it stopped renewing")
+        self.assertIn("may be gone: it stopped renewing the lock; checking for 3m; 1 task waiting behind it", "\n".join(
+            await self.seen(tasks=[task(), task("feat/cart", "Cart")], waits=[waiting()],
+                            locks=[held(renewed=ago(HOUR))])))
+
+    async def test_a_lock_of_a_task_that_stands_among_the_others_may_be_left_behind(self):
+        """AC44 and AC47: the task shows once, and that its lock is stuck shows too"""
+        killed = checking(since=ago(2 * MINUTE))._replace(running=False)
+        tasks, merges = boxes(await self.seen(tasks=[task()], waits=[killed], locks=[held(renewed=ago(HOUR))]))
+        self.assertTrue(any(re.search(r"failed +\[Login\]", line) for line in tasks))
+        self.assertIn("The task that has the lock may be gone: it stopped renewing the lock", merges[1])
+        self.assertNotIn("[Login]", "\n".join(merges))
+
+    async def test_a_holder_nobody_can_read_is_told(self):
+        """AC47"""
         for size in ((100, 30), (60, 14)):
             text = "\n".join(await self.seen(size, tasks=[task(f"feat/t{n}") for n in range(20)],
                                              locks=[held(None, None, None)]))
             self.assertIn("taken, but can't read by whom", text)
+
+    async def test_a_holder_without_a_record_here_shows_by_its_branch(self):
+        """AC47"""
+        given = dict(tasks=[task("feat/cart", "Cart")], waits=[waiting()], locks=[held("feat/far")])
+        tasks, merges = boxes(await self.seen(**given))
+        self.assertRegex(merges[1], r"^║   \[feat/far\]  checking for 3m; 1 task waiting behind it +║$")
+        self.assertIn("In progress 1 ", tasks[0])
+        tasks, merges = boxes(await self.seen(**given, unread=["feat/far"]))
+        self.assertRegex(merges[1], r"^║   \[feat/far\]  checking for 3m; .*; can't read this task yet +║$")
+        self.assertIn("In progress 1 ", tasks[0])
+        self.assertNotIn("feat/far]", "\n".join(tasks))
+        watch = Watch(look(**given))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, "j")
+            self.assertIn("[Cart]", watch.selected[0])
 
 
 class TasksTest(PageTest):
@@ -291,34 +400,57 @@ class TasksTest(PageTest):
         self.assertIn("Bash: [bold]ls[/] [@click=quit]", lines[at + 1])
 
 
-class LockRoomTest(PageTest):
-    asks = [f"feat/ask{n}" for n in range(4)]
-    given = dict(tasks=[task("feat/a", "Alpha"), task("feat/b", "Beta", base="next"),
-                        *(task(branch, branch) for branch in asks)],
-                 locks=[held("feat/a"), held("feat/b", name="next")], bases=[base(merge()), base(name="next")],
-                 agents=[agent("a", "feat/a"), agent("b", "feat/b")])
+class RoomTest(PageTest):
+    asks = [f"feat/ask{n}" for n in range(12)]
 
-    async def test_a_lock_there_is_no_room_for_is_counted_next_to_the_one_that_shows(self):
-        cut = set()
-        for asking in range(5):
-            waits = [ended(10, "removes 2 tests", branch) for branch in self.asks[:asking]]
-            for keys in ([], ["e"]):
-                for height in (14, 15, 16, 18, 22, 30):
-                    for width in (60, 100):
-                        with self.subTest(asking=asking, keys=keys, size=(width, height)):
-                            lines = await self.seen((width, height), keys, waits=waits, **self.given)
-                            below = next(y for y, line in enumerate(lines) if line.startswith("╚"))
-                            at = next((y for y, line in enumerate(lines) if y > below and "checking for" in line),
-                                      None)
-                            if at is None:  # what needs the person took all the room
-                                self.assertGreaterEqual(asking, 3)
-                                continue
-                            known = sum("checking for" in line for line in lines[at:])
-                            left_out = re.search(r"\+1 more(?! +d shows)", "\n".join(lines[at:at + 2]))
-                            self.assertEqual(bool(left_out), known == 1)
-                            if known == 1:
-                                cut.add(lines[at - 1].startswith("╔"))
-        self.assertEqual(cut, {True, False})
+    def given(self, asking, others=0):
+        branches = [*self.asks[:asking], *(f"feat/t{n}" for n in range(others))]
+        return dict(tasks=[task("feat/a", "Alpha"), task("feat/b", "Beta", base="next"),
+                           *(task(branch, branch) for branch in branches)],
+                    waits=[ended(10, "removes 2 tests", branch) for branch in self.asks[:asking]],
+                    locks=[held("feat/a"), held("feat/b", name="next")], bases=[base(merge()), base(name="next")],
+                    agents=[agent("a", "feat/a"), agent("b", "feat/b")])
+
+    async def test_a_check_there_is_no_room_for_is_counted_next_to_the_one_that_shows(self):
+        framed = set()
+        for asking, others in ((0, 0), (0, 9), (1, 3), (4, 0), (4, 5), (6, 1), (12, 0)):
+            for keys in ([], ["e"], ["d"]):
+                for size in ((60, 14), (100, 15), (60, 16), (100, 18), (60, 22), (100, 30)):
+                    with self.subTest(asking=asking, others=others, keys=keys, size=size):
+                        lines = await self.seen(size, keys, **self.given(asking, others))
+                        self.assertSound(lines, size)
+                        _, merges = boxes(lines)
+                        known = sum("checking for" in line for line in merges)
+                        self.assertGreaterEqual(known, 1)
+                        left_out = re.search(r"\+1 more(?! +d shows)", "\n".join(merges))
+                        self.assertEqual(bool(left_out), known == 1)
+                        framed.add(merges[0].startswith("╔"))
+                        # What needs the person goes first, and what doesn't fit is counted
+                        shown = sum(bool(re.search(r"approval +\[", line)) for line in lines)
+                        more = re.search(r"\+(\d+) more need you", "\n".join(lines))
+                        self.assertEqual(shown + (int(more[1]) if more else 0), asking)
+        self.assertEqual(framed, {True, False})
+
+    async def test_the_other_tasks_make_room_for_the_check_and_the_done_ones_for_them(self):
+        lines = await self.seen((60, 14), **self.given(0, 9))
+        tasks, merges = boxes(lines)
+        self.assertGreaterEqual(sum("checking for" in line for line in merges), 1)
+        self.assertGreaterEqual(sum("idle" in line for line in tasks), 3)
+        self.assertNotIn("[Search]", "\n".join(merges))
+
+    async def test_each_check_can_be_selected_where_only_one_fits(self):
+        for size in ((60, 14), (100, 15)):
+            for asking in (0, 4, 12):
+                watch = Watch(look(**self.given(asking)))
+                async with watch.app.run_test(size=size) as pilot:
+                    await press(pilot, *["j"] * asking)
+                    for name in ("Alpha", "Beta"):
+                        [line] = [line for line in watch.lines if "checking for" in line and line[1:3] != "  "
+                                  and ">" in line[:3]]
+                        self.assertIn(f"[{name}]", line)
+                        await press(pilot, "j")
+                    await press(pilot, *["k"] * (asking + 2), *["j"] * asking, "enter")
+                    self.assertRegex(watch.lines[2], r"^ \[(Alpha|Beta)\] +checking")
 
 
 class DoneTest(PageTest):
@@ -445,7 +577,7 @@ class SizeTest(PageTest):
                 lines = await self.seen(size, **ten_tasks())
                 self.assertSound(lines, size)
                 text = "\n".join(lines)
-                for shown in ("! 1 needs you", APPROVE, "[文章 schema]  checking for 3m", "In progress 10",
+                for shown in ("! 1 needs you", APPROVE, "[文章 schema]  checking for 3m", "In progress 9",
                               "Done 5", "q quit", *(title[:6] for title in TITLES)):
                     self.assertIn(shown, text)
                 self.assertTrue(any(line.startswith("║ >") for line in lines))
@@ -670,7 +802,7 @@ class TerminalTest(PageTest):
             await pilot.pause()
             self.assertTrue(watch.text.isascii())
             self.assertEqual({len(line) for line in watch.lines}, {100})
-            self.assertTrue(watch.lines[1].startswith("+= Quest log   In progress 10   ! 1 needs you ==="))
+            self.assertTrue(watch.lines[1].startswith("+= Quest log   In progress 9   ! 1 needs you ==="))
 
     async def test_without_colors_the_text_says_the_same(self):
         with_colors = await self.seen(**ten_tasks())

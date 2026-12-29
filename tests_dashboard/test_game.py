@@ -9,6 +9,7 @@ from scene import (APPROVE, BASE, HOUR, MINUTE, NOW, Delivery, Watch, ago, agent
                    merge, press, task)
 from plyline.dashboard.board import KEEP_EVENTS, merge_events
 from plyline.dashboard.drawing import GOLD, TEXT, mix
+from plyline.overview import Approval
 from rich.cells import cell_len
 from test_drawing import contrast, luminance
 from test_looks import is_lit, lit_rows, look_of, pieces
@@ -72,6 +73,24 @@ class ApprovalTest(GameTest):
             self.assertEqual(self.rings(), 0)
             await watch.show(pilot, look([task()], [asking(since=NOW + 3)]))
             self.assertEqual(self.rings(), 1)
+
+    async def test_one_approval_rings_once_and_is_one_event_until_other_changes_ask(self):
+        """AC47: the agent's wait ends, it waits again for the approval, and later changes its tests once more"""
+        stays = asking(since=NOW + 5)._replace(phase="approval", code=None, running=True)
+        approved = task()._replace(approval=Approval("p1", NOW + 10))
+        steps = [(task(), asking(since=NOW + 1), 1, 1), (task(), stays, 0, 1), (approved, stays, 0, 1),
+                 (approved, asking(since=NOW + 20), 1, 2),
+                 (approved, stays._replace(since=NOW + 25, refused="p1"), 0, 2)]
+        watch, events = Watch(look([task()])), ()
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            for one, wait, rings, listed in steps:
+                watch.now += 5
+                new = look([one], [wait], now=watch.now)
+                events = merge_events(events, new.board.events)
+                await watch.show(pilot, replace(new, board=replace(new.board, events=events)))
+                self.assertEqual(self.rings(), rings)
+                self.assertEqual(watch.text.count("[Login] needs your approval"), listed)
 
     async def test_several_at_once_ring_once_and_a_later_one_rings_again(self):
         tasks = [task(f"feat/t{n}", f"Task {n}") for n in range(3)]

@@ -63,12 +63,12 @@ class WalkTest(WalkCase):
         app = self.open()
         async with app.run_test(size=(100, 30)) as pilot:
             waits = [self.wait_for(tree) for tree in trees.values()]
-            text = await self.sees(pilot, r"║   \[(First|Second)\]  checking for \S+   then \[(First|Second)\]",
-                                   r"checking +\[(First|Second)\]", r"queued +\[(First|Second)\]")
-            holder = next(line for line in text.splitlines() if re.match(r"║   \[.*checking for", line)).split()[1]
+            text = await self.sees(pilot, r"║ [> ] \[(First|Second)\]  checking for \S+; 1 task waiting behind it",
+                                   "In progress 1 ", r"queued +\[(First|Second)\]")
+            holder = re.search(r"\[(First|Second)\]  checking for", text)[1]
             listed = self.plyline(self.main, "list").out
             entry = next(line for line in listed.splitlines() if "[merging]" in line)
-            self.assertIn(f"feat/{holder.strip('[]').lower()}", entry)
+            self.assertIn(f"feat/{holder.lower()}", entry)
 
             (self.tmp / "go").write_text("")
             for wait in waits:
