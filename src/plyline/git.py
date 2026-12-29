@@ -4,6 +4,7 @@ import functools
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 from .errors import Stop
@@ -14,6 +15,14 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 OLDEST = (2, 31)
 # Seconds a git that is told to stop gets for removing its lock files, before it is killed
 END_LIMIT = 5
+# Any git that changes a setting puts a new config file in the old one's place, and on Windows no other git can read it
+# in that moment
+CONFIG_TRIES = 5
+CONFIG_PAUSE = 0.02
+UNREAD_CONFIG = r"warning: unable to access '.*': .*\n"
+# In git's own words, which Git for Windows, the only one this happens to, doesn't translate
+ENDED_BY_CONFIG = re.compile(f"(?:{UNREAD_CONFIG})*"
+                             r"fatal: unknown error occurred while reading the configuration files\n?")
 
 
 class GitError(Exception):
@@ -48,6 +57,18 @@ def _end(process):
         process.kill()
 
 
+def _missed_config(args, result):
+    """Whether git couldn't read a config file and did nothing, so that it can run again"""
+    if args[0] == "config" and any(arg.startswith("--get") for arg in args):
+        # This one goes on without the file, as though the settings in it weren't there
+        return bool(re.search(UNREAD_CONFIG, result.stderr))
+    # It runs other gits, and when one of those ends like this the branch can be there already
+    if args[:2] == ("worktree", "add"):
+        return False
+    # A git that had begun, such as a push whose pack-objects ended like this, says more than that
+    return result.returncode == 128 and not result.stdout and bool(ENDED_BY_CONFIG.fullmatch(result.stderr))
+
+
 class Git:
     def __init__(self, cwd, remote="origin", options=(), inherited=()):
         self.cwd = str(cwd)
@@ -56,6 +77,17 @@ class Git:
         self.inherited = inherited  # file descriptors that each git, and whatever it starts, keeps open
 
     def run(self, *args, check=True, env=None, keep_cr=False):
+        result = self._run_once(args, env, keep_cr)
+        for _ in range(CONFIG_TRIES - 1):
+            if not _missed_config(args, result):
+                break
+            time.sleep(CONFIG_PAUSE)
+            result = self._run_once(args, env, keep_cr)
+        if check and result.returncode:
+            raise GitError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
+        return result
+
+    def _run_once(self, args, env, keep_cr):
         with subprocess.Popen(["git", *self.options, *args], cwd=self.cwd, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, env={**os.environ, **env} if env else None,
                               pass_fds=self.inherited) as process:
@@ -65,10 +97,7 @@ class Git:
                 # subprocess.run would kill git here, and a killed git leaves its lock files behind
                 _end(process)
                 raise
-        result = subprocess.CompletedProcess(process.args, process.returncode, as_text(out, keep_cr), as_text(err))
-        if check and result.returncode:
-            raise GitError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
-        return result
+        return subprocess.CompletedProcess(process.args, process.returncode, as_text(out, keep_cr), as_text(err))
 
     def out(self, *args):
         return self.run(*args).stdout.strip()

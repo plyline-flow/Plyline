@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tracemalloc
 import unicodedata
 from pathlib import Path
@@ -21,6 +22,7 @@ DROP_THREE = TESTS.replace("    def test_three(self):\n        self.assertEqual(
 DROP_TWO_AND_THREE = DROP_THREE.replace("    def test_two(self):\n        self.assertEqual(1, 1)\n\n", "")
 # A program git could show changes with, which shows none
 SILENT = "true #"
+PNG = b"\x89PNG\r\n\x1a\n"
 # Not a line end to git, but one to Python
 HIDDEN_SKIP = "    x = 1\r    @unittest.skip('flaky')\n    def test_"
 
@@ -221,8 +223,9 @@ class SameReviewTest(PlylineTest):
 
     def commit_tree(self, files, parent="HEAD"):
         """A commit of files whose names this machine's file system may not take or may not tell apart"""
-        blobs = {text: subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.main, input=text.encode(),
-                                      capture_output=True, check=True).stdout.strip() for text in set(files.values())}
+        contents = {text: text if isinstance(text, bytes) else text.encode() for text in files.values()}
+        blobs = {text: subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.main, input=content,
+                                      capture_output=True, check=True).stdout.strip() for text, content in contents.items()}
         entries = b"".join(b"100644 " + blobs[text] + b"\t" + name.encode() + b"\0" for name, text in files.items())
         index = {"GIT_INDEX_FILE": str(self.tmp / f"index-{len(list(self.tmp.iterdir()))}")}
         # Git on Windows leaves out names that a file there can't have, which a repo from another system can hold
@@ -586,3 +589,154 @@ class SameReviewTest(PlylineTest):
         objects.mkdir()
         with mock.patch.dict(os.environ, {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(elsewhere)}):
             self.assertEqual(self.review(old, new).record, {})
+
+    def test_lines_that_look_like_a_diff_hide_nothing_after_them(self):
+        lines = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-- a/x\n++ b/x\n"
+        names = ("before.txt", "test_lib.py", "tests/z.txt")
+        # Removed and added, ahead of what counts in the same hunk and in a later one
+        old, new = self.changed(
+            {**dict.fromkeys(names, "same\n"), "test_lib.py": f'"""\n{lines}"""\n{TESTS}'},
+            {"test_lib.py": f'"""\n+{lines}{lines}"""\n' + DROP_THREE.replace(
+                "    def test_two", "    @unittest.skip('later')\n    def test_two")})
+        found = self.review(old, new)
+        self.assertEqual(found.tests.lost(), [("test_lib.py", "test_three")])
+        self.assertEqual(found.tests.markers, [("test_lib.py", "@unittest.skip('later')")])
+        old, new = self.changed({"test_lib.py": f"{lines}{TESTS}", "tests/z.txt": f"{lines}a\n"},
+                                {"test_lib.py": f"{lines}{lines}", "tests/z.txt": "b\n"})
+        found = self.review(old, new)
+        self.assertEqual([name for _, name in found.tests.lost()], ["test_one", "test_two", "test_three"])
+        self.assertEqual(found.record["tests/z.txt"], "tests/z.txt (test lines removed: 7)")
+        self.assertEqual(sorted(found.record), ["test_lib.py", "tests/z.txt"])
+        other = commit_bytes(self.main, {"test_lib.py": f"{lines}{lines}# more\n"}, "more after them")
+        self.assertNotEqual(self.review(old, other).approval_digest, found.approval_digest)
+
+    def test_a_digest_covers_the_folder_that_replaces_a_file_whatever_its_name_holds(self):
+        for name in ("test_a\\b.txt", "test_a\\[b]*?.txt", "test_a b.txt"):
+            old = self.commit_tree({name: "a\n", "test_axb.txt": "a\n"})
+            digests = {self.review(old, self.commit_tree({f"{name}/x/y": text, "test_axb.txt": "a\n"}, old)).reason_digest
+                       for text in ("1\n", "2\n")}
+            with self.subTest(name):
+                self.assertEqual(len(digests), 2)
+                self.assertNotIn(None, digests)
+
+    def test_code_the_repo_hides_is_found_in_a_clone_that_leaves_objects_out(self):
+        name = "tests/deep/a.min.js"
+        old, new = self.changed(
+            {".gitattributes": "*.min.js binary\n", "tests/.gitattributes": "*.txt text\n", name: b"a('caf\xe9')\n"},
+            {".gitattributes": "*.min.js binary\n*.png binary\n", "tests/.gitattributes": None, name: b"b('caf\xe8')\n"})
+        plain = self.review(old, new)
+        self.assertNotIn(name, plain.record)
+        git(self.main, "config", "uploadpack.allowFilter", "true")
+        git(self.main, "config", "uploadpack.allowAnySHA1InWant", "true")
+        for left_out in ("blob:none", "tree:0"):
+            for reader in (Git, BackgroundGit):
+                with self.subTest(left_out, reader=reader.__name__):
+                    clone = self.tmp / f"{left_out[:4]}-{reader.__name__}"
+                    git(self.tmp, "clone", "-q", f"--filter={left_out}", self.main.as_uri(), str(clone))
+                    there = reader(clone)
+                    self.assertEqual(risk.review(there, old, new, settings.load(there).risk_paths, ()), plain)
+
+    def test_a_review_needs_no_temporary_file_unless_it_reads_attributes(self):
+        image, script = "tests/a.png", "tests/a.min.js"
+        old, new = self.changed({image: b"\0a", ".github/a.png": b"\0a"}, {image: b"\0b", ".github/a.png": b"\0b"})
+        plain = self.review(old, new)
+        hidden = self.changed({".gitattributes": "*.js -diff\n", script: b"a('caf\xe9')\n"},
+                              {script: b"b('caf\xe8')\n"})
+        with mock.patch.object(tempfile, "tempdir", str(self.tmp / "no such folder")):
+            self.assertEqual(self.review(old, new), plain)
+            with self.assertRaisesRegex(GitError, "temporary folder"):
+                self.review(*hidden)
+
+    def test_what_a_person_reads_has_one_line_for_each_picture(self):
+        for name, start in (("a.png", PNG), ("A.PNG", PNG), ("a.jpg", b"\xff\xd8\xff\xe0"),
+                            ("a.Jpeg", b"\xff\xd8\xff\xe1"), ("a.gif", b"GIF87a"), ("b.gif", b"GIF89a"), ("a.webp", b"RIFF\n\0\0\0WEBP")):
+            name = f"tests/{name}"
+            before, after = start + b"\0before\n" * 9, start + b"\0after\n" * 9
+            kept = self.changed({name: before, "n": name}, {name: after})
+            ids = [f"{len(text)} bytes ({git(self.main, 'rev-parse', f'{commit}:{name}')[:7]})"
+                   for text, commit in zip((before, after), kept)]
+            removed = commit_bytes(self.main, {name: None}, "remove it")
+            for (old, new), sides in ((kept, ids), ((kept[1], removed), [ids[1], "no file"]),
+                                      ((removed, kept[0]), ["no file", ids[0]])):
+                for reader in (Git, BackgroundGit):
+                    with self.subTest(name, sides=sides, reader=reader.__name__):
+                        self.assertEqual(risk.test_diff(reader(self.main / "web"), old, new),
+                                         f"Binary file {name}: {sides[0]} before, {sides[1]} after\n")
+
+    def commit_modes(self, files, parent="HEAD"):
+        """A commit of files given as (mode, content), or a submodule's commit as its content"""
+        git(self.main, "read-tree", "--empty")
+        for name, (mode, content) in files.items():
+            if mode != "160000":
+                content = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.main, input=content,
+                                         capture_output=True, check=True).stdout.decode().strip()
+            git(self.main, "update-index", "--add", "--cacheinfo", f"{mode},{content},{name}")
+        return git(self.main, "commit-tree", git(self.main, "write-tree"), "-m", "files", "-p", parent)
+
+    def test_what_a_person_reads_shows_whole_all_that_is_not_a_picture_before_and_after(self):
+        name, script = "tests/a.png", b"#!/bin/sh\n# \0\nexit 0\n"
+        picture, other = PNG + b"\0before\n", PNG + b"\0after\n"
+        for case, before, after, lines in (
+                ("a new shell script", None, {"tests/run.sh": ("100644", script)}, ["+# \0", "+exit 0"]),
+                ("new code that is not UTF-8", None, {"tests/setup.js": ("100644", b"// \0\xff\nprocess.exit(0)\n")},
+                 ["+process.exit(0)"]),
+                ("code in UTF-16", {"tests/a.cs": ("100644", "x\n[Test]\ny\n".encode("utf-16"))},
+                 {"tests/a.cs": ("100644", "x\ny\n".encode("utf-16"))}, ["-\0" + "\0".join("[Test]") + "\0"]),
+                ("a picture's start in code", None, {"tests/a.js": ("100644", b"GIF89a=1;//\0\nprocess.exit(0)\n")},
+                 ["+process.exit(0)"]),
+                ("a script that says it is a picture", None, {name: ("100644", script)}, ["+exit 0"]),
+                ("another kind of picture", None, {name: ("100644", b"GIF89a\0\nexit 0\n")}, ["+exit 0"]),
+                ("a picture that becomes a script", {name: ("100644", picture)}, {name: ("100644", script)}, ["+exit 0"]),
+                ("a script that becomes a picture", {name: ("100644", script)}, {name: ("100644", picture)}, ["-exit 0"]),
+                ("a picture that can run", {name: ("100644", picture)}, {name: ("100755", other)},
+                 ["old mode 100644", "new mode 100755", "+\0after"]),
+                ("a new picture that can run", None, {name: ("100755", picture)}, ["new file mode 100755", "+\0before"]),
+                ("a picture that could run", {name: ("100755", picture)}, {name: ("100644", other)},
+                 ["old mode 100755", "-\0before"]),
+                ("a sound that says it is a picture", None, {"tests/a.webp": ("100644", b"RIFF\1\1\1\1WAVE\0\na\n")}, ["+a"]),
+                ("only the mode", {name: ("100644", picture)}, {name: ("100755", picture)}, ["new mode 100755"]),
+                ("a link", {name: ("100644", picture)}, {name: ("120000", b"../lib.py")},
+                 ["new file mode 120000", "+../lib.py"]),
+                ("a submodule", {name: ("100644", picture)}, {name: ("160000", "1" * 40)},
+                 ["new file mode 160000", f"+Subproject commit {'1' * 40}"]),
+                ("a font", {"tests/a.woff": ("100644", b"wOFF\0\na\n")}, {"tests/a.woff": ("100644", b"wOFF\0\nb\n")},
+                 ["-a", "+b"]),
+                ("a video named as code", {"tests/a.ts": ("100644", b"G\0\xff\na\n")},
+                 {"tests/a.ts": ("100644", b"G\0\xff\nb\n")}, ["-a", "+b"])):
+            old = self.commit_modes(before or {})
+            new = self.commit_modes(after, old)
+            shown = risk.test_diff(Git(self.main), old, new)
+            with self.subTest(case):
+                for line in lines:
+                    self.assertIn(f"\n{line}\n", shown)
+                self.assertNotIn("Binary file", shown)
+
+    def test_a_hidden_test_file_that_becomes_a_link_with_the_same_content_needs_a_reason(self):
+        for name in ("tests/a.txt", "test_a.py"):
+            hide = {".gitattributes": ("100644", f"{name} -diff\n".encode())}
+            (self.main / ".gitattributes").write_bytes(hide[".gitattributes"][1])
+            old = self.commit_modes({**hide, name: ("100644", b"other.py")})
+            new = self.commit_modes({**hide, name: ("120000", b"other.py")}, old)
+            with self.subTest(name):
+                self.assertEqual(self.review(old, new).record, {name: f"{name} (test lines removed: 1)"})
+
+    def test_what_a_person_reads_is_what_git_shows_of_files_that_are_not_data(self):
+        names = ["test_a\\b.py", "test_axb.py", "tests/a b.txt", "tests/caf\u00e9.txt", "tests/cafe\u0301.txt", "tests/lf\n.txt",
+                 "tests/x.py"]
+        old = self.commit_tree({**dict.fromkeys(names, "a\r\nb\rdiff --git a/x b/x\n"), "tests/n": "\0"})
+        new = self.commit_tree({**dict.fromkeys(names[:-1], "a\r\nc\n"), "tests/x.py/y": "c", "tests/n": "\0"}, old)
+        there = Git(self.main)
+        self.assertEqual(risk.test_diff(there, old, new), changes.show_diff(there, old, new, risk.TEST_FILES, "--text"))
+        with mock.patch.object(changes, "MOST_NAMES", 1):
+            self.assertEqual(risk.test_diff(there, old, new),
+                             changes.show_diff(there, old, new, risk.TEST_FILES, "--text"))
+
+    def test_a_picture_adds_only_its_own_line_whatever_its_name(self):
+        for name, shown_as in (("tests/a\n+x\u202e.png", ascii("tests/a\n+x\u202e.png")), ("+ok/tests/a.png",) * 2,
+                               ("tests/caf\u00e9.png",) * 2):
+            old = self.commit_tree({name: PNG + b"\0a"})
+            new = self.commit_tree({name: PNG + b"\0b"}, old)
+            with self.subTest(ascii(name)):
+                shown = risk.test_diff(Git(self.main), old, new)
+                self.assertEqual(shown.count("\n"), 1)
+                self.assertTrue(shown.startswith(f"Binary file {shown_as}: "), shown)

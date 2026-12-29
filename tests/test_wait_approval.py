@@ -179,7 +179,7 @@ class ForApprovalTest(ForApprovalCase):
         worktree, wait, digest = self.staying()
         later = write(worktree, B, "more work")
         self.push(worktree)
-        self.until(lambda: self.states()["fewer"].head == later, "the wait never saw the new commit")
+        self.until_state("fewer", lambda state: state.head == later, "the wait never saw the new commit")
         self.assertAsks()
         self.approved(worktree, digest)
         self.ended(wait, 0, f"fewer merged into {BASE}")
@@ -228,8 +228,8 @@ class ForApprovalTest(ForApprovalCase):
         reason, approval = self.reason_for(worktree, later)
         given = Git(worktree).note(f"approved {digest}")
         self.move(worktree, later, reason, given)
-        self.until(lambda: self.states()["fewer"].refused == given, "the wait never turned the approval down")
-        state = self.states()["fewer"]
+        state = self.until_state("fewer", lambda state: state.refused == given,
+                                 "the wait never turned the approval down")
         self.assertEqual((state.phase, state.since, state.head), (wait_state.APPROVAL, began, later))
         self.assertIs(self.on_dashboard("fewer").stage, Stage.APPROVAL)
         self.assertIsNone(wait.poll())
@@ -268,8 +268,8 @@ class ForApprovalTest(ForApprovalCase):
             self.move(worktree, later, self.reason_for(worktree, later)[0], self.sha("refs/plyline/approved/fewer"))
             self.until_phase("fewer", wait_state.APPROVAL)
             self.move(worktree, first, self.reason_for(worktree, first)[0], None)
-            self.until(lambda: self.states()["fewer"].head == first, "the wait never saw the branch go back")
-            state = self.states()["fewer"]
+            state = self.until_state("fewer", lambda state: state.head == first,
+                                     "the wait never saw the branch go back")
             self.assertEqual((state.phase, state.refused), (wait_state.APPROVAL, None))
         self.assertStillStays(wait)
         self.approved(worktree, digest)
@@ -367,7 +367,7 @@ class InterruptedTest(ForApprovalCase):
         how()
         wait.wait(timeout=LONG)
         # Windows lets a dead process's locks go a moment later
-        self.until(lambda: not self.states()["fewer"].running, "the wait still counts as running")
+        self.until_state("fewer", lambda state: not state.running, "the wait still counts as running")
 
     def assertNeedsAnotherWait(self, worktree, digest):
         self.approved(worktree, digest)
