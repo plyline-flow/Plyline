@@ -115,7 +115,8 @@ class ApproverTest(ApproverCase):
 
     def test_a_commit_since_the_page_was_read_stops_it_and_shows_the_new_content(self):
         page = self.ready()
-        for files, says in (({"test_lib.py": DROP_TWO_AND_THREE}, "test_two"), ({"lib.py": "def f(): return 1  #\n"}, "")):
+        for files, says in (({"test_lib.py": DROP_TWO_AND_THREE}, "test_two"),
+                            ({"lib.py": "def f(): return 1  #\n"}, "")):
             head = write(self.worktree, files, "more")
             self.push(self.worktree)
             self.approver.send(page)

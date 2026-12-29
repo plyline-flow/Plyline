@@ -3,10 +3,11 @@
 A task takes two lines where all of them fit that way. Behind the second one stand five cells for the steps on the way
 to the integration branch, which fill up in the color of the task's stage. Lines that are left over go to the notes
 that take more than one."""
+from dataclasses import replace
 from typing import List, NamedTuple, Optional, Tuple
 
 from ..wait_status import duration
-from .board import Attention, Board, Stage, Step, TaskRow
+from .board import ANSWER_AGENT, READ_AND_APPROVE, Attention, Board, Stage, Step, TaskRow
 from .claude_source import Agent
 from .drawing import (BACKGROUND, DIM, GOLD, SELECTED, TEXT, Line, bold, cell, cut, fill, frame, length, mix, on,
                       paint, rule, sweep, wrap)
@@ -23,6 +24,8 @@ CELLS_AT = SIGN_WIDTH + BLOCK_WIDTH  # the column of a row where the cells begin
 NOTE_AT = CELLS_AT + 1
 # The rows that show at least before the line about the selected one takes room from them
 FEWEST_ROWS = 3
+# The next step of both kinds of approvals in one line of the smallest window, where two would push out another row
+EITHER_WAY = f"{READ_AND_APPROVE}, or answer in the conversation"
 APPROVED_AT = 2  # the step a task without an approval waits at, among those of a row
 
 
@@ -77,6 +80,10 @@ class Quests:
     def pinned(self, pins: List[Pin], tall) -> List[Row]:
         """What several need as their next step stands once, below the last of them, unless each has room for it"""
         rows: List[Row] = []
+        both = {READ_AND_APPROVE, ANSWER_AGENT}
+        if not tall and both <= {pin.item.next_step for pin in pins}:
+            pins = [pin._replace(item=replace(pin.item, next_step=EITHER_WAY)) if pin.item.next_step in both else pin
+                    for pin in pins]
         for at, pin in enumerate(pins):
             step = pin.item.next_step
             if pin.item.branch is None:

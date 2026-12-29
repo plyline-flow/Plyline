@@ -30,6 +30,8 @@ REVIEW_WORDS = re.compile(r"(?<![a-z])(?:review|audit)|審查|檢視", re.IGNORE
 # The status plyline start gives a task, which says nothing the stage doesn't
 FIRST_STATUS = "started"
 READ_AND_APPROVE = "Enter to read and approve"
+# For a task without a row, which has no page to open
+ANSWER_AGENT = "Approve or reject it in the conversation with your agent"
 
 
 class Stage(enum.Enum):
@@ -211,7 +213,8 @@ def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: 
     asking = [states[task.branch] for task in overview.tasks if task.branch in states
               and states[task.branch].running and lacks_approval(states[task.branch])]
     events = [*(event for agent in visible for event in _agent_events(agent, owners[agent.id])),
-              *_lock_events(overview), *map(_wait_event, ended), *map(_asking_event, asking), *map(_merge_event, merges),
+              *_lock_events(overview), *map(_wait_event, ended), *map(_asking_event, asking),
+              *map(_merge_event, merges),
               *(_stalled_event(row, stale) for row in rows if row.stage is Stage.STALLED)]
     return Board(
         attention=(*(_approval(row.key, row.branch, row.base, row.title, row.reason, READ_AND_APPROVE) for row in rows
@@ -519,8 +522,7 @@ def _unread_approvals(overview: Overview, states, locks, read_at):
         if lacks_approval(state) and not is_over(state, locks.get(state.base), read_at):
             yield _approval(_task_key(branch), one_line(branch), _clean(state.base), one_line(branch),
                             one_line(state.reason) or "needs your approval",
-                            # Without a row there is no page to open
-                            "Approve or reject it in the conversation with your agent")
+                            ANSWER_AGENT)
 
 
 def _delivery(base: Base) -> Attention:

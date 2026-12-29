@@ -1,4 +1,4 @@
-"""A person approves a task on the dashboard, over a real repo: from the list to the merge, and whatever comes between"""
+"""A person approves a task on the dashboard, over a real repo: from the list to the merge, and what comes between"""
 import os
 import re
 import time
@@ -107,7 +107,8 @@ class ApprovingTest(ApprovingCase):
             write(worktree, {"test_lib.py": DROP_TWO_AND_THREE}, "drop another")
             self.push(worktree)
             await self.answers(pilot, "y")
-            await self.sees(pilot, "nothing was approved. Read it again", "test_lib.py: test_two", "2 tests lost", READY)
+            await self.sees(pilot, "nothing was approved. Read it again", "test_lib.py: test_two", "2 tests lost",
+                            READY)
             self.assertIsNone(self.sha(APPROVED))
             await pilot.press("y")
             await pilot.press("a")
