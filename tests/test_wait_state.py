@@ -42,8 +42,8 @@ class StateCase(PlylineTest):
             time.sleep(0.05)
 
     def until_state(self, branch, holds, what):
-        """The first state of the branch that this holds for. A look can find none, since Windows lets nobody read the
-        file in the moment the wait replaces it"""
+        """The first state of the branch that this holds for. A look can find none, such as before the wait first
+        writes one"""
         seen = []
 
         def there():
@@ -397,6 +397,49 @@ class FilesTest(StateCase):
         with self.just_before_the_next_lock(lambda: reporter.__exit__(ValueError, ValueError("it broke"), None)):
             state = self.states()["ending"]
         self.assertEqual((state.phase, state.reason), (wait_state.ENDED, "it broke"))
+
+    @contextlib.contextmanager
+    def denied(self, is_denied):
+        """Refuses to read a state file whenever this holds for how many reads came before, and gives the pauses made"""
+        read_text, reads, pauses = Path.read_text, [], []
+
+        def read(path, *args, **kwargs):
+            reads.append(path)
+            if is_denied(len(reads) - 1):
+                raise PermissionError(13, "Permission denied", str(path))
+            return read_text(path, *args, **kwargs)
+        with mock.patch.object(Path, "read_text", read), mock.patch("time.sleep", pauses.append):
+            yield pauses
+
+    def test_a_state_that_is_being_replaced_when_it_is_read_still_shows(self):
+        reporter = wait_state.Reporter(Git(self.main), "moving")
+        self.addCleanup(reporter.__exit__, None, None, None)
+        reporter.enter(wait_state.APPROVAL)
+        for name, read in (("first", 0), ("second", 1)):
+            with self.subTest(name), self.denied(lambda before: before == read):
+                self.assertEqual(list(self.states()), ["moving"])
+
+    def test_files_nobody_may_read_hold_up_a_look_no_longer_than_one_does(self):
+        looks = []
+        for count in (1, 20):
+            for number in range(count):
+                self.leave_a_failure(f"task-{number}")
+            with self.denied(lambda before: True) as pauses:
+                self.assertEqual(self.states(), {})
+            looks.append(sum(pauses))
+        self.assertGreater(looks[0], 0)
+        self.assertEqual(looks[0], looks[1])
+        self.assertLess(looks[1], 0.5)
+
+    def test_a_file_that_is_gone_or_holds_something_else_is_not_read_again(self):
+        self.leave_a_failure("good")
+        path, = (self.common / "plyline" / "waits").glob("*.json")
+        path.with_name("broken.json").write_text("{}")
+        with self.denied(lambda before: False) as pauses:
+            self.assertEqual(list(self.states()), ["good"])
+            with mock.patch.object(Path, "glob", lambda folder, _: [folder / "gone.json"]):
+                self.assertEqual(self.states(), {})
+        self.assertEqual(pauses, [])
 
     def test_a_repo_where_nothing_waited_yet_has_no_states(self):
         self.assertEqual(wait_state.read(self.common), [])
