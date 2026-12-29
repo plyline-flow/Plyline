@@ -26,7 +26,7 @@ jobs:
       matrix:
         # A job runs its shares at once. The lock tests mostly wait, so Ubuntu runs all four in one job. Starting git
         # is slow on Windows and keeps the CPU busy, so there each job runs two. What isn't in the shares has a job of
-        # its own on each system, as the dashboard's tests alone take 5 minutes or more. More jobs would leave fewer of
+        # its own on each system, as the dashboard's tests alone take 3 to 10 minutes. More jobs would leave fewer of
         # the account's concurrent jobs for a second run. macOS is left out for now: its jobs waited 10 to 15 minutes in
         # the queue for a runner on some runs
         include:
@@ -46,7 +46,7 @@ jobs:
           - {os: windows-latest, python: "3.12", shares: "9 10", of: 10}
           - {os: windows-latest, python: "3.12", rest: true}
     runs-on: ${{ matrix.os }}
-    # A job takes up to about 10 minutes; without a limit a hung test holds a runner for GitHub's 6 hours
+    # A job takes up to about 12 minutes; without a limit a hung test holds a runner for GitHub's 6 hours
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
