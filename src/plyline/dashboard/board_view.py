@@ -233,6 +233,8 @@ def merging_rows(board: Board, width) -> List[Row]:
         elif lock.maybe_gone and (lock.base, lock.holder) not in listed_here:
             # Its task stands among those in progress, and in one box only
             lines.append((lock.base, None, True, "", None))
+    # Where not all of them fit, a task can still be selected, but nothing else brings up what is wrong with a lock
+    lines.sort(key=lambda line: line[1] is not None and not line[2])
     widest = max((length([(base, "")]) for base, *_ in lines), default=0) if len(several) > 1 else 0
     return [(merging_line(base, called, gone, note, min(widest, width // 3), width), key)
             for base, called, gone, note, key in lines]

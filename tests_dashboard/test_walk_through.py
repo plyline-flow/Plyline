@@ -2,13 +2,15 @@
 delivery, as a person sees it"""
 import re
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
 from scene import screen_lines
-from support import BASE, PYTHON, git, write
-from walking import WalkCase
+from support import BASE, PYTHON, TESTS, git, write
+from walking import PATIENCE, WalkCase
 
+from plyline import wait_state
 from plyline.dashboard.feed import LOCAL_EVERY
 from plyline.dashboard.screen import LOOK_EVERY
 
@@ -51,6 +53,57 @@ class WalkTest(WalkCase):
             await self.sees(pilot, r"idle +\[Cart\] +implementer ", "0 agents running", "agent stopped: Build the cart")
             self.agent("a1", worktree, "Build the cart", then=[stopped, "Go on"])
             await self.sees(pilot, r"coding +\[Cart\] +implementer", "1 agent running")
+
+    def without(self, name):
+        return {"test_lib.py": TESTS.replace(f"    def test_{name}(self):\n        self.assertEqual(1, 1)\n\n", "")}
+
+    def lacks_approval(self, worktree):
+        """Has a wait end because of the tests this task removes"""
+        reason = re.search(r'--risk "(\w+)', self.plyline(worktree, "wait").out)[1]
+        self.assertExit(self.plyline(worktree, "status", "--risk", f"{reason} no longer needed"), 0)
+        self.assertExit(self.plyline(worktree, "wait"), 10)
+
+    async def test_each_approval_is_asked_for_once(self):
+        """AC47: with real waits, for the same changes, for others with the same reason and for another task"""
+        worktree = self.start("feat/a", self.without("one"), title="A")
+        app = self.open()
+
+        async def asked(pilot, times):
+            await self.sees(pilot, r"approval +\[A\]", rf"(?s)(\[A\] needs your approval.*){{{times}}}")
+            for _ in range(20):
+                await pilot.pause(0.1)
+            self.assertEqual("\n".join(screen_lines(app)).count("[A] needs your approval"), times)
+
+        async with app.run_test(size=(100, 30)) as pilot:
+            self.lacks_approval(worktree)
+            await asked(pilot, 1)
+            # The base goes on, which doesn't change what there is to approve
+            git(self.main, "fetch", "-q", "origin", BASE)
+            git(self.main, "push", "-q", "origin", f"{self.beyond()}:refs/heads/{BASE}")
+            stays = self.wait_for(worktree, "--for-approval")
+            until = time.monotonic() + PATIENCE
+            while [state.phase for state in wait_state.read(self.main / ".git")] != [wait_state.APPROVAL]:
+                self.assertLess(time.monotonic(), until, "the wait never came to stay")
+                await pilot.pause(0.1)
+            await asked(pilot, 1)
+
+            write(worktree, self.without("two"), "another test")
+            git(worktree, "push", "-q", "origin", "HEAD")
+            self.assertEqual(await self.ends(stays), 11)
+            self.lacks_approval(worktree)
+            await asked(pilot, 2)
+
+            self.assertExit(self.plyline(worktree, "drop"), 0)
+            await self.sees(pilot, "In progress 0")
+            git(self.main, "worktree", "remove", "--force", str(worktree))
+            git(self.main, "branch", "-D", "feat/a")
+            self.lacks_approval(self.start("feat/a", self.without("two"), title="A"))
+            await asked(pilot, 3)
+
+    def beyond(self):
+        """A commit after the base's last one that changes no test"""
+        tree = git(self.main, "rev-parse", "FETCH_HEAD^{tree}")
+        return git(self.main, "commit-tree", tree, "-p", "FETCH_HEAD", "-m", "Go on")
 
     async def test_two_waits_from_the_lock_to_the_delivery(self):
         """AC2, AC4 and AC8"""

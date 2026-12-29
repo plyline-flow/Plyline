@@ -51,18 +51,21 @@ def duration(seconds) -> str:
 def with_history(git: Git, tasks: List[Task], states: List[wait_state.State], known: Dict[str, History]):
     """(the tasks, with the time those that ask for an approval did so, and the states without those of an earlier task
     with the same name, which stay when another clone drops that one). A wait that runs counts: it goes on with
-    whichever task has the name.
+    whichever task has the name. States that lack an approval get the time their task began.
 
-    Asks git, for all at once, only about tasks that ask and those whose record changed after their wait ended. known
-    keeps the answers, for whoever calls this again and again"""
+    Asks git, for all at once, only about tasks that ask, by their status or their wait, and those whose record changed
+    after their wait ended. known keeps the answers, for whoever calls this again and again"""
     records = {task.branch: task for task in tasks if task.record}
     asking = [task for task in records.values() if _asks(task)]
     # git keeps whole seconds, rounded down, so a wait right after plyline start never looks older than its task
     doubtful = [state for state in states if not state.running and state.branch in records
                 and state.since < records[state.branch].recorded]
-    read_histories(git, [task.record for task in asking] + [records[state.branch].record for state in doubtful], known)
+    lacking = [state for state in states if state.branch in records and lacks_approval(state)]
+    read_histories(git, [task.record for task in asking]
+                   + [records[state.branch].record for state in (*doubtful, *lacking)], known)
     return ([task._replace(said=known[task.record].said) if task in asking else task for task in tasks],
-            [state for state in states
+            [state._replace(began=known[records[state.branch].record].began) if state in lacking else state
+             for state in states
              if state not in doubtful or state.since >= known[records[state.branch].record].began])
 
 

@@ -149,7 +149,7 @@ class Waiter:
         marker = os.path.join(self.git.out("rev-parse", "--show-cdup"), ".git")
         while True:
             # Again after each look, since another wait of this task may have kept the state until it ended
-            self.state.enter(APPROVAL, lacking.message, lacking.approved_sha)
+            self.state.enter(APPROVAL, lacking.message, lacking.approved_sha, lacking.digest)
             time.sleep(max(SHORTEST, self.settings.every))
             if not os.path.exists(marker):
                 raise Stop(FAILED, f"the worktree of {self.branch} is gone, so this wait can't go on", GONE)

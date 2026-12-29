@@ -6,7 +6,7 @@ Keys are for telling things apart, not for showing. Times are seconds since the 
 import enum
 import re
 from dataclasses import dataclass, replace
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from .. import wait_state, wait_status
 from ..overview import Base, Delivery, Held, Merge, Overview, Task
@@ -150,6 +150,15 @@ class DoneRow:
     steps: Steps
 
 
+class Asks(NamedTuple):
+    """What tells a new request for an approval from another wait for the same one"""
+    began: Optional[int]  # when the task did, as another one may have the same name and the same changes
+    digest: str  # of the changes to approve
+    earlier: Optional[str]  # the approval of other changes there is
+    wait: Tuple[str, float]  # its phase, and since when
+    seen: float  # when it was read
+
+
 @dataclass(frozen=True)
 class Event:
     key: str  # the same whenever the same thing is seen again
@@ -160,9 +169,7 @@ class Event:
     agent: Optional[str]  # an agent's id
     text: str
     failure: Optional[Failure] = None  # only of a wait that ended
-    # Only of an approval: the earlier one that doesn't cover it, and why it takes one. An agent asks for the same
-    # approval with one wait after the other, and these are what tells such waits from a new request
-    asks: Optional[Tuple[Optional[str], str]] = None
+    asks: Optional[Asks] = None  # only of an approval, and not where an older plyline wrote the wait's state
 
 
 @dataclass(frozen=True)
@@ -240,7 +247,7 @@ def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: 
               if _task_key(task.branch) in unapproved and lacks_approval(states.get(task.branch))]
     events = [*(event for agent in visible for event in _agent_events(agent, owners[agent.id])),
               *_lock_events(overview), *map(_wait_event, ended),
-              *(_asking_event(task, state) for task, state in asking),
+              *(_asking_event(task, state, now) for task, state in asking),
               *map(_merge_event, merges),
               *(_stalled_event(row, stale) for row in rows if row.stage is Stage.STALLED)]
     return Board(
@@ -263,6 +270,7 @@ def merge_events(old, new, keep=KEEP_EVENTS) -> Tuple[Event, ...]:
     """The events of two reads without repeats, oldest first, and of those the newest `keep`. Events that are no
     longer seen, such as a failure that a new commit cleared, stay; once the task merged they go with the merge. Of
     those that ask for the same approval only the first counts"""
+    new = [_request(old, event) if event.asks else event for event in new]
     events = {event.key: event for event in (*old, *new)}
     merged: Dict[Optional[str], List[Event]] = {}
     owners: Dict[str, Optional[str]] = {}
@@ -280,22 +288,25 @@ def merge_events(old, new, keep=KEEP_EVENTS) -> Tuple[Event, ...]:
         if after and owner and owner.startswith(TASK):
             owner = min(after, key=lambda merge: merge.time).owner
         events[key] = replace(event, owner=owner)
-    ordered = _without_repeats(sorted(events.values(), key=lambda event: (event.time, event.key)))
+    ordered = sorted(events.values(), key=lambda event: (event.time, event.key))
     return tuple(ordered[max(0, len(ordered) - keep):])
 
 
-def _without_repeats(events: List[Event]) -> List[Event]:
-    asked: Dict[Optional[str], Tuple[Optional[str], str]] = {}
-    kept = []
-    for event in events:
-        if event.kind is EventKind.MERGED:
-            asked.pop(event.branch, None)  # what asks later is another task
-        if event.asks:
-            if asked.get(event.branch) == event.asks:
-                continue
-            asked[event.branch] = event.asks
-        kept.append(event)
-    return kept
+def _request(old, event: Event) -> Event:
+    """The event as it counts next to the old ones: as the one before when both ask for the same approval"""
+    asks = event.asks
+    last = max((one for one in old if one.asks and one.branch == event.branch), key=lambda one: one.time, default=None)
+    if last is None:
+        return event
+    same_wait = last.asks.wait == asks.wait
+    # The dashboard may read an approval later than the wait that found it to be of other changes
+    if last.asks[:2] == asks[:2] and (same_wait or last.asks.earlier == asks.earlier):
+        return replace(last, asks=asks)
+    if same_wait:
+        # It stays while its task gets other changes, and keeps no time of that. After the last one also where the
+        # clock was set back
+        return replace(event, key=f"{event.key}:{asks.seen}", time=max(asks.seen, last.time + 0.001))
+    return event
 
 
 def _task_key(branch):
@@ -611,12 +622,12 @@ def _wait_event(state: wait_state.State) -> Event:
                  _task_key(state.branch), one_line(state.branch), None, f"wait ended: {reason}", failure)
 
 
-def _asking_event(task: Task, state: wait_state.State) -> Event:
+def _asking_event(task: Task, state: wait_state.State, now) -> Event:
     """Of a task that still lacks the approval, so that one it has is of earlier changes"""
     earlier = state.refused if state.phase == wait_state.APPROVAL else task.approval and task.approval.sha
+    asks = Asks(state.began, state.digest, earlier, (state.phase, state.since), now) if state.digest else None
     return Event(f"ask:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.NEEDS_APPROVAL,
-                 _task_key(state.branch), one_line(state.branch), None, "needs your approval",
-                 asks=(earlier, one_line(state.reason)))
+                 _task_key(state.branch), one_line(state.branch), None, "needs your approval", asks=asks)
 
 
 def _merge_event(merge: Merge) -> Event:

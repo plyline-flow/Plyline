@@ -433,6 +433,22 @@ class RoomTest(PageTest):
                         self.assertEqual(shown + (int(more[1]) if more else 0), asking)
         self.assertEqual(framed, {True, False})
 
+    async def test_what_is_wrong_with_a_lock_comes_before_a_check(self):
+        """AC47: the page has no other word about it, while the task can be selected"""
+        wrong = [(held(None, None, None, "next"), "taken, but can't read by whom"),
+                 (held("feat/far", renewed=ago(HOUR), name="next"), "may be gone")]
+        for asking in (0, 5, 12):
+            for lock, says in wrong:
+                given = self.given(asking)
+                given.update(tasks=[one for one in given["tasks"] if one.base != "next"], locks=[held("feat/a"), lock],
+                             waits=[*given["waits"], checking("feat/a")], agents=[])
+                watch = Watch(look(**given))
+                async with watch.app.run_test(size=(60, 14)) as pilot:
+                    await pilot.pause()
+                    self.assertIn(says, watch.text)
+                    await press(pilot, *["j"] * asking)
+                    self.assertTrue(any(re.match(r"^(║ )?>.*\[Alpha\]  checking for", line) for line in watch.lines))
+
     async def test_the_other_tasks_make_room_for_the_check_and_the_done_ones_for_them(self):
         lines = await self.seen((60, 14), **self.given(0, 9))
         tasks, merges = boxes(lines)
