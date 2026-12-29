@@ -2,7 +2,7 @@
 import unittest
 
 import scene  # noqa: F401 - puts plyline on the path
-from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, SELECTED,
+from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, GOLD, GRAY, GREEN, PURPLE, RED, SELECTED, SILVER,
                                        TEXT, cell, cut, encodable, ends, fill, frame, length, wrap)
 from rich.cells import cell_len
 from rich.color import Color
@@ -73,8 +73,8 @@ class DrawingTest(unittest.TestCase):
 
     def test_every_text_color_can_be_read_on_every_background(self):
         pairs = [(color, background) for background in (BACKGROUND, SELECTED)
-                 for color in (TEXT, DIM, GOLD, GREEN, RED, GRAY, BLUE, PURPLE, ORANGE)]
-        for pair in (*pairs, (GOLD, BACKGROUND), (ORANGE, BACKGROUND)):  # the last two as the light on a new merge
+                 for color in (TEXT, DIM, GOLD, GREEN, RED, GRAY, BLUE, PURPLE, SILVER)]
+        for pair in (*pairs, (GOLD, BACKGROUND), (GREEN, BACKGROUND)):  # the last two as the light on a new merge
             with self.subTest(pair):
                 light, dark = map(luminance, pair)
                 self.assertGreaterEqual((light + 0.05) / (dark + 0.05), 4.5)

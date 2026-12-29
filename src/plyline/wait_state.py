@@ -48,11 +48,13 @@ class State(NamedTuple):
     log: Optional[str] = None  # the output of the check that failed
     running: bool = False  # whether the wait still runs; only read() sets it
     refused: Optional[str] = None  # the approval, as a commit, that the wait found to be of other changes
+    digest: Optional[str] = None  # of the changes that need an approval
+    began: Optional[int] = None  # when its task did, which is in no file; only wait_status.with_history sets it
 
 
 TYPES = {"branch": str, "base": (str, type(None)), "head": (str, type(None)), "phase": str, "since": (int, float),
          "pid": int, "code": (int, type(None)), "reason": (str, type(None)), "log": (str, type(None)),
-         "refused": (str, type(None))}
+         "refused": (str, type(None)), "digest": (str, type(None))}
 
 
 class _Files:
@@ -152,13 +154,15 @@ class Reporter:
             elif self._phase != APPROVAL or not isinstance(error, (KeyboardInterrupt, SystemExit)):
                 code, reason = _outcome(error)
                 self._write(State(self.branch, self.base, self.head, ENDED, time.time(), os.getpid(), code, reason,
-                                  str(self.failed_log) if self.failed_log else None))
+                                  str(self.failed_log) if self.failed_log else None,
+                                  # Of an Unapproved, whose module can't be imported here as it needs this one
+                                  digest=getattr(error, "digest", None)))
         with contextlib.suppress(*IGNORED):
             if self._held:
                 _give_back(self._held, self._files.lock)
                 self._held = None
 
-    def enter(self, phase, reason=None, refused=None):
+    def enter(self, phase, reason=None, refused=None, digest=None):
         """Writes only when something changed since the last time, so it costs nothing in a loop"""
         if phase != self._phase:
             self._phase, self._since = phase, time.time()
@@ -167,7 +171,7 @@ class Reporter:
                 self._clear()
             else:
                 self._write(State(self.branch, self.base, self.head, phase, self._since, os.getpid(),
-                                  reason=reason and _one_line(reason), refused=refused))
+                                  reason=reason and _one_line(reason), refused=refused, digest=digest))
 
     def _owns(self):
         if self._files is None:
@@ -188,7 +192,7 @@ class Reporter:
         if self._written and not self._files.state.exists():
             return
         data = state._asdict()
-        del data["running"]
+        del data["running"], data["began"]
         self._files.draft.write_text(json.dumps(data), encoding="utf-8")
         _replace(self._files.draft, self._files.state)
         self._written = state

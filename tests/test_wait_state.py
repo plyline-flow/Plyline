@@ -145,6 +145,7 @@ class WaitStateTest(StateCase):
         self.assertExit(result, 10)
         self.assertEnded("fewer", 10, "a person approves it", worktree)
         digest = result.out.split("--digest ")[1].split()[0]
+        self.assertEqual(self.states()["fewer"].digest, digest)
         self.assertExit(self.plyline(worktree, "approve", "fewer", "--digest", digest), 0)
         self.assertExit(self.plyline(worktree, "wait"), 0)
         self.assertEqual(self.files(), {})

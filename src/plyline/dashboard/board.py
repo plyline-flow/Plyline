@@ -6,7 +6,7 @@ Keys are for telling things apart, not for showing. Times are seconds since the 
 import enum
 import re
 from dataclasses import dataclass, replace
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from .. import wait_state, wait_status
 from ..overview import Base, Delivery, Held, Merge, Overview, Task
@@ -150,6 +150,15 @@ class DoneRow:
     steps: Steps
 
 
+class Asks(NamedTuple):
+    """What tells a new request for an approval from another wait for the same one"""
+    began: Optional[int]  # when the task did, as another one may have the same name and the same changes
+    digest: str  # of the changes to approve
+    earlier: Optional[str]  # the approval of other changes there is
+    wait: Tuple[str, float]  # its phase, and since when
+    seen: float  # when it was read
+
+
 @dataclass(frozen=True)
 class Event:
     key: str  # the same whenever the same thing is seen again
@@ -160,6 +169,7 @@ class Event:
     agent: Optional[str]  # an agent's id
     text: str
     failure: Optional[Failure] = None  # only of a wait that ended
+    asks: Optional[Asks] = None  # only of an approval, and not where an older plyline wrote the wait's state
 
 
 @dataclass(frozen=True)
@@ -176,6 +186,26 @@ class Board:
     problem: Optional[str]  # why no agent could be read
     skipped: int  # agent records that couldn't be read
     unread: Tuple[str, ...]  # branches of tasks whose record couldn't be read
+
+    @property
+    def checking(self) -> Tuple[TaskRow, ...]:
+        """The tasks Merge lists, those that have a lock right now first"""
+        holders = {(lock.base, lock.holder) for lock in self.locks}
+        return tuple(sorted((row for row in self.tasks if row.stage is Stage.CHECKING),
+                            key=lambda row: (row.base, row.branch) not in holders))
+
+    @property
+    def strangers(self) -> Tuple[LockRow, ...]:
+        """The locks held by a task that has no row, for Merge to list"""
+        known = {(row.base, row.branch) for row in self.tasks} | {(item.base, item.branch) for item in self.attention}
+        return tuple(lock for lock in self.locks
+                     if lock.status is LockStatus.HELD and (lock.base, lock.holder) not in known)
+
+    @property
+    def elsewhere(self) -> Tuple[str, ...]:
+        """The branches of tasks in progress that have no row and that Merge doesn't list"""
+        merging = {lock.holder for lock in self.strangers}
+        return tuple(branch for branch in self.unread if branch not in merging)
 
 
 def branches(overview: Overview) -> List[str]:
@@ -197,7 +227,9 @@ def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: 
 
     locks = current_locks(overview, states, read_at)
     queued = [task for task in overview.tasks if is_queued(task, states.get(task.branch), locks.get(task.base))]
-    rows = [_task_row(task, states.get(task.branch), locks.get(task.base), owned.get(_task_key(task.branch), []),
+    read_locks = {held.base: held for held in overview.locks}
+    rows = [_task_row(task, states.get(task.branch), locks.get(task.base), read_locks.get(task.base),
+                      owned.get(_task_key(task.branch), []),
                       [other for other in queued if other.base == task.base], snapshot.problem, read_at, now, stale,
                       (typical or {}).get(task.base))
             for task in overview.tasks]
@@ -208,11 +240,14 @@ def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: 
     unmatched = [agent for agent in snapshot.agents if _is_unmatched(agent, owners[agent.id], overview.tasks, now)]
     visible = [agent for agent in snapshot.agents if owners[agent.id] or agent in unmatched]
     ended = [states[task.branch] for task in overview.tasks
-             if task.branch in states and not states[task.branch].running]
-    asking = [states[task.branch] for task in overview.tasks if task.branch in states
-              and states[task.branch].running and lacks_approval(states[task.branch])]
+             if task.branch in states and not states[task.branch].running
+             and states[task.branch].code != wait_status.NEEDS_APPROVAL]
+    unapproved = {row.key for row in rows if row.stage is Stage.APPROVAL}
+    asking = [(task, states[task.branch]) for task in overview.tasks
+              if _task_key(task.branch) in unapproved and lacks_approval(states.get(task.branch))]
     events = [*(event for agent in visible for event in _agent_events(agent, owners[agent.id])),
-              *_lock_events(overview), *map(_wait_event, ended), *map(_asking_event, asking),
+              *_lock_events(overview), *map(_wait_event, ended),
+              *(_asking_event(task, state, now) for task, state in asking),
               *map(_merge_event, merges),
               *(_stalled_event(row, stale) for row in rows if row.stage is Stage.STALLED)]
     return Board(
@@ -233,7 +268,9 @@ def build(overview: Overview, read_at, waits: List[wait_state.State], snapshot: 
 
 def merge_events(old, new, keep=KEEP_EVENTS) -> Tuple[Event, ...]:
     """The events of two reads without repeats, oldest first, and of those the newest `keep`. Events that are no
-    longer seen, such as a failure that a new commit cleared, stay; once the task merged they go with the merge"""
+    longer seen, such as a failure that a new commit cleared, stay; once the task merged they go with the merge. Of
+    those that ask for the same approval only the first counts"""
+    new = [_request(old, event) if event.asks else event for event in new]
     events = {event.key: event for event in (*old, *new)}
     merged: Dict[Optional[str], List[Event]] = {}
     owners: Dict[str, Optional[str]] = {}
@@ -253,6 +290,23 @@ def merge_events(old, new, keep=KEEP_EVENTS) -> Tuple[Event, ...]:
         events[key] = replace(event, owner=owner)
     ordered = sorted(events.values(), key=lambda event: (event.time, event.key))
     return tuple(ordered[max(0, len(ordered) - keep):])
+
+
+def _request(old, event: Event) -> Event:
+    """The event as it counts next to the old ones: as the one before when both ask for the same approval"""
+    asks = event.asks
+    last = max((one for one in old if one.asks and one.branch == event.branch), key=lambda one: one.time, default=None)
+    if last is None:
+        return event
+    same_wait = last.asks.wait == asks.wait
+    # The dashboard may read an approval later than the wait that found it to be of other changes
+    if last.asks[:2] == asks[:2] and (same_wait or last.asks.earlier == asks.earlier):
+        return replace(last, asks=asks)
+    if same_wait:
+        # It stays while its task gets other changes, and keeps no time of that. After the last one also where the
+        # clock was set back
+        return replace(event, key=f"{event.key}:{asks.seen}", time=max(asks.seen, last.time + 0.001))
+    return event
 
 
 def _task_key(branch):
@@ -316,8 +370,9 @@ def _newest(agents: List[Agent]) -> Optional[Agent]:
     return max(agents, key=lambda agent: (agent.last_active or 0, agent.id), default=None)
 
 
-def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queued: List[Task], problem, read_at, now,
-              stale, typical) -> TaskRow:
+def _task_row(task: Task, state, held: Optional[Held], read_lock: Optional[Held], agents: List[Agent],
+              queued: List[Task], problem, read_at, now, stale, typical) -> TaskRow:
+    """held is the lock as far as this machine knows, read_lock as git had it"""
     at_work = [agent for agent in agents if _works(agent, now)]
     reviewers = [agent for agent in at_work if _reviews(agent)]
     active = max([task.changed, *(agent.last_active for agent in agents if agent.last_active is not None)])
@@ -337,6 +392,9 @@ def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queu
         stage, since = Stage.QUEUED, state.since
     elif held and held.holder == task.branch:
         stage, since = Stage.CHECKING, held.acquired
+    elif state is None and read_lock and read_lock.holder == task.branch:
+        # The next task got the lock since git was read. Only another read tells whether this one merged
+        stage, since = Stage.CHECKING, read_lock.acquired
     elif now - active > stale:
         stage = Stage.STALLED
     elif at_work:
@@ -356,7 +414,7 @@ def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queu
         note = "checking" if since is None else f"checking for {duration(now - since)}"
         if since is not None and typical is not None:
             note += f" of ~{duration(typical)}"
-        if queued:
+        if queued and held.holder == task.branch:
             note += f"; {_tasks(len(queued))} waiting behind it"
     elif stage in (Stage.REVIEW, Stage.CODING):
         quiet = now - lead.last_active if lead.last_active is not None else 0
@@ -560,15 +618,16 @@ def _lock_events(overview: Overview):
 def _wait_event(state: wait_state.State) -> Event:
     """A killed wait has the time its last phase began, since nobody saw when it was killed"""
     failure, reason, _ = failure_of(state)
-    if state.code == wait_status.NEEDS_APPROVAL:
-        return replace(_asking_event(state), failure=failure)
     return Event(f"wait:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.WAIT_ENDED,
                  _task_key(state.branch), one_line(state.branch), None, f"wait ended: {reason}", failure)
 
 
-def _asking_event(state: wait_state.State) -> Event:
-    return Event(f"wait:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.NEEDS_APPROVAL,
-                 _task_key(state.branch), one_line(state.branch), None, "needs your approval")
+def _asking_event(task: Task, state: wait_state.State, now) -> Event:
+    """Of a task that still lacks the approval, so that one it has is of earlier changes"""
+    earlier = state.refused if state.phase == wait_state.APPROVAL else task.approval and task.approval.sha
+    asks = Asks(state.began, state.digest, earlier, (state.phase, state.since), now) if state.digest else None
+    return Event(f"ask:{state.branch}:{state.phase}:{state.since}", state.since, EventKind.NEEDS_APPROVAL,
+                 _task_key(state.branch), one_line(state.branch), None, "needs your approval", asks=asks)
 
 
 def _merge_event(merge: Merge) -> Event:

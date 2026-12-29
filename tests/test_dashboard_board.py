@@ -8,11 +8,11 @@ from support import SRC
 sys.path.insert(0, str(SRC))
 
 from plyline.dashboard import board  # noqa: E402
-from plyline.dashboard.board import LockStatus, Stage, Step  # noqa: E402
+from plyline.dashboard.board import EventKind, LockStatus, Stage, Step  # noqa: E402
 from plyline.dashboard.claude_source import Agent, Snapshot  # noqa: E402
 from plyline.dashboard.claude_source import State as AgentState  # noqa: E402
 from plyline.overview import Approval, Base, Delivery, Held, Merge, Overview, Task  # noqa: E402
-from plyline.wait_state import CHECKING, ENDED, WAITING, State  # noqa: E402
+from plyline.wait_state import APPROVAL, CHECKING, ENDED, WAITING, State  # noqa: E402
 from plyline.wait_status import Failure, duration  # noqa: E402
 
 NOW = 1_700_000_000
@@ -43,8 +43,8 @@ def held(holder="feat/login", acquired=ago(3 * MINUTE), renewed=ago(10), name=BA
 
 
 def wait(phase=ENDED, code=None, branch="feat/login", head="aaa", since=ago(5 * MINUTE), reason=None, running=False,
-         log=None, refused=None):
-    return State(branch, BASE, head, phase, since, 42, code, reason, log, running, refused)
+         log=None, refused=None, digest=None, began=None):
+    return State(branch, BASE, head, phase, since, 42, code, reason, log, running, refused, digest, began)
 
 
 def agent(name="a1", branch="feat/login", state=AgentState.RUNNING, started=ago(30 * MINUTE), active=ago(5),
@@ -363,6 +363,28 @@ class LockTest(BoardTest):
         self.assertEqual([lock.base for lock in found.locks], [BASE, "next"])
 
 
+class HandoverTest(BoardTest):
+    """What shows between two reads of the remote, when the next task already has the lock"""
+    tasks = [task("feat/a"), task("feat/b")]
+    given = dict(locks=[held("feat/a", ago(5 * MINUTE))], read_at=ago(20))
+    next_one = wait(CHECKING, None, "feat/b", since=ago(5), running=True)
+
+    def stages(self, *waits):
+        return {row.branch: row.stage for row in build(self.tasks, waits, **self.given).tasks}
+
+    def test_a_check_that_is_over_goes_on_until_the_remote_tells_how_it_went(self):
+        found = build(self.tasks, [self.next_one], **self.given)
+        self.assertEqual([row.branch for row in found.checking], ["feat/b", "feat/a"])
+        self.assertEqual([row.note for row in found.checking], ["checking for 5s", "checking for 5m"])
+        self.assertEqual(found.locks[0].holder, "feat/b")
+
+    def test_one_that_is_known_to_have_failed_does_not(self):
+        self.assertEqual(self.stages(self.next_one, wait(code=2, branch="feat/a", since=ago(10))),
+                         {"feat/a": Stage.FAILED, "feat/b": Stage.CHECKING})
+        self.assertEqual(self.stages(self.next_one, wait(WAITING, None, "feat/a", since=ago(1), running=True)),
+                         {"feat/a": Stage.QUEUED, "feat/b": Stage.CHECKING})
+
+
 class AgentStageTest(BoardTest):
     """AC1: the stage follows what the agents do"""
 
@@ -639,6 +661,76 @@ class EventTest(BoardTest):
         together = board.merge_events(before, after.events)
         self.assertEqual([event.owner for event in together],
                          [after.done[0].key, after.done[0].key, after.tasks[0].key])
+
+
+class AskingTest(BoardTest):
+    """AC47: one approval is one event, however many waits ask for it"""
+    reason = "feat/login removes more tests than it adds (removed 2, added 0), so a person approves it"
+
+    def asks(self, *looks):
+        """When the approvals asked for were, after these looks, each given as (task, wait) or with the time of it"""
+        found = ()
+        for one, state, *at in looks:
+            found = board.merge_events(found, build([one], [state], now=ago(at[0]) if at else NOW).events)
+        return [ago(event.time) for event in found if event.kind is EventKind.NEEDS_APPROVAL]
+
+    def first(self, since, digest="d1", began=1, **options):
+        return wait(code=10, since=ago(since), reason=self.reason, digest=digest, began=began, **options)
+
+    def stays(self, since, digest="d1", began=1, **options):
+        return wait(APPROVAL, since=ago(since), reason=self.reason, running=True, digest=digest, began=began, **options)
+
+    def test_the_wait_that_stays_for_it_asks_for_the_same_one(self):
+        self.assertEqual(self.asks((task(), self.first(300)), (task(), self.stays(200)), (task(), self.stays(200))),
+                         [300])
+        # Another wait for the same thing, such as after a commit that changes no test
+        self.assertEqual(self.asks((task(), self.first(300)), (task(head="bbb"), self.first(200, head="bbb")),
+                                   (task(head="bbb"), self.stays(100, head="bbb"))), [300])
+
+    def test_other_changes_after_an_approval_ask_again(self):
+        once, twice = Approval("p1", ago(250)), Approval("p2", ago(150))
+        self.assertEqual(self.asks((task(), self.first(300)), (task(approval=once), self.first(300)),
+                                   (task(approval=once), self.first(200, "d2")),
+                                   (task(approval=once), self.stays(190, "d2", refused="p1")),
+                                   (task(approval=twice), self.stays(190, "d2", refused="p1")),
+                                   (task(approval=twice), self.first(100, "d3"))), [300, 200, 100])
+        # Back to the first changes, whose approval another one took the place of
+        self.assertEqual(self.asks((task(), self.first(300)), (task(approval=twice), self.first(100))), [300, 100])
+
+    def test_an_earlier_approval_that_is_read_late_asks_nothing_new(self):
+        once = Approval("p1", ago(250))
+        self.assertEqual(self.asks((task(), self.first(300)), (task(), self.first(200, "d2")),
+                                   (task(approval=once), self.first(200, "d2"))), [300, 200])
+
+    def test_other_changes_without_an_approval_ask_again_also_for_the_same_reason(self):
+        for then in (self.first, self.stays):
+            self.assertEqual(self.asks((task(), self.first(300)), (task(), then(200, "d2"))), [300, 200])
+
+    def test_a_wait_that_stays_asks_again_when_the_changes_do(self):
+        """The wait is the same one all along, so the time is when that shows"""
+        self.assertEqual(self.asks((task(), self.first(300), 299), (task(), self.stays(200), 199),
+                                   (task(), self.stays(200, "d2"), 150), (task(), self.stays(200, "d2"), 140),
+                                   (task(), self.stays(200), 100), (task(), self.stays(200), 90)), [300, 150, 100])
+
+    def test_they_stay_in_order_when_the_clock_is_set_back(self):
+        found = self.asks((task(), self.stays(200), 199), (task(), self.stays(200, "d2"), 900),
+                          (task(), self.stays(200, "d2"), 899), (task(), self.stays(200, "d2"), 100))
+        self.assertEqual(len(found), 2)
+        self.assertEqual(found, sorted(found, reverse=True))
+
+    def test_what_an_older_plyline_wrote_asks_each_time(self):
+        self.assertEqual(self.asks((task(), self.first(300, None)), (task(), self.first(300, None)),
+                                   (task(), self.stays(200, None)), (task(), self.stays(200, None))), [300, 200])
+
+    def test_another_task_with_the_same_name_asks_for_itself(self):
+        """Also for the same changes, whether the one before merged or was dropped"""
+        self.assertEqual(self.asks((task(), self.first(300)), (task(), self.first(200, began=2)),
+                                   (task(), self.stays(100, began=2))), [300, 200])
+
+    def test_a_wait_that_was_killed_leaves_what_it_asked_for(self):
+        killed = self.stays(200)._replace(running=False)
+        events = build([task()], [killed]).events
+        self.assertEqual([event.kind for event in events], [EventKind.NEEDS_APPROVAL, EventKind.WAIT_ENDED])
 
 
 class StepTest(BoardTest):

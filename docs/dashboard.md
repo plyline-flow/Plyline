@@ -2,9 +2,9 @@
 
 Part of the [Plyline](../README.md) docs.
 
-`plyline dashboard` shows every task in a repo on one full-screen page in the terminal and keeps it up to date: what waits for you, who is merging, what each agent does, and what is done but not in `main` yet.
+`plyline dashboard` shows every task in a repo on one full-screen page in the terminal and keeps it up to date: what waits for you, which task is being checked, what each agent does, and what is done but not in `main` yet.
 
-<img src="dashboard.png" width="840" alt="The dashboard's main page in a terminal, with three boxes from top to bottom. Quest log, In progress: six tasks, each with its stage in color, its title, agent and the time elapsed, and below that five small squares that show how far it is, and a note. The one at the top is selected and marked with a gold exclamation mark: it removes 2 tests and waits for approval. Merge, Done: one task is being checked and one comes after it, then four merged tasks, not in main yet. Combat log, Events: what happened, newest first.">
+<img src="dashboard.png" width="840" alt="The dashboard's main page in a terminal, with three boxes from top to bottom. Quest log, In progress: five tasks, each with its stage in color, its title, agent and the time elapsed, and below that five small squares that show how far it is, and a note. The one at the top is selected and marked with a gold exclamation mark: it removes 2 tests and waits for approval. Merge, Done: one task in purple is being checked and one waits behind it, then four merged tasks in light gray, not in main yet. Combat log, Events: what happened, newest first.">
 
 ## Open it
 
@@ -45,28 +45,29 @@ The first line names the integration branch and where it is delivered to, the re
 
 The page has three boxes, dressed up as a quest log:
 
-- Quest log, In progress lists the tasks. Those that need you are pinned to the top, and the title counts them, as in `! 1 needs you`. A gold `!` marks a task that waits for your approval. A gold `?` marks an integration branch on which every task has merged, so that it is ready for you to try and deliver: it shows as `? QUEST COMPLETE  8 tasks merged` until it is delivered or a new task starts on it. The next step stands with each: press Enter to read and approve a task, and ask your agent in the conversation to deliver. When the task's record can't be read, it has no page to open, so you approve it in the conversation too.
-- Merge, Done begins with the task that is being checked, for how long, and who comes after it. When nobody has the merge lock, it shows who is `next`, and without anybody waiting that line is left out. With more than one integration branch there is a line for each that is in use, starting with its name. `may be gone` means that the task has stopped renewing the lock for longer than `plyline.turn`. You can't select these lines. Below them are the tasks that have merged into the integration branch and aren't in the branch it is delivered to yet. They leave the list once they are delivered. A dropped task doesn't show here. From the second merge in a row on, the title counts them, as in `x2 COMBO`.
-- Combat log, Events lists what happened, newest first: merges, failed tasks, tasks that need your approval, stalled tasks, and agents that were stopped or cut off. `e` adds the rest, such as agents that started or finished and who got the merge lock, and gives the box most of the window. Its lower edge counts those that don't fit, as in `12 older`. A merge reads `[Login page] merged`. `*` at the start of a line marks what is new since you last pressed a key or clicked. Events that only `e` shows don't count as new in the title until you list them.
+- Quest log, In progress lists the tasks, apart from the one that is being checked. Those that need you are pinned to the top, and the title counts them, as in `! 1 needs you`. A gold `!` marks a task that waits for your approval. A gold `?` marks an integration branch on which every task has merged, so that it is ready for you to try and deliver: it shows as `? QUEST COMPLETE  8 tasks merged` until it is delivered or a new task starts on it. The next step stands with each: press Enter to read and approve a task, and ask your agent in the conversation to deliver. When the task's record can't be read, it has no page to open, so you approve it in the conversation too.
+- Merge, Done begins with the task that is being checked, in purple, as in `[Login page]  checking for 3m of ~4m; 1 task waiting behind it`. A task moves here from In progress when it gets the merge lock. If it merges, it stays here and turns light gray. If its check fails, it goes back to In progress as `failed`. Tasks that wait for the lock stay in In progress. With more than one integration branch there is a line for each that is in use, starting with its name. `may be gone` means that the task has stopped renewing the lock for longer than `plyline.turn`. When a task without a record in this repo has the lock, its line shows the name of its branch, and you can't select it. A lock the dashboard can't read shows as `taken, but can't read by whom`. Below these lines are the tasks that have merged into the integration branch and aren't in the branch it is delivered to yet. They leave the list once they are delivered. A dropped task doesn't show here. From the second merge in a row on, the title counts them, as in `x2 COMBO`.
+- Combat log, Events lists what happened, newest first: merges, failed tasks, tasks that need your approval, stalled tasks, and agents that were stopped or cut off. `e` adds the rest, such as agents that started or finished and who got the merge lock, and gives the box most of the window. Its lower edge counts those that don't fit, as in `12 older`. A merge reads `[Login page] merged`. When an agent waits several times for the approval of the same changes, only the first time is listed. `*` at the start of a line marks what is new since you last pressed a key or clicked. Events that only `e` shows don't count as new in the title until you list them.
 
 A task takes two lines where there is room for all of them that way. The first has its stage, title, agent and the time since its first agent started. The second has five small squares for how far the task is, and a note on what it is doing or what went wrong, which goes on below where there is room. The squares stand for coding, review, queued, checking and merged. The one the task is at has the color of its stage, and those it is past are light gray. A square is dark when the task has yet to get there, when no review was seen, and when the dashboard can't tell. An approval waits at the third square, and a failure marks the one it happened at.
 
 With `NO_COLOR` set, the squares are `■` for a step the task is past, `◆` for the one it is at and `·` for the others. A terminal that doesn't use UTF-8 gets `#`, `>` and `-`, with or without colors. On Windows outside Windows Terminal, the squares are a smaller `▪`, and with `NO_COLOR` also `#`, `>` and `-`. The old console draws the larger signs two columns wide with an East Asian font, which would push the text out of line.
 
-While a check runs, the note says how long checks usually take, as in `checking for 40s of ~1m`. That is the median of the last five merges this clone pushed to the integration branch. Without one, the note has only the time so far.
+While a check runs, its line in Merge says how long checks usually take, as in `checking for 40s of ~1m`. That is the median of the last five merges this clone pushed to the integration branch. Without one, the line has only the time so far.
 
 In a lower window each task takes one line without the squares, and the line at the bottom of the box repeats the selected row's note with its branch. Agents that belong to no task here, such as one that explores the code, follow under `Other agents`.
 
 While the dashboard is open, it points out what is new:
 
 - When a task comes to need your approval, the terminal bell rings and its row lights up gold, then fades over 2 seconds.
-- When a task gets further, its first line lights up in the color of the new stage and fades within a second: white for `review`, blue for `queued`, purple for `checking`. So a task you approved lights up as it goes on. If it skipped a stage, only the last one lights up. Going back to an earlier stage doesn't light up.
-- When a task merges, its line in Merge lights up orange and fades within a second.
+- When a task gets further, its first line lights up in the color of the new stage and fades within a second: white for `review`, blue for `queued`. When it moves to Merge to be checked, a purple light runs down the page from where it stood, and its line lights up purple as the light arrives. So a task you approved lights up as it goes on. If it skipped a stage, only the last one lights up. Going back to an earlier stage doesn't light up.
+- When a check fails, a branch conflicts or a wait times out, the task's first line in In progress lights up red and fades within a second. So does that of a task whose check was killed. If the task stood in Merge, a red light runs back up to that line first. The light takes about half a second. A key, a click or a new window size ends it early, and without room for both lines on the screen there is none.
+- When a task merges, its line in Merge lights up green and fades to light gray within a second.
 - When `QUEST COMPLETE` appears, the bell rings, its line lights up gold, and three fireworks go off all over the page for 3 seconds. They show only where the page is empty and never cover any text.
 
 However much comes up in one update, the bell rings once. What was already there when you opened the dashboard neither rings nor lights up.
 
-Two things keep moving as long as they last. The stage of a running check and its square slowly get darker and brighter. So do the `!`, the stage and the square of a task that waits for your approval. On a task's own page, a light runs along the arrows to the step it is at while it is in `review`, `queued` or `checking`.
+Two things keep moving as long as they last. The name of a task that is being checked slowly gets darker and brighter. So do the `!`, the stage and the square of a task that waits for your approval. On a task's own page, a light runs along the arrows to the step it is at while it is in `review`, `queued` or `checking`.
 
 `m` turns all of that off, and the colors and the bell stay. With `NO_COLOR` set the bell still rings and nothing moves or lights up. Whether you hear the bell is up to your terminal's settings.
 
@@ -74,17 +75,17 @@ The combo counts the merges since you opened the dashboard, on all integration b
 
 ### Stages
 
-Tasks are listed in this order, so the ones to look at come first. The name of the stage has its color.
+Tasks are listed in this order, so the ones to look at come first. The one in `checking` stands in Merge, and the others are in In progress. The name of the stage has its color.
 
-The colors follow the rarity colors of items in games, and get rarer the closer a task is to done. Gold and red stand apart from them. Gold is only for what needs you.
+From `coding` to `checking`, the colors follow the rarity colors of items in games and get rarer the closer a task is to its merge. A merged task is light gray, as there is nothing left to do about it. Gold and red stand apart from them. Gold is only for what needs you.
 
 | Stage | Color |
 |---|---|
 | `coding` | Gray |
 | `review` | White |
 | `queued` | Blue |
-| `checking` | Purple |
-| Done | Orange, on the title of the task |
+| `checking` | Purple, on the title of the task |
+| Done | Light gray, on the title of the task |
 | `idle` | A darker gray |
 | `approval` | Gold |
 | `failed`, `stalled` | Red |
@@ -133,8 +134,8 @@ The diff can hold anything an agent wrote. Characters that a terminal would act 
 Every page fills the window and follows it while you drag it to another size. The selected row and what stands at the top of a page you scrolled stay where they are, as far as the new size has room for them, and are back once the window is as large as before. The question whether to approve stays too. In a window that is too small to show it, `y` does nothing.
 
 - From 173 columns on, Events has a column of its own on the right. In a narrower window it is below the other boxes.
-- The tasks get the height first: one line each, then two. Notes that take more than one line come next, those of tasks that need you first. After them come up to five events, and Merge gets what is left. The line about the running check comes first there. Below it are at least three done tasks, or none. With none, the title still counts them, and where there is a line left it reads like `+9 more   d shows them`. When nothing is being checked and no done tasks fit, Merge takes one line. When there is no room for Events, the first line of the page counts what you haven't seen, as in `3 new`. In progress scrolls when its tasks don't fit, and what needs you stays at the top.
-- With `e` the events come before everything but what needs you, its next step and one task. The keys at the bottom leave out `m` where the others need the room, `e` where that leaves fewer than three events, and `d` where Merge has no room to list them all.
+- The tasks get the height first: one line each, then two. Notes that take more than one line come next, those of tasks that need you first. After them come up to five events, and Merge gets what is left. The task that is being checked comes first there, before tasks that don't need you. Where its box doesn't fit, it takes one line that starts with `Merge`, and `+1 more` counts any others. A lock that may be left behind or can't be read goes before them there, as you can still select a task to see it. Below it are at least three done tasks, or none. With none, the title still counts them, and where there is a line left it reads like `+9 more   d shows them`. When nothing is being checked and no done tasks fit, Merge takes one line. When there is no room for Events, the first line of the page counts what you haven't seen, as in `3 new`. In progress scrolls when its tasks don't fit, and what needs you stays at the top.
+- With `e` the events come before everything but what needs you, its next step, the line about a running check and one task. The keys at the bottom leave out `m` where the others need the room, `e` where that leaves fewer than three events, and `d` where Merge has no room to list them all.
 - The smallest size is 60 columns by 14 lines. In a smaller window the dashboard only says so.
 
 ## What it reads

@@ -237,6 +237,7 @@ class ForApprovalTest(ForApprovalCase):
         wait = self.background(worktree, "--for-approval")
         state = self.until_phase("fewer", wait_state.APPROVAL)
         self.assertEqual(state.refused, self.sha("refs/plyline/approved/fewer"))
+        self.assertNotIn(state.digest, (None, digest))
         time.sleep(SOME_LOOKS)
         self.assertIsNone(wait.poll())
         self.assertRegex(self.listed()[0], r"\| needs approval for ")
@@ -259,6 +260,7 @@ class ForApprovalTest(ForApprovalCase):
         state = self.until_state("fewer", lambda state: state.refused == given,
                                  "the wait never turned the approval down")
         self.assertEqual((state.phase, state.since, state.head), (wait_state.APPROVAL, began, later))
+        self.assertEqual(state.digest, approval)
         self.assertIs(self.on_dashboard("fewer").stage, Stage.APPROVAL)
         self.assertIsNone(wait.poll())
         self.assertEqual(self.base_sha(), seeded)
@@ -503,8 +505,9 @@ class OldStateTest(ForApprovalCase):
         self.lacks_approval()
         path = self.state_file()
         left = json.loads(path.read_text(encoding="utf-8"))
-        del left["refused"]
+        del left["refused"], left["digest"]
         path.write_bytes(json.dumps(left).encode())
+        self.assertIsNone(self.states()["fewer"].digest)
         self.assertAsks()
 
 

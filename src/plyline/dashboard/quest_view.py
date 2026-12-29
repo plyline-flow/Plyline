@@ -1,4 +1,5 @@
-"""The box with the tasks in progress: what needs the person pinned to its top, and below it the other tasks and agents
+"""The box with the tasks in progress: what needs the person pinned to its top, and below it the other tasks and
+agents. A task that is being checked stands in Merge instead
 
 A task takes two lines where all of them fit that way. The second one begins with five signs for the steps on the way
 to the integration branch. Lines that are left over go to the notes that take more than one."""
@@ -9,7 +10,7 @@ from ..wait_status import duration
 from .board import ANSWER_AGENT, READ_AND_APPROVE, Attention, Board, Stage, Step, TaskRow
 from .claude_source import Agent
 from .drawing import DIM, GOLD, SELECTED, TEXT, Line, bold, cell, cut, fill, frame, length, on, rule, wrap
-from .effects import CHECK_BREATHS, NEED_BREATHS, Places
+from .effects import NEED_BREATHS, Places
 from .lists import Row, plain, select, visible
 from .words import (AGENTS, SIGN_WIDTH, STAGES, STATE_WIDTH, Marks, agent_key, agent_name, agent_note, agent_time, link,
                     name, plural, worker)
@@ -132,13 +133,14 @@ class Quests:
         asking = {item.key for item in board.attention}
         rows: List[Row] = []
         for row in board.tasks:
-            if row.key not in asking:
+            if row.key not in asking and row.stage is not Stage.CHECKING:
                 rows += [(line, row.key) for line in self.task(row, tall)]
         named = {item.branch for item in board.attention}
         rows += plain([[(" " * SIGN_WIDTH, TEXT), ("Can't read this task yet: ", DIM), (link(branch), TEXT)]
-                       for branch in board.unread if branch not in named])
-        if not board.tasks and not board.unread:
-            rows = plain([[("No tasks in progress", TEXT)],
+                       for branch in board.elsewhere if branch not in named])
+        if not self.count():
+            rows = plain([[("No other tasks in progress", DIM)]] if board.checking or board.strangers else
+                         [[("No tasks in progress", TEXT)],
                           [('An agent begins one with plyline start <branch> "<title>" "<scope>"', DIM)]])
         if board.unmatched:
             rows.append(([(f"Other agents {len(board.unmatched)}", DIM)], None))
@@ -250,8 +252,7 @@ class Quests:
     def moving(self, keys: List[Optional[str]]) -> Places:
         """Where something may move, given the key each line in the box is about"""
         places = Places()
-        breaths = {row.key: CHECK_BREATHS for row in self.board.tasks if row.stage is Stage.CHECKING}
-        breaths.update({pin.item.key: NEED_BREATHS for pin in self.pins if pin.item.branch is not None})
+        breaths = {pin.item.key: NEED_BREATHS for pin in self.pins if pin.item.branch is not None}
         before, at = None, 0  # at counts the lines of a row
         for y, key in enumerate(keys, 1):
             at = at + 1 if key == before else 0
@@ -275,10 +276,13 @@ class Quests:
                 return rows, len(self.pins) - count
         return rows[:room], len(self.pins) - 1
 
+    def count(self):
+        """How many tasks are in progress, without those Merge lists"""
+        return len(self.board.tasks) - len(self.board.checking) + len(self.board.elsewhere)
+
     def title(self) -> Line:
-        board = self.board
-        line = [(f"In progress {len(board.tasks) + len(board.unread)}", bold(TEXT))]
-        count = len(board.attention)
+        line = [(f"In progress {self.count()}", bold(TEXT))]
+        count = len(self.board.attention)
         if count:
             line += [("   ", TEXT), (f"! {count} need{'s' if count == 1 else ''} you", bold(GOLD))]
         return line

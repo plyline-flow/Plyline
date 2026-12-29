@@ -129,10 +129,10 @@ plyline wait                                       # done: merge once the checks
 
 ### Watch the tasks
 
-`plyline dashboard` shows it all on one page in your terminal: what waits for you, who is merging, what each Claude Code subagent does, and what is done but not in `main` yet. Here are the three tasks from the top of this page.
+`plyline dashboard` shows it all on one page in your terminal: what waits for you, which task is being checked, what each Claude Code subagent does, and what is done but not in `main` yet. Here are the three tasks from the top of this page.
 
 <p align="center">
-  <img src="docs/dashboard.gif" width="840" alt="Animation of the dashboard in a terminal with three tasks. Rename getUser() to fetchUser() is checked first and merges. Add a profile page fails its check, and while its agent fixes it, Add search passes and merges. Add a profile page is checked again and merges too. The dashboard then says QUEST COMPLETE, 3 tasks merged, and asks you to try them.">
+  <img src="docs/dashboard.gif" width="840" alt="Animation of the dashboard in a terminal with three tasks. Rename getUser() to fetchUser() moves to the Merge box with a purple light, is checked there, and turns gray once it merges. Add a profile page fails its check and goes back to the tasks in progress. While its agent fixes it, Add search passes and merges. Add a profile page is checked again and merges too. The dashboard then says QUEST COMPLETE, 3 tasks merged, and asks you to try them.">
 </p>
 
 A task that lost tests waits for you: open its page to read the changes, then press `a` and `y` to [approve it](docs/dashboard.md#approving-a-task). The dashboard changes nothing else.
