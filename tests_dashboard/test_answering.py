@@ -231,6 +231,20 @@ class OrderTest(AnsweringCase):
     async def test_the_terminal_is_asked_only_once_it_got_all_of_the_page(self):
         await self.asks_in_time()
 
+    async def test_only_the_wait_for_the_last_page_goes_on(self):
+        """On Windows each one keeps a thread, of which there are few, so that the window would stand still"""
+        watch = self.ready()
+        watch.app.replies = False
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, "enter")
+            with mock.patch.object(watch.app.answering, "waited") as waited:
+                for subject in ("one", "two"):
+                    watch.app.answering.expect(subject)
+                    watch.app.canvas.unsent.clear()
+                    watch.app.post_display_hook()
+                await asyncio.sleep(SILENCE * 2)
+                self.assertNotIn("one", [call.args[0] for call in waited.mock_calls])
+
     async def test_a_terminal_that_goes_back_to_the_shell_is_not_asked(self):
         watch = self.ready()
         async with watch.app.run_test(size=(100, 30)) as pilot:

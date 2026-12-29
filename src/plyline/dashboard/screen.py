@@ -105,6 +105,7 @@ class Dashboard(App):
         self.reviewing = Reviewing(feed.approver)
         self.offers = ()  # of the keys about an approval, those the page shows as last drawn
         self.answering = Answering()
+        self.silence = None  # the timer of the page the terminal was asked about last
         self.confirming = None  # the timer of a y that may turn out to begin a pasted text
         self.leaving = None  # the branches whose approval has to be through before it closes
         self.news = News()
@@ -258,7 +259,10 @@ class Dashboard(App):
             question = self.answering.question()
             if question:
                 self.write(question)
-                self.set_timer(SILENCE, partial(self.no_reply, self.answering.subject))
+                # On Windows each timer keeps one of a few threads, and without a free one the window stands still
+                if self.silence:
+                    self.silence.stop()
+                self.silence = self.set_timer(SILENCE, partial(self.no_reply, self.answering.subject))
 
     def write(self, text):
         self._driver.write(text)
