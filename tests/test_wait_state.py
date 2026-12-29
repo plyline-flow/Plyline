@@ -41,15 +41,21 @@ class StateCase(PlylineTest):
             self.assertLess(time.monotonic(), deadline, f"{what}; the states are {self.states()}")
             time.sleep(0.05)
 
-    def until_phase(self, branch, phase, other_than=None):
+    def until_state(self, branch, holds, what):
+        """The first state of the branch that this holds for. A look can find none, since Windows lets nobody read the
+        file in the moment the wait replaces it"""
         seen = []
 
         def there():
             state = self.states().get(branch)
             seen.append(state)
-            return state is not None and state.phase == phase and state.pid != other_than
-        self.until(there, f"{branch} never got to {phase}")
+            return state is not None and holds(state)
+        self.until(there, what)
         return seen[-1]
+
+    def until_phase(self, branch, phase, other_than=None):
+        return self.until_state(branch, lambda state: state.phase == phase and state.pid != other_than,
+                                f"{branch} never got to {phase}")
 
     def hold_checks(self, then_exit=0):
         """Makes every check last until let_go() is called, and then end with this code"""
@@ -299,8 +305,8 @@ class EndedFromOutsideTest(StateCase):
         wait.terminate()
         wait.wait(timeout=LONG)
         # Windows lets a dead process's locks go a moment later
-        self.until(lambda: not self.states()["stopped"].running, "the terminated wait still counts as running")
-        state = self.states()["stopped"]
+        state = self.until_state("stopped", lambda state: not state.running,
+                                 "the terminated wait still counts as running")
         # Windows has no SIGTERM, so there the process ends without a chance to write anything
         expected = ((wait_state.CHECKING, None, None) if sys.platform == "win32"
                     else (wait_state.ENDED, 143, "stopped by SIGTERM"))
@@ -318,7 +324,7 @@ class EndedFromOutsideTest(StateCase):
             wait.kill()
             wait.wait()
             # Windows lets a dead process's locks go a moment later
-            self.until(lambda: not self.states()["killed"].running, "the killed wait still counts as running")
+            self.until_state("killed", lambda state: not state.running, "the killed wait still counts as running")
             left = self.files()
             self.assertEqual(self.states()["killed"].phase, wait_state.WAITING)
             self.assertEqual(self.files(), left)
