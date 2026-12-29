@@ -31,9 +31,21 @@ You set your test command once, give your agents tasks as usual, and review at t
 - **Made for you if** you run two or more agents at once on a project with tests.
 - **You don't need it yet if** you run one agent at a time.
 
+## The dashboard
+
+`plyline dashboard` shows the work on one page in your terminal: what waits for you, which task is being checked, what each Claude Code subagent does, and what is done but not in `main` yet.
+
+<p align="center">
+  <img src="docs/dashboard.gif" width="840" alt="Animation of the dashboard in a terminal with three tasks. Drop the CSV export removed a test, so it turns gold and waits for you. Add a wishlist merges in the meantime. Enter opens the page of the gold task: the agent's reason, the test that was removed and the change to the test file. The keys a and y approve it, and Esc goes back. The task then moves to the Merge box, is checked there and merges, and so does the last one, Split up checkout. The dashboard says QUEST COMPLETE, 3 tasks merged.">
+</p>
+
+Here a task removed a test, so it waits for your approval while another one merges. You open its page, read what changed and press `a` and `y` to [approve it](docs/dashboard.md#approving-a-task). The task then goes on to its checks. Apart from approvals, the dashboard changes nothing.
+
+It is optional: see [how to install it](#watch-the-tasks).
+
 ## Why
 
-Without Plyline, both A and B from the example above merge, and every agent after that builds on a broken branch. With Plyline, the broken combination never reaches `plyline/beta`, which the docs call the integration branch.
+Without Plyline, both A and B from the example at the top merge, and every agent after that builds on a broken branch. With Plyline, the broken combination never reaches `plyline/beta`, which the docs call the integration branch.
 
 | | Without Plyline | With Plyline |
 |---|---|---|
@@ -129,22 +141,14 @@ plyline wait                                       # done: merge once the checks
 
 ### Watch the tasks
 
-`plyline dashboard` shows it all on one page in your terminal: what waits for you, which task is being checked, what each Claude Code subagent does, and what is done but not in `main` yet. Here are the three tasks from the top of this page.
-
-<p align="center">
-  <img src="docs/dashboard.gif" width="840" alt="Animation of the dashboard in a terminal with three tasks. Rename getUser() to fetchUser() moves to the Merge box with a purple light, is checked there, and turns gray once it merges. Add a profile page fails its check and goes back to the tasks in progress. While its agent fixes it, Add search passes and merges. Add a profile page is checked again and merges too. The dashboard then says QUEST COMPLETE, 3 tasks merged, and asks you to try them.">
-</p>
-
-A task that lost tests waits for you: open its page to read the changes, then press `a` and `y` to [approve it](docs/dashboard.md#approving-a-task). The dashboard changes nothing else.
-
-It comes with an extra. Install that, run the dashboard in the repo or any of its worktrees, and press `q` to close it:
+[The dashboard](#the-dashboard) comes with an extra. Install that, run the dashboard in the repo or any of its worktrees, and press `q` to close it:
 
 ```bash
 uv tool install "plyline[dashboard]"    # or: pipx install --force "plyline[dashboard]"
 plyline dashboard
 ```
 
-[The dashboard](docs/dashboard.md) explains the page, the keys and what it can't see.
+[Its own page](docs/dashboard.md) explains the stages, the keys and what it can't see.
 
 ## Ways to use it
 
