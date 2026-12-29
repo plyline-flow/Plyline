@@ -141,15 +141,16 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now, combo
                 events if events_size else (),
                 range(len(top) + events_at, len(top) + events_at + events_size) if scrolls else range(0),
                 {key for key, _ in keys},
-                places(quests.places, len(top), rows, {row.key for row in board.checking} if boxed else set()))
+                places(quests.places, len(top), rows, left, {row.key for row in board.checking} if boxed else set()))
 
 
-def places(quests: Places, below, rows: List[Row], checking: Set[str]) -> Places:
+def places(quests: Places, below, rows: List[Row], width, checking: Set[str]) -> Places:
     """Where something may move on the page. The box with the tasks is the first, below that many lines, and fireworks
     may use all but the first line and the last. checking has the keys of the tasks that Merge has in its box"""
     checked = {below + at: key for at, (_, key) in enumerate(rows) if key in checking}
     done = {below + at: key for at, (_, key) in enumerate(rows) if key and key.startswith(MERGE)}
     return Places({**{below + y: key for y, key in quests.heads.items()}, **checked, **done},
+                  {below + at: key for at, (_, key) in enumerate(rows) if key}, width,
                   {**{below + y: breath for y, breath in quests.breaths.items()},
                    **dict.fromkeys(checked, CHECK_BREATH)},
                   range(1, below + len(rows)))

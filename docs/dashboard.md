@@ -60,8 +60,8 @@ In a lower window each task takes one line without the squares, and the line at 
 While the dashboard is open, it points out what is new:
 
 - When a task comes to need your approval, the terminal bell rings and its row lights up gold, then fades over 2 seconds.
-- When a task gets further, its first line lights up in the color of the new stage and fades within a second: white for `review`, blue for `queued`. When it moves to Merge to be checked, its line there lights up purple. So a task you approved lights up as it goes on. If it skipped a stage, only the last one lights up. Going back to an earlier stage doesn't light up.
-- When a check fails, a branch conflicts or a wait times out, the task's first line in In progress lights up red and fades within a second. So does that of a task whose check was killed.
+- When a task gets further, its first line lights up in the color of the new stage and fades within a second: white for `review`, blue for `queued`. When it moves to Merge to be checked, a purple light runs down the page from where it stood, and its line lights up purple as the light arrives. So a task you approved lights up as it goes on. If it skipped a stage, only the last one lights up. Going back to an earlier stage doesn't light up.
+- When a check fails, a branch conflicts or a wait times out, the task's first line in In progress lights up red and fades within a second. So does that of a task whose check was killed. If the task stood in Merge, a red light runs back up to that line first. The light takes about half a second. A key, a click or a new window size ends it early, and without room for both lines on the screen there is none.
 - When a task merges, its line in Merge lights up green and fades to light gray within a second.
 - When `QUEST COMPLETE` appears, the bell rings, its line lights up gold, and three fireworks go off all over the page for 3 seconds. They show only where the page is empty and never cover any text.
 

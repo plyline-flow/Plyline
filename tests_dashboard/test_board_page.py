@@ -220,6 +220,8 @@ class CheckingTest(PageTest):
                 for given, box, says in steps:
                     with self.subTest(size=size, says=says):
                         await watch.show(pilot, look(**{"bases": [base(old)], **given}))
+                        watch.now += 1
+                        watch.app.move()
                         self.assertEqual(len(watch.selected), 1)
                         self.assertRegex(watch.selected[0], says)
                         self.assertIn(watch.selected[0], boxes(watch.lines)[box])

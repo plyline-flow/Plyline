@@ -177,6 +177,8 @@ class Dashboard(App):
         """The events on the screen are no longer new. Those there was no room for are, and those that show only when
         asked for"""
         self.settle()
+        # Nobody has to wait for a row that is still on its way
+        self.motion.land(self.clock())
         if self.page and self.page.events:
             # Without those that are gone, which would add up while the dashboard stays open
             self.choice.seen = self.event_keys() & self.choice.seen | {event.key for event in self.page.events}
@@ -242,7 +244,7 @@ class Dashboard(App):
         if width and height:
             now = self.clock()
             lines = self.lines(width, height, now)
-            self.motion.lay(lines, self.places)
+            self.motion.lay(lines, self.places, now)
             moved = self.motion.frame(now)
             self.canvas.show([moved.get(y, line) for y, line in enumerate(lines)])
             self.move_on()
@@ -453,6 +455,7 @@ class Dashboard(App):
         self.wheel(event, -1)
 
     def wheel(self, event, by):
+        self.motion.land(self.clock())
         if self.page and self.page.over_events(event.screen_x, event.screen_y):
             self.scroll_events(by)
         else:

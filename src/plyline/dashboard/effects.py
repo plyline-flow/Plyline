@@ -1,5 +1,5 @@
-"""How a line looks while something moves on it: a row that lights up once, a sign that breathes, fireworks, and the
-light that runs along the arrows between a task's steps
+"""How a line looks while something moves on it: a row that lights up once, a sign that breathes, fireworks, the light
+that runs along with a task from one box to another, and the one along the arrows between a task's steps
 
 Each takes a line of the page at rest and changes its colors. Only fireworks add characters, and only where nothing
 stands."""
@@ -11,7 +11,7 @@ from typing import Dict, List, NamedTuple, Sequence, Tuple
 
 from rich.cells import cell_len
 
-from .drawing import BACKGROUND, FRAME, GOLD, ORANGE, PURPLE, Line, append, bold, length, mix, pieces
+from .drawing import BACKGROUND, FRAME, GOLD, ORANGE, PURPLE, TEXT, Line, append, bold, length, mix, pieces
 from .words import SIGN_WIDTH, STATE_WIDTH
 
 # How much of its color a row has as it lights up
@@ -20,6 +20,9 @@ FLASH = 0.85
 READABLE = 4.5
 WHITE, BLACK = "#ffffff", "#000000"
 AMBER = "#ffd27a"
+# The light that runs along with a task: how long it takes, how bright it is, and how many lines behind it still glow
+SWEEP_TAKES, SWEEP, TAIL = 0.45, 0.7, 4
+STEPS = " ■▪"  # what the steps are drawn with, whose colors tell how far a task is
 SPARKS, SPARK_LASTS = 34, 1.6
 SIGNS, ASCII_SIGNS = "*·+★", "*.+*"
 # In a sky of this size a burst has this reach, and it shrinks along with a smaller one
@@ -47,6 +50,8 @@ CHECK_BREATH = Breath(PURPLE, 2, 0.7, 0.85, math.inf)
 class Places:
     """Where on a page something may move, by the number of the line"""
     heads: Dict[int, str] = field(default_factory=dict)  # the key each row's first line is about
+    rows: Dict[int, str] = field(default_factory=dict)  # the same for each of its lines
+    rows_width: int = 0  # beyond that column stands something else
     breaths: Dict[int, Breath] = field(default_factory=dict)
     sky: range = range(0)  # the lines fireworks may use
     # (line, piece of it) of each arrow on the way to the step a task is at
@@ -113,13 +118,51 @@ def inside(line: Line) -> slice:
 
 def flash(line: Line, color, part) -> Line:
     """The row in that much of the color"""
-    within = inside(line)
+    return _shine(line, inside(line), color, part)
+
+
+def _shine(line: Line, within: slice, color, part) -> Line:
     lit: Line = []
     for text, style in line[within]:
         is_bold, ink, behind = parts(style)
         now = mix(color, part, behind or BACKGROUND)
-        lit.append((text, styled(is_bold, readable(ink, now), now)))
+        stays = ink == FRAME or not text.strip(STEPS)
+        lit.append((text, styled(is_bold, ink if stays else readable(ink, now), now)))
     return [*line[:within.start], *lit, *line[within.stop:]]
+
+
+def _across(line: Line, width) -> slice:
+    """The pieces in the first columns of the page, without the frame at both ends of a row"""
+    at = column = 0
+    while column < width and at < len(line):
+        column += cell_len(line[at][0])
+        at += 1
+    return slice(1, at - 1) if line[0] == ("║ ", FRAME) else slice(0, at)
+
+
+def blank(line: Line, width) -> Line:
+    """The line with nothing in its row yet"""
+    within = _across(line, width)
+    return [*line[:within.start], *((" " * cell_len(text), TEXT) for text, _ in line[within]), *line[within.stop:]]
+
+
+def sweep_lasts(source, target):
+    """How many seconds until the last glow is gone, for a light that runs from one line to another"""
+    return SWEEP_TAKES * (1 + (TAIL - 1) / abs(target - source))
+
+
+def sweep(lines: Dict[int, Line], source, target, width, color, since) -> Dict[int, Line]:
+    """{line number: the line} of those the light is on, this many seconds after it left. The line it runs to isn't
+    among them, as that one lights up by itself"""
+    way = 1 if target > source else -1
+    head = abs(target - source) * since / SWEEP_TAKES
+    done = {}
+    for passed, y in enumerate(range(source, target, way)):
+        behind = head - passed
+        part = 1 - behind / TAIL if behind >= 0 else 1 + behind
+        if part > 0:
+            done[y] = _shine(lines[y], _across(lines[y], width), color, SWEEP * part)
+    return done
 
 
 def breathe(line: Line, breath: Breath, now) -> Line:

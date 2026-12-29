@@ -15,6 +15,7 @@ from test_looks import is_lit, lit_rows, pieces
 from test_resizing import resize, wheel
 from textual.events import MouseScrollDown
 
+LANDED = 0.45  # seconds until a task that moves to another box shows there
 SIZES = ((60, 14), (100, 30), (160, 40), (180, 50))
 
 
@@ -68,15 +69,17 @@ class MotionTest(unittest.IsolatedAsyncioTestCase):
 
 class StageTest(MotionTest):
     async def flashes(self, *stages):
-        """After each stage but the first, the color the task's row is lit in half a second later, if it is"""
+        """After each stage but the first, the color the task's row is lit in half a second after it shows, if it is"""
         watch = Watch(at_stage(stages[0]))
         found = []
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             self.assertEqual(lit_rows(watch), [])
-            for stage in stages[1:]:
+            for before, stage in zip(stages, stages[1:]):
                 watch.now += 10
                 await watch.show(pilot, at_stage(stage))
+                if before != "checking" == stage or (before, stage) == ("checking", "failed"):
+                    self.at(watch, watch.now + LANDED)
                 self.assertRegex(watch.lines[row(watch)], rf" {stage} ")
                 self.at(watch, watch.now + 0.5)
                 y = row(watch)
@@ -559,7 +562,7 @@ class UseTest(MotionTest):
                     await pilot.pause()
                     steps.append((watch.lines[1:], watch.app.choice.key, watch.app.detail))
 
-                await shows(0.1)
+                await shows(LANDED)
                 for key in ("j", "j", "pagedown", "k", "d", "e", "pagedown", "e", "enter", "j", "escape"):
                     await press(pilot, key)
                     await shows(0.1)
