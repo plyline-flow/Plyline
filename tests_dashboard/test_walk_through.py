@@ -11,6 +11,7 @@ from support import BASE, PYTHON, TESTS, git, write
 from walking import PATIENCE, WalkCase
 
 from plyline import wait_state
+from plyline.dashboard.board import EventKind
 from plyline.dashboard.feed import LOCAL_EVERY
 from plyline.dashboard.screen import LOOK_EVERY
 
@@ -68,11 +69,19 @@ class WalkTest(WalkCase):
         worktree = self.start("feat/a", self.without("one"), title="A")
         app = self.open()
 
-        async def asked(pilot, times):
-            await self.sees(pilot, r"approval +\[A\]", rf"(?s)(\[A\] needs your approval.*){{{times}}}")
+        def times():
+            """Not from the screen, where the box may have no room for all of them"""
+            return sum(event.kind is EventKind.NEEDS_APPROVAL for event in app.shown.board.events)
+
+        async def asked(pilot, count):
+            await self.sees(pilot, r"approval +\[A\]", r"\[A\] needs your approval")
+            until = time.monotonic() + PATIENCE
+            while times() < count and time.monotonic() < until:
+                await pilot.pause(0.1)
+            # Long enough for another look at the remote and at the wait
             for _ in range(20):
                 await pilot.pause(0.1)
-            self.assertEqual("\n".join(screen_lines(app)).count("[A] needs your approval"), times)
+            self.assertEqual(times(), count)
 
         async with app.run_test(size=(100, 30)) as pilot:
             self.lacks_approval(worktree)

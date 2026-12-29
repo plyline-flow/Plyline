@@ -76,11 +76,12 @@ class ApprovalTest(GameTest):
 
     async def test_one_approval_rings_once_and_is_one_event_until_other_changes_ask(self):
         """AC47: the agent's wait ends, it waits again for the approval, and later changes its tests once more"""
-        stays = asking(since=NOW + 5)._replace(phase="approval", code=None, running=True)
+        first, other = (asking(since=NOW + at)._replace(digest=digest) for at, digest in ((1, "d1"), (20, "d2")))
+        stays = first._replace(phase="approval", since=NOW + 5, code=None, running=True)
         approved = task()._replace(approval=Approval("p1", NOW + 10))
-        steps = [(task(), asking(since=NOW + 1), 1, 1), (task(), stays, 0, 1), (approved, stays, 0, 1),
-                 (approved, asking(since=NOW + 20), 1, 2),
-                 (approved, stays._replace(since=NOW + 25, refused="p1"), 0, 2)]
+        steps = [(task(), first, 1, 1), (task(), stays, 0, 1), (approved, stays, 0, 1),
+                 (approved, other, 1, 2),
+                 (approved, stays._replace(since=NOW + 25, refused="p1", digest="d2"), 0, 2)]
         watch, events = Watch(look([task()])), ()
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
