@@ -74,6 +74,30 @@ class ApproverCase(PlylineTest):
         os.chmod(hooks / name, 0o755)
         return ran
 
+    def lose_the_config(self, times, then=lambda: None):
+        """Has that many pushes find a config they can't read, as when another git is just replacing it on Windows.
+        Returns the list that gets each push that is tried"""
+        config, kept = self.main / ".git" / "config", self.tmp / "kept"
+        run_once, pushes = self.approver.git._run_once, []
+
+        def run(args, env, keep_cr):
+            if args[0] != "push":
+                return run_once(args, env, keep_cr)
+            pushes.append(args)
+            if len(pushes) > times:
+                return run_once(args, env, keep_cr)
+            config.rename(kept)
+            config.mkdir()
+            try:
+                return run_once(args, env, keep_cr)
+            finally:
+                config.rmdir()
+                kept.rename(config)
+                then()
+
+        self.approver.git._run_once = run
+        return pushes
+
 
 class ApproverTest(ApproverCase):
     def test_it_reads_what_plyline_approve_shows_and_changes_nothing(self):
@@ -269,6 +293,35 @@ class ApproverTest(ApproverCase):
         self.slow_hook("pre-receive", 0)
         self.approver.send(left)
         self.assertIs(self.answered().phase, Phase.APPROVED)
+
+    def test_a_push_that_could_not_read_the_config_is_tried_again_and_recorded_once(self):
+        ran, page = self.slow_hook("post-receive", 0), self.ready()
+        pushes = self.lose_the_config(times=1)
+        self.approver.send(page)
+        done = self.answered()
+        self.assertIs(done.phase, Phase.APPROVED, done.said)
+        self.assertEqual(len(pushes), 2)
+        self.assertEqual(ran.read_text().split(), ["ran"])
+        self.assertEqual(git(self.store, "rev-list", "--count", APPROVED), "1")
+        self.assertEqual(self.told, ["approved"])
+
+    def test_a_push_that_never_could_read_the_config_does_not_count(self):
+        page = self.ready()
+        self.lose_the_config(times=100)
+        self.approver.send(page)
+        left = self.answered()
+        self.assertIs(left.phase, Phase.READY)
+        self.assertRegex(left.said, "Not approved: .*reading the configuration files")
+        self.assertIsNone(self.sha(APPROVED))
+        self.assertEqual(self.told, [])
+
+    def test_closing_leaves_no_further_try_of_the_push(self):
+        page = self.ready()
+        self.lose_the_config(times=1, then=self.approver.stop)
+        self.approver.send(page)
+        self.assertIs(self.answered().phase, Phase.READY)
+        self.assertIsNone(self.sha(APPROVED))
+        self.assertEqual(self.told, [])
 
     def test_a_missing_name_for_the_commit_is_told_in_gits_own_words(self):
         page = self.ready()
