@@ -2,10 +2,11 @@
 from typing import List, Optional, Sequence, Union
 
 from ..wait_status import duration
-from .board import Board, DoneRow, Event, Step, Steps, TaskRow
+from .board import Board, DoneRow, Event, Stage, Step, Steps, TaskRow
 from .claude_source import Agent
 from .drawing import DIM, FRAME, GOLD, TEXT, Line, bold, cell, cut, ends, fill, length, wrap
-from .words import (AGENTS, MERGED, STAGES, STEPS, agent_key, agent_name, agent_note, agent_time, block, clock,
+from .quest_view import squares
+from .words import (AGENTS, MERGED, STAGES, STEPS, Marks, agent_key, agent_name, agent_note, agent_time, block, clock,
                     event_line, link, name, step_style, worker)
 
 LABEL_WIDTH = 10
@@ -24,12 +25,12 @@ def find(board: Board, key) -> Optional[Item]:
     return next((agent for agent in board.unmatched if agent_key(agent) == key), None)
 
 
-def draw(board: Board, key, seen, width, now, approval: Sequence[Part] = ()) -> List[Part]:
+def draw(board: Board, key, seen, width, now, marks: Marks, approval: Sequence[Part] = ()) -> List[Part]:
     """All of it, however long: the screen scrolls it. approval is what the task asks the person to approve"""
     width -= 2
     item = find(board, key)
     if isinstance(item, TaskRow):
-        parts = task(item, board, seen, width, now)
+        parts = task(item, board, seen, width, now, marks)
     elif isinstance(item, DoneRow):
         parts = done(item, board, seen, width, now)
     elif item is not None:
@@ -41,11 +42,11 @@ def draw(board: Board, key, seen, width, now, approval: Sequence[Part] = ()) -> 
     return [*parts[:ABOUT], *approval, *parts[ABOUT:]]
 
 
-def task(row: TaskRow, board: Board, seen, width, now) -> List[Part]:
+def task(row: TaskRow, board: Board, seen, width, now, marks: Marks) -> List[Part]:
     color = STAGES[row.stage]
     parts = [title(link(name(row)), TEXT, row.stage.value, color, width),
              about(row.branch, None if row.agent is None else worker(row, board.problem), row.elapsed, width),
-             [[(text, DIM)] for text in wrap(row.note, width)],
+             note(row, marks, width),
              [[], *flow(row.steps, base_name(row.base), width), []]]
     if row.reason:
         parts.append(fact("Reason", row.reason, width, color))
@@ -107,15 +108,23 @@ def about(branch, agent_kind, elapsed, width) -> List[Line]:
     return [[(line, TEXT)] for line in wrap("   ".join(filter(None, known)), width)]
 
 
+def note(row: TaskRow, marks: Marks, width) -> Part:
+    """With the squares of the main page where the changes to approve push the boxes of the steps out of view"""
+    steps: Line = [*squares(row, marks), ("  ", TEXT)] if row.stage is Stage.APPROVAL else []
+    lines = wrap(row.note, width - length(steps))
+    return [[*(steps if at == 0 else [(" " * length(steps), TEXT)]), (line, DIM)] for at, line in enumerate(lines)]
+
+
 def fact(label, text, width, style=TEXT) -> List[Line]:
     first, *others = wrap(text, width - LABEL_WIDTH)
     return [[(cell(label, LABEL_WIDTH), DIM), (first, style)],
             *([(" " * LABEL_WIDTH, DIM), (line, style)] for line in others)]
 
 
-def heading(text, width, right="") -> Line:
-    title, note = f"{text} ", f" {right}" if right else ""
-    return [(title, bold(TEXT)), ("─" * (width - len(title) - len(note)), FRAME), (note, DIM)]
+def heading(text, width, right="", color=TEXT) -> Line:
+    end: Line = [(f" {right} ", DIM), ("═", FRAME)] if right else []
+    start: Line = [("═ ", FRAME), (f"{text} ", bold(color))]
+    return [*start, ("═" * (width - length([*start, *end])), FRAME), *end]
 
 
 def base_name(base):

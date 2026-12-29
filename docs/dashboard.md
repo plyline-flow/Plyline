@@ -115,7 +115,7 @@ An agent is `running`, `finished`, `stopped` when you or its session stopped it,
 
 ## Approving a task
 
-The page of a task that waits for your approval begins with what you would allow. It has the same lists as [`plyline approve`](commands.md#reasons-and-approvals): how many tests are lost, the agent's reason, the tests removed, the markers added and the hollow tests. Below them is the whole change to the test files, however long, as `git diff` shows it. The task's steps, agents and events follow after that.
+The page of a task that waits for your approval begins with what you would allow. It has the same lists as [`plyline approve`](commands.md#reasons-and-approvals): how many tests are lost, the agent's reason, the tests removed, the markers added and the hollow tests. Below them is the whole change to the test files, however long, as `git diff` shows it. The names of the removed tests are red. The task's steps, agents and events follow after that, so the five squares from the main page stand near the top to show how far the task is.
 
 Once all of it is there, the last line offers `a approve`. Press `a`, and the dashboard asks whether to approve these changes for this branch. `y` approves, Esc or `n` cancels, and nothing is written before `y`. If you haven't scrolled to the end of the changes, the question says how many lines you haven't seen. On the main page and on any other task's page, `a` does nothing.
 

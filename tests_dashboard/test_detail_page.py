@@ -1,8 +1,10 @@
 """The page about one task or agent"""
+import re
 import unittest
 
 from scene import (BASE, HOUR, MINUTE, AgentState, Watch, ago, agent, base, ended, held, look, merge, press, task)
 from rich.cells import cell_len
+from test_resizing import SIZES
 
 LOG = "/home/dev/shop/.git/plyline/logs/feat-login-check1.log"
 
@@ -28,6 +30,19 @@ class DetailTest(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(text, r"senior +Review 登入 +model-b +running +2m")
         self.assertRegex(text, r"implementer +Build the login page +model-a +running +30m")
         self.assertIn("Edit: login.py; 5s ago", text)
+
+    async def test_its_headings_have_the_double_line_of_the_main_page_and_nothing_stands_beside_the_text(self):
+        """AC49: whoever copies a path takes no frame along"""
+        for size in SIZES:
+            with self.subTest(size=size):
+                lines = await self.opened(size=(size[0], 60), tasks=[task()], agents=[agent()])
+                lines = [line.rstrip() for line in lines]
+                self.assertRegex("\n".join(lines), r"(?m)^ ═ Agents 1 ═+ worked ═$")
+                self.assertRegex("\n".join(lines), r"(?m)^ ═ Events ═+$")
+                self.assertEqual({cell_len(line) for line in lines if line.startswith(" ═")}, {size[0] - 1})
+                self.assertFalse([line for line in lines if re.search("[║╔╗╚╝]", line)])
+                # The boxes of the steps tell as much
+                self.assertNotIn("■", "\n".join(lines))
 
     async def test_a_failed_check_shows_the_reason_and_the_whole_path_of_the_log(self):
         """AC3"""
