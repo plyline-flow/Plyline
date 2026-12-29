@@ -6,7 +6,7 @@ from ..wait_status import Failure, duration
 from .board import Board, Event, EventKind, Stage, Step, TaskRow
 from .claude_source import Agent, State
 from .drawing import (BACKGROUND, BLUE, DIM, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, TEXT, Line, bold, cell, cut,
-                      fill, length, takes_unicode)
+                      fill, length, takes_unicode, widens_signs)
 
 CODE, REVIEW, LOCK, CHECK, MERGED = STEPS = GRAY, TEXT, BLUE, PURPLE, ORANGE  # in the order of a row's steps
 STAGES = {Stage.APPROVAL: GOLD, Stage.FAILED: RED, Stage.STALLED: RED, Stage.CHECKING: CHECK, Stage.QUEUED: LOCK,
@@ -30,12 +30,12 @@ class Marks(NamedTuple):
 
 
 def marks(no_color, encoding) -> Marks:
-    if not takes_unicode(encoding):
+    if not takes_unicode(encoding) or no_color and widens_signs():
         past, here, ahead = "#>-"
     elif no_color:
         past, here, ahead = "■◆·"
     else:
-        past = here = ahead = "■"
+        past = here = ahead = "▪" if widens_signs() else "■"
     # A gray that is too dark to read says nothing where no other sign has a color
     return Marks((past, DIM if no_color else "#7b8794"), here, (ahead, DIM if no_color else "#38424c"))
 

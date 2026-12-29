@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from scene import (HOUR, MINUTE, NOW, Watch, ago, agent, base, checking, ended, held, look, merge,
-                   press, task, waiting)
+                   opened_on, press, task, waiting)
 from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, FRAME, GOLD, ORANGE, PURPLE, RED, SELECTED, TEXT,
                                        mix)
 from plyline.dashboard.effects import FIREWORKS_LAST, SIGNS, fireworks, flash
@@ -370,6 +370,19 @@ class FireworksTest(MotionTest):
                     self.assertEqual({len(line.encode(encoding)) for line in watch.lines}, {100})
                 self.assertFalse(seen & set("·★"))
                 self.assertNotIn("?*", watch.text)
+
+    async def test_an_old_windows_console_gets_no_sign_of_two_columns(self):
+        for environ, has_star in (({}, False), ({"WT_SESSION": "1"}, True)):
+            watch = opened_on("win32", environ, self.before)
+            async with watch.app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                await watch.show(pilot, self.after)
+                seen = set()
+                for tenths in range(30):
+                    self.at(watch, NOW + tenths / 10)
+                    seen |= set(watch.text)
+                self.assertEqual("★" in seen, has_star)
+                self.assertIn("·", seen)
 
     async def test_what_was_complete_at_the_start_has_none(self):
         watch = Watch(self.after)

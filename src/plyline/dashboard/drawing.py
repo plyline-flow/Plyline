@@ -1,6 +1,8 @@
 """Lines of text measured in terminal columns, where a Chinese character takes two, and frames around them
 
 Pieces of a line are plain text next to a style. Nothing reads markup in them, so a title may hold [red] or [link]."""
+import os
+import sys
 from functools import lru_cache
 from typing import List, Sequence, Tuple
 
@@ -152,6 +154,12 @@ def rule(width) -> Line:
 
 def takes_unicode(encoding):
     return encoding.lower().replace("-", "").replace("_", "") in ("utf8", "utf8sig", "cp65001")
+
+
+def widens_signs():
+    """Whether this is the old Windows console. With an East Asian font it draws ■, ◆ and ★ in two columns, which would
+    push the rest of the line to the right. Windows Terminal, which sets this variable, doesn't"""
+    return sys.platform == "win32" and not os.environ.get("WT_SESSION")
 
 
 def encodable(text, encoding):

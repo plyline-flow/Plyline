@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from scene import (APPROVE, BASE, HOUR, MINUTE, AgentState, Delivery, Watch, ago, agent, base, checking, ended,
-                   held, look, merge, press, task, waiting)
+                   held, look, merge, opened_on, press, task, waiting)
 from plyline.dashboard.drawing import BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY, ORANGE, PURPLE, RED, SELECTED, TEXT
 from plyline.dashboard.words import CODING, IDLE
 from rich.cells import cell_len
@@ -400,6 +400,19 @@ class StepsTest(QuestTest):
                                      "".join(sign[word] for word in at.split()), name)
                 self.assertEqual({len(line.encode(encoding)) if encoding != "utf-8" else cell_len(line)
                                   for line in watch.lines}, {100})
+
+    async def test_an_old_windows_console_gets_signs_of_one_column(self):
+        for platform, environ, signs in (("win32", {}, "▪▪▪"), ("win32", {"NO_COLOR": "1"}, "#>-"),
+                                         ("win32", {"WT_SESSION": "1"}, "■■■"), ("linux", {}, "■■■"),
+                                         ("win32", {"WT_SESSION": "1", "NO_COLOR": "1"}, "■◆·")):
+            with self.subTest(platform=platform, environ=environ):
+                watch = opened_on(platform, environ, look(**cast()))
+                async with watch.app.run_test(size=(100, 36)) as pilot:
+                    await pilot.pause()
+                    sign = dict(zip(("past", "here", "ahead"), signs))
+                    for name, at in self.AT.items():
+                        self.assertEqual("".join(text for text, _ in self.steps(watch, name)),
+                                         "".join(sign[word] for word in at.split()), name)
 
     async def test_a_review_that_was_seen_counts_as_past(self):
         given = dict(tasks=[task()], waits=[checking()], locks=[held()])

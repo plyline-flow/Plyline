@@ -51,7 +51,7 @@ The page has three boxes, dressed up as a quest log:
 
 A task takes two lines where there is room for all of them that way. The first has its stage, title, agent and the time since its first agent started. The second has five small squares for how far the task is, and a note on what it is doing or what went wrong, which goes on below where there is room. The squares stand for coding, review, queued, checking and merged. The one the task is at has the color of its stage, and those it is past are light gray. A square is dark when the task has yet to get there, when no review was seen, and when the dashboard can't tell. An approval waits at the third square, and a failure marks the one it happened at.
 
-With `NO_COLOR` set, the squares are `■` for a step the task is past, `◆` for the one it is at and `·` for the others. A terminal that doesn't use UTF-8 gets `#`, `>` and `-`, with or without colors.
+With `NO_COLOR` set, the squares are `■` for a step the task is past, `◆` for the one it is at and `·` for the others. A terminal that doesn't use UTF-8 gets `#`, `>` and `-`, with or without colors. On Windows outside Windows Terminal, the squares are a smaller `▪`, and with `NO_COLOR` also `#`, `>` and `-`. The old console draws the larger signs two columns wide with an East Asian font, which would push the text out of line.
 
 While a check runs, the note says how long checks usually take, as in `checking for 40s of ~1m`. That is the median of the last five merges this clone pushed to the integration branch. Without one, the note has only the time so far.
 
