@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from scene import Screened, screen_lines
+from scene import Screened, screen_lines, settle
 from support import PlylineTest, plyline_command
 
 from plyline import settings
@@ -66,10 +66,13 @@ class WalkCase(unittest.IsolatedAsyncioTestCase, PlylineTest):
             try:
                 for pattern in patterns:
                     self.assertRegex(text, pattern)
-                return text
+                break
             except AssertionError:
                 if time.monotonic() > deadline:
                     raise
+        # A key pressed before the terminal got it wouldn't count
+        await settle(pilot)
+        return text
 
     def wait_for(self, worktree, *args):
         command, environ = plyline_command("wait", *args)
