@@ -1,4 +1,5 @@
 """wait --for-approval: stays until a person approves, without keeping any other task from merging"""
+import contextlib
 import json
 import os
 import subprocess
@@ -23,6 +24,14 @@ ASKS = r"needs approval for \d+[sm]: " + REASON
 FEWER_STILL = {"web/sum.test.js": None}
 # Longer than a few looks at the remote, which are half a second apart at least
 SOME_LOOKS = 2
+# Stands in for the git that reads the refs for a look
+HELD_LOOK = """#!/bin/sh
+if [ -e "{hold}" ]; then
+  : > "{held}"
+  while [ -e "{hold}" ]; do sleep 0.05; done
+fi
+exec git upload-pack "$@"
+"""
 
 
 def looks_in(trace):
@@ -77,6 +86,24 @@ class ForApprovalCase(ListCase):
         git(worktree, "switch", "-q", "fewer")
         return sha
 
+    @contextlib.contextmanager
+    def between_looks(self):
+        """Holds the wait's next look before it reads any ref until the block is done. Even one git update-ref changes
+        several refs one after the other, and a look can come in between"""
+        hold, held, script = (self.tmp / name for name in ("hold", "held", "held_look.sh"))
+        # Only once, since a look can be running the script by the next time
+        if not script.exists():
+            script.write_bytes(HELD_LOOK.format(hold=hold.as_posix(), held=held.as_posix()).encode())
+            git(self.main, "config", f"remote.{'.' if self.SELF else 'origin'}.uploadpack", f'sh "{script.as_posix()}"')
+        if held.exists():
+            held.unlink()
+        hold.touch()
+        try:
+            self.until(held.exists, "the wait never looked again")
+            yield
+        finally:
+            hold.unlink()
+
     def move(self, worktree, head, reason, approval):
         """The task's branch, the reason on its record and its approval change in one moment, so that no look of the
         wait finds only some of them changed"""
@@ -89,7 +116,8 @@ class ForApprovalCase(ListCase):
             git(worktree, "push", "-q", "-f", "origin",
                 *(f"{sha}:refs/kept/{n}" for n, sha in enumerate(filter(None, moved.values()))))
         lines = [f"update {ref} {sha}\n" if sha else f"delete {ref}\n" for ref, sha in moved.items()]
-        subprocess.run(["git", "update-ref", "--stdin"], cwd=self.store, check=True, input="".join(lines).encode())
+        with self.between_looks():
+            subprocess.run(["git", "update-ref", "--stdin"], cwd=self.store, check=True, input="".join(lines).encode())
 
     def base_sha(self):
         return self.sha(f"refs/heads/{BASE}")
