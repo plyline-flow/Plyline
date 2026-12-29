@@ -7,11 +7,10 @@ from unittest import mock
 
 from scene import (HOUR, MINUTE, NOW, AgentState, Watch, ago, agent, base, checking, ended, held, look, merge, press,
                    task, waiting)
-from plyline.dashboard.board import KEEP_EVENTS, Stage, merge_events
+from plyline.dashboard.board import KEEP_EVENTS, merge_events
 from plyline.dashboard.drawing import (BACKGROUND, BLUE, DIM, FRAME, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, SELECTED,
                                        TEXT, length, mix)
 from plyline.dashboard.effects import flash
-from plyline.dashboard.words import CODING, IDLE
 from rich.cells import cell_len
 from test_drawing import luminance
 
@@ -32,9 +31,8 @@ def pieces(app, y):
 
 def is_lit(watch, y):
     """Whether a row on the main page is lit, which it is from one end to the other or not at all"""
-    blocks = [stage.value for stage in Stage]
-    found = {background not in (None, BACKGROUND, SELECTED) for at, text, *_, background in pieces(watch.app, y)
-             if 2 <= at < watch.app.page.rows_width - 2 and text.strip() not in blocks}
+    found = {background not in (None, BACKGROUND, SELECTED) for at, *_, background in pieces(watch.app, y)
+             if 2 <= at < watch.app.page.rows_width - 2}
     if len(found) != 1:
         raise AssertionError(f"only a part of line {y} is lit: {pieces(watch.app, y)}")
     return found.pop()
@@ -42,7 +40,7 @@ def is_lit(watch, y):
 
 def lit_rows(watch):
     """The lines of the main page that are lit, without the notes below the tasks"""
-    below = [y for y, line in enumerate(watch.lines) if "Loot ═" in line or "Combat log ═" in line or "Done " in line]
+    below = [y for y, line in enumerate(watch.lines) if "Combat log " in line or "Done " in line]
     return [y for y in range(watch.app.canvas.size.height) if is_row(watch, y, min(below, default=99)) and
             is_lit(watch, y)]
 
@@ -72,14 +70,12 @@ class ColorTest(unittest.IsolatedAsyncioTestCase):
         watch = Watch(given, at_rest=True)
         async with watch.app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            blocks = {text.strip(): background for y in range(40) for _, text, *_, background in pieces(watch.app, y)}
-            colors = {stage: blocks[stage] for stage in
-                      ("coding", "review", "queued", "checking", "failed", "stalled", "approval", "idle")}
-            self.assertEqual(look_of(watch.app, "[CHECK]"), (TEXT, True))  # who has the merge lock
-            self.assertEqual(look_of(watch.app, "[Search]"), (ORANGE, True))
-        self.assertEqual(colors, {"coding": CODING, "review": TEXT, "queued": BLUE, "checking": PURPLE, "failed": RED,
-                                  "stalled": RED, "approval": GOLD, "idle": IDLE})
-        self.assertLess(luminance(IDLE), luminance(CODING))
+            for stage, color in {"coding": GRAY, "review": TEXT, "queued": BLUE, "checking": PURPLE, "failed": RED,
+                                 "stalled": RED, "approval": GOLD, "idle": DIM}.items():
+                self.assertEqual(look_of(watch.app, stage), (color, True))
+            below = next(y for y, line in enumerate(watch.lines) if "Merge   Done 1" in line)
+            for text, color in (("[CHECK]", PURPLE), ("[QUEUE]", BLUE), ("[Search]", ORANGE)):
+                self.assertEqual(look_of(watch.app, text, below), (color, True))
         self.assertLess(luminance(DIM), luminance(GRAY))
 
     async def steps(self, size=(100, 30), **given):
@@ -150,7 +146,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
 
     def rows(self, watch, title="新的 title"):
         """(the line of its event, its line under Done)"""
-        event = next(n for n, line in enumerate(watch.lines) if f"loot: [{title}]" in line)
+        event = next(n for n, line in enumerate(watch.lines) if f"[{title}] merged" in line)
         done = next(n for n, line in enumerate(watch.lines) if title in line and "ago ║" in line)
         return event, done
 
@@ -177,10 +173,10 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
                     watch.now = NOW + passed
                     watch.app.draw()
                     self.assertEqual(lit_rows(watch), [])
-                self.assertIn("You receive loot: [新的 title]", watch.lines[event])
+                self.assertIn("[新的 title] merged", watch.lines[event])
                 for _ in range(2):
-                    self.assertEqual(look_of(watch.app, "You receive loot: [新的 title]"), (DIM, False))
-                    self.assertEqual(look_of(watch.app, "[新的 title]"), (ORANGE, True))
+                    self.assertIn(("[新的 title]", DIM, False), [piece[1:4] for piece in pieces(watch.app, event)])
+                    self.assertEqual(look_of(watch.app, "[新的 title]", done), (ORANGE, True))
                     await press(pilot, "j", "k")
 
     async def test_only_what_is_new_lights_up(self):
@@ -191,7 +187,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
                 watch.now = NOW + passed
                 watch.app.draw()
                 self.assertEqual(lit_rows(watch), [])
-            self.assertIn("You receive loot: [新的 title]", watch.text)
+            self.assertIn("[新的 title] merged", watch.text)
             newer = merge("feat/x", "m3", ago(0), "Other")
             await watch.show(pilot, look(bases=[base(newer, *self.after["bases"][0].merges)]))
             watch.now += 0.5
@@ -260,7 +256,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
             await watch.show(pilot, look(**self.after))
             watch.now += 0.5
             watch.app.draw()
-            y = next(n for n, line in enumerate(watch.lines) if "You receive loot: [新的 title]" in line)
+            y = next(n for n, line in enumerate(watch.lines) if "[新的 title] merged" in line)
             self.assertEqual({background for *_, background in pieces(watch.app, y)} - {BACKGROUND}, {None})
 
     async def test_the_screen_is_drawn_more_often_only_while_a_row_is_lit(self):
@@ -295,7 +291,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
                 watch.now += 0.5
                 watch.app.draw()
                 self.assertEqual(lit_rows(watch), [])
-                self.assertIn("You receive loot: [新的 title]", watch.text)
+                self.assertIn("[新的 title] merged", watch.text)
 
     async def test_an_agent_that_finished_gets_a_green_check_mark_and_no_light(self):
         watch = Watch(look(tasks=[task("feat/x", "Other")], agents=[agent("done", "feat/x")]))
@@ -323,7 +319,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
             watch = Watch(look(**given), encoding=encoding)
             async with watch.app.run_test(size=(100, 34)) as pilot:
                 await press(pilot, "e")
-                what = r"You receive loot|\[\S+\] ([✓+] )?agent (started|finished):"
+                what = r"\[\S+\] (merged|([✓+] )?agent (started|finished):)"
                 starts = {cell_len(line[:re.search(what, line).start()])
                           for line in watch.lines if re.search(what, line)}
                 self.assertEqual(sum(bool(re.search(what, line)) for line in watch.lines), 4)
@@ -331,9 +327,9 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_terminal_that_lacks_the_signs_gets_ascii(self):
         given = dict(tasks=[task("feat/x", "Other")], agents=[finished()], bases=[base(merge())])
-        for encoding, merged, ended_well in (("ascii", "You receive loot: [Search]", "+ agent finished:"),
-                                             ("cp1252", "You receive loot: [Search]", "+ agent finished:"),
-                                             ("big5", "You receive loot: [Search]", "+ agent finished:")):
+        for encoding, merged, ended_well in (("ascii", "[Search] merged", "+ agent finished:"),
+                                             ("cp1252", "[Search] merged", "+ agent finished:"),
+                                             ("big5", "[Search] merged", "+ agent finished:")):
             watch = Watch(look(**given), encoding=encoding)
             async with watch.app.run_test(size=(100, 34)) as pilot:
                 await press(pilot, "e")
@@ -346,7 +342,7 @@ class MergeTest(unittest.IsolatedAsyncioTestCase):
         watch = Watch(look(bases=[base(merge(title=name, into=name), name=name)]))
         async with watch.app.run_test(size=(60, 30)) as pilot:
             await pilot.pause()
-            self.assertRegex(watch.text, r"You receive loot: \[integ\S*\.\.\.\] ")
+            self.assertRegex(watch.text, r"\[integ\S*\.\.\.\] merged")
 
 
 class FlashTest(unittest.TestCase):

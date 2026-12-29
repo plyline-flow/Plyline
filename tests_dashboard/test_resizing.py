@@ -110,9 +110,9 @@ class ScrollTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Task 18", watch.selected[0])
 
     async def test_a_done_row_that_a_small_window_folds_away_is_selected_again_after_it(self):
-        watch = Watch(look([task(f"feat/t{n}", f"Task {n}") for n in range(5)], bases=[base(merge())]))
+        watch = Watch(look([task(f"feat/t{n}", f"Task {n}") for n in range(8)], bases=[base(merge())]))
         async with watch.app.run_test(size=(100, 30)) as pilot:
-            await press(pilot, *["j"] * 5)
+            await press(pilot, *["j"] * 8)
             self.assertIn("Search", watch.selected[0])
             await resize(pilot, (60, 14))
             self.assertNotIn("Search", watch.selected[0])
@@ -121,14 +121,14 @@ class ScrollTest(unittest.IsolatedAsyncioTestCase):
             # A key acts on the row that shows as selected, which is then the one the person chose
             await resize(pilot, (60, 14))
             await press(pilot, "k")
-            self.assertIn("Task 3", watch.selected[0])
+            self.assertIn("Task 6", watch.selected[0])
             await resize(pilot, (100, 30))
-            self.assertIn("Task 3", watch.selected[0])
+            self.assertIn("Task 6", watch.selected[0])
 
     async def test_a_key_in_a_window_that_is_too_small_does_not_choose_what_an_earlier_size_showed(self):
-        watch = Watch(look([task(f"feat/t{n}", f"Task {n}") for n in range(5)], bases=[base(merge())]))
+        watch = Watch(look([task(f"feat/t{n}", f"Task {n}") for n in range(8)], bases=[base(merge())]))
         async with watch.app.run_test(size=(100, 30)) as pilot:
-            await press(pilot, *["j"] * 5)
+            await press(pilot, *["j"] * 8)
             await resize(pilot, (60, 14))
             self.assertNotIn("Search", watch.selected[0])
             await resize(pilot, (50, 10))
@@ -160,14 +160,14 @@ class ScrollTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_wheel_begins_at_what_shows(self):
         agents = [agent(f"a{n}", description=f"Job {n:02}", started=ago(n * MINUTE)) for n in range(1, 60)]
-        watch = Watch(look([task(f"feat/t{n}", f"Task {n}") for n in range(5)], bases=[base(merge())]))
+        watch = Watch(look([task(f"feat/t{n}", f"Task {n}") for n in range(8)], bases=[base(merge())]))
         async with watch.app.run_test(size=(100, 30)) as pilot:
-            await press(pilot, *["j"] * 5)
+            await press(pilot, *["j"] * 8)
             await resize(pilot, (60, 14))
             await wheel(pilot, watch, MouseScrollUp)
-            self.assertIn("Task 3", watch.selected[0])
+            self.assertIn("Task 6", watch.selected[0])
             await resize(pilot, (100, 30))
-            self.assertIn("Task 3", watch.selected[0])
+            self.assertIn("Task 6", watch.selected[0])
         watch = Watch(look([task(status=LONG)], agents=agents))
         async with watch.app.run_test(size=(100, 30)) as pilot:
             await press(pilot, "enter", *["pagedown"] * 2)

@@ -4,7 +4,7 @@ from typing import List, NamedTuple, Tuple
 from ..wait_status import duration
 from .drawing import DIM, GOLD, RED, TEXT, Line, bold, cut, ends, fill, length, wrap
 from .feed import Look
-from .words import clock, plural
+from .words import Marks, clock, plural
 
 MIN_WIDTH, MIN_HEIGHT = 60, 14
 ROOMY = 20  # lines from which on trouble may take two
@@ -18,6 +18,7 @@ class Setting(NamedTuple):
     every: float  # seconds between two reads of the remote
     began: float
     no_color: bool
+    marks: Marks
 
 
 def header(look: Look, setting: Setting, width, now, new=0) -> Line:

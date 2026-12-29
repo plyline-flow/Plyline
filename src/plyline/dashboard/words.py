@@ -1,25 +1,43 @@
 """How the dashboard names and colors things, the same on every page"""
 import time
+from typing import NamedTuple, Tuple
 
 from ..wait_status import Failure, duration
 from .board import Board, Event, EventKind, Stage, Step, TaskRow
 from .claude_source import Agent, State
 from .drawing import (BACKGROUND, BLUE, DIM, GOLD, GRAY, GREEN, ORANGE, PURPLE, RED, TEXT, Line, bold, cell, cut,
-                      fill, length)
+                      fill, length, takes_unicode, widens_signs)
 
 CODE, REVIEW, LOCK, CHECK, MERGED = STEPS = GRAY, TEXT, BLUE, PURPLE, ORANGE  # in the order of a row's steps
 STAGES = {Stage.APPROVAL: GOLD, Stage.FAILED: RED, Stage.STALLED: RED, Stage.CHECKING: CHECK, Stage.QUEUED: LOCK,
           Stage.REVIEW: REVIEW, Stage.CODING: CODE, Stage.IDLE: DIM}
-# The blocks behind these two are darker than their colors, so that most rows of a busy list stay calm
+# The blocks behind these two are darker than their colors, so that they don't stand out like the others
 CODING, IDLE = "#59636c", "#3a434b"
 BLOCKS = {CODE: (TEXT, CODING), DIM: (TEXT, IDLE)}
-BLOCK_WIDTH = 10
-AHEAD = "#1b2026"  # behind the steps a task has yet to reach, and those nobody can tell about
+SIGN_WIDTH, STATE_WIDTH = 3, 10  # the columns a row begins with: what marks it, and its state
 AGENTS = {State.RUNNING: ("running", CODE), State.FINISHED: ("finished", DIM), State.STOPPED: ("stopped", RED),
           State.SESSION_GONE: ("cut off", RED), State.UNKNOWN: ("unknown", DIM)}
 # Those that show without being asked for, along with every wait that failed
 NEWS = (EventKind.MERGED, EventKind.NEEDS_APPROVAL, EventKind.STALLED, EventKind.AGENT_STOPPED,
         EventKind.SESSION_ENDED)
+
+
+class Marks(NamedTuple):
+    """The signs for a task's steps, most of them with their color"""
+    past: Tuple[str, str]
+    here: str  # in the color of the task's stage
+    ahead: Tuple[str, str]  # also for the steps nobody can tell about
+
+
+def marks(no_color, encoding) -> Marks:
+    if not takes_unicode(encoding) or no_color and widens_signs():
+        past, here, ahead = "#>-"
+    elif no_color:
+        past, here, ahead = "■◆·"
+    else:
+        past = here = ahead = "▪" if widens_signs() else "■"
+    # A gray that is too dark to read says nothing where no other sign has a color
+    return Marks((past, DIM if no_color else "#7b8794"), here, (ahead, DIM if no_color else "#38424c"))
 
 
 def step_style(step: Step, color):
@@ -44,7 +62,7 @@ def link(text, width=None):
 def block(text, color):
     """A state on a block of its color"""
     ink, behind = BLOCKS.get(color, (BACKGROUND, color))
-    return cell(f" {text}", BLOCK_WIDTH), f"{bold(ink)} on {behind}"
+    return cell(f" {text}", STATE_WIDTH), f"{bold(ink)} on {behind}"
 
 
 def names(board: Board):
@@ -106,13 +124,13 @@ def event_line(event: Event, now, new, width, owner, several, own_page=False) ->
     line: Line = [("* " if new else "  ", bold(TEXT)),
                   (f"{clock(event.time, now, event.kind is EventKind.MERGED)}  ", DIM)]
     if event.kind is EventKind.MERGED:
-        before, after = "You receive loot: ", f"  {event.text}" if several else ""
+        after = f" {event.text if several else 'merged'}"
     else:
-        before, after = "", f" {'failed its check' if event.failure is Failure.CHECK else event.text}"
+        after = f" {'failed its check' if event.failure is Failure.CHECK else event.text}"
         owner = None if own_page else owner
     # Where not all of it fits the name gives way first, though not beyond a third of the line
-    room = max(16, width // 3, width - length([*line, (before + after, "")]))
-    line += [(before + (link(owner, room) if owner else ""), DIM)]
+    room = max(16, width // 3, width - length([*line, (after, "")]))
+    line += [(link(owner, room) if owner else "", DIM)]
     if event.kind is EventKind.AGENT_FINISHED:
         line += [(" " if owner else "", DIM), ("✓", GREEN)]
     line.append((after if owner or event.kind is EventKind.AGENT_FINISHED else after[1:], DIM))

@@ -1,25 +1,20 @@
 """The box with the tasks in progress: what needs the person pinned to its top, and below it the other tasks and agents
 
-A task takes two lines where all of them fit that way. Behind the second one stand five cells for the steps on the way
-to the integration branch, which fill up in the color of the task's stage. Lines that are left over go to the notes
-that take more than one."""
+A task takes two lines where all of them fit that way. The second one begins with five signs for the steps on the way
+to the integration branch. Lines that are left over go to the notes that take more than one."""
 from dataclasses import replace
 from typing import List, NamedTuple, Optional, Tuple
 
 from ..wait_status import duration
 from .board import ANSWER_AGENT, READ_AND_APPROVE, Attention, Board, Stage, Step, TaskRow
 from .claude_source import Agent
-from .drawing import (DIM, GOLD, SELECTED, TEXT, Line, bold, cell, cut, fill, frame, length, mix, on,
-                      paint, rule, wrap)
-from .effects import REACHED, Breath, Places
+from .drawing import DIM, GOLD, SELECTED, TEXT, Line, bold, cell, cut, fill, frame, length, on, rule, wrap
+from .effects import CHECK_BREATHS, NEED_BREATHS, Places
 from .lists import Row, plain, select, visible
-from .words import (AGENTS, AHEAD, BLOCK_WIDTH, STAGES, agent_key, agent_name, agent_note, agent_time, block, link,
+from .words import (AGENTS, SIGN_WIDTH, STAGES, STATE_WIDTH, Marks, agent_key, agent_name, agent_note, agent_time, link,
                     name, plural, worker)
 
-PAST = 0.15  # how much of a stage's color stands behind the steps the task is past
-SIGN_WIDTH = 3
-CELLS_AT = SIGN_WIDTH + BLOCK_WIDTH  # the column of a row where the cells begin
-NOTE_AT = CELLS_AT + 1
+NAME_AT = SIGN_WIDTH + STATE_WIDTH + 2  # the column of a row where its name begins, and the note below it
 # The rows that show at least before the line about the selected one takes room from them
 FEWEST_ROWS = 3
 # The next step of both kinds of approvals in one line of the smallest window, where two would push out another row
@@ -44,8 +39,8 @@ class Form(NamedTuple):
 class Quests:
     """What the box has to show, in lines of this width"""
 
-    def __init__(self, board: Board, width, now, no_color):
-        self.board, self.width, self.now, self.no_color = board, width, now, no_color
+    def __init__(self, board: Board, width, now, marks: Marks):
+        self.board, self.width, self.now, self.marks = board, width, now, marks
         tasks = {row.key: row for row in board.tasks}
         self.pins = [Pin(item, tasks.get(item.key), item.key if item.key in tasks else None)
                      for item in board.attention]
@@ -95,7 +90,7 @@ class Quests:
             rows += [(line, pin.item.key) for line in lines]
             following = pins[at + 1].item.next_step if at + 1 < len(pins) else None
             if not told and following != pin.item.next_step:
-                indent = next(indent for indent in (NOTE_AT, SIGN_WIDTH, 0)
+                indent = next(indent for indent in (NAME_AT, SIGN_WIDTH, 0)
                               if not indent or indent + length([(step, "")]) <= self.width)
                 rows += plain([[(" " * indent, TEXT), (text, bold(TEXT))] for text in wrap(step, self.width - indent)])
         return rows
@@ -110,11 +105,10 @@ class Quests:
         color = STAGES[Stage.APPROVAL]
         if not tall:
             return [self.short("!", Stage.APPROVAL.value, color, link, called, who, note, elapsed)], False
-        whole: Line = [(f" {note}.  ", TEXT), (item.next_step, bold(TEXT))]
-        told = length(whole) <= self.width - CELLS_AT
-        behind = self.cells(row) if row else None
+        whole: Line = [(f"{note}.  ", TEXT), (item.next_step, bold(TEXT))]
+        told = length(whole) <= self.width - NAME_AT
         return [self.head("!", Stage.APPROVAL.value, color, link, called, who, elapsed),
-                *([self.below(whole, behind)] if told else self.note(note, TEXT, behind))], told
+                *([self.below(whole, row)] if told else self.note(note, TEXT, row))], told
 
     def complete(self, item: Attention, tall) -> List[Line]:
         """A base whose tasks all merged"""
@@ -161,7 +155,7 @@ class Quests:
         elapsed = "" if row.elapsed is None else duration(row.elapsed)
         if not tall:
             return [self.short(*given, row.note, elapsed)]
-        return [self.head(*given, elapsed), *self.note(row.note, TEXT, self.cells(row))]
+        return [self.head(*given, elapsed), *self.note(row.note, TEXT, row)]
 
     def agent(self, agent: Agent, tall) -> List[Line]:
         given = "", *AGENTS[agent.state], cut, agent_name(agent), agent.kind or "agent"
@@ -173,14 +167,14 @@ class Quests:
     # One row
 
     def start(self, sign, state, color) -> Line:
-        return [(f" {sign or ' '} ", bold(GOLD)), block(state, color), ("  ", TEXT)]
+        return [(f" {sign or ' '} ", bold(GOLD)), (cell(f" {state}", STATE_WIDTH), bold(color)), ("  ", TEXT)]
 
     def short(self, sign, state, color, write, called, who, note, elapsed) -> Line:
         """In one line; write puts the name in a width"""
         width = self.width
         title_width = min(42, max(18, width * 22 // 100))
         agent_width = min(18, max(11, width // 8)) if width >= 66 else 0
-        note_width = width - CELLS_AT - 2 - title_width - 2 - (agent_width + 2 if agent_width else 0) - 7
+        note_width = width - NAME_AT - title_width - 2 - (agent_width + 2 if agent_width else 0) - 7
         line = [*self.start(sign, state, color),
                 (f"{cell(write(called, title_width), title_width)}  ", bold(GOLD if sign else TEXT))]
         if agent_width:
@@ -191,44 +185,34 @@ class Quests:
         """The first of two lines"""
         width = self.width
         agent_width = min(18, max(11, width // 8))
-        title_width = width - CELLS_AT - 2 - 2 - agent_width - 7
+        title_width = width - NAME_AT - 2 - agent_width - 7
         return [*self.start(sign, state, color), (cell(write(called, title_width), title_width + 2),
                                                   bold(GOLD if sign else TEXT)),
                 (cell(who, agent_width, right=True), DIM), (cell(elapsed, 7, right=True), DIM)]
 
-    def below(self, line: Line, behind: Optional[List[Optional[str]]]) -> Line:
-        """A line under the first one"""
-        width = self.width - CELLS_AT
-        return [(" " * CELLS_AT, TEXT), *(paint(line, behind) if behind else fill(line, width))]
+    def below(self, line: Line, row: Optional[TaskRow] = None) -> Line:
+        """A line under the first one, which begins with how far the task is if there is one"""
+        steps = self.steps(row) if row else []
+        start: Line = [(" " * (SIGN_WIDTH + 1), TEXT), *steps]
+        return [*start, (" " * (NAME_AT - length(start)), TEXT), *fill(line, self.width - NAME_AT)]
 
-    def note(self, text, color, behind) -> List[Line]:
+    def note(self, text, color, row: Optional[TaskRow]) -> List[Line]:
         """In as many lines as it takes and there are"""
-        width = self.width - NOTE_AT
+        width = self.width - NAME_AT
         parts = wrap(text, width)
         count = min(len(parts), 1 + self.spare)
         self.spare -= count - 1
         if count < len(parts):
             parts = [*parts[:count - 1], cut(" ".join(parts[count - 1:]), width)]
-        return [self.below([(f" {part}", color)], behind) for part in parts]
+        return [self.below([(part, color)], None if at else row) for at, part in enumerate(parts)]
 
-    def cells(self, row: TaskRow) -> Optional[List[Optional[str]]]:
-        """What color stands behind each column. Without colors these would be grays that say nothing"""
-        if self.no_color:
-            return None
-        width = self.width - CELLS_AT
-        color, steps = STAGES[row.stage], [step for _, step in row.steps]
-        at = reached(row)
-        behind: List[Optional[str]] = []
-        for n, step in enumerate(steps):
-            # The gaps between them have a column each
-            size = (width - len(steps) + 1) // len(steps) + (n < (width - len(steps) + 1) % len(steps))
-            full = size
-            if n == at and row.typical and row.since is not None:
-                full = min(size, max(1, round(size * (self.now - row.since) / row.typical)))
-            lit = (mix(color, REACHED) if n == at else
-                   mix(color, PAST) if step in (Step.DONE, Step.ACTIVE) else AHEAD)
-            behind += [None] * min(n, 1) + [lit] * full + [AHEAD] * (size - full)
-        return behind
+    def steps(self, row: TaskRow) -> Line:
+        at, line = reached(row), []
+        for n, (_, step) in enumerate(row.steps):
+            mark = ((self.marks.here, STAGES[row.stage]) if n == at else
+                    self.marks.past if step in (Step.DONE, Step.ACTIVE) else self.marks.ahead)
+            line += [(" ", TEXT), mark] if n else [mark]
+        return line
 
     # The box
 
@@ -259,23 +243,23 @@ class Quests:
         more = [f"+{hidden} more need you" if hidden else "", left_out]
         boxed = frame(self.title(), [*lines, *(line for line, _ in extra)], self.width + 4, lead="Quest log",
                       right="elapsed" if self.keys else "", below=", ".join(filter(None, more)))
-        self.places = self.moving([key for _, key in shown], form.tall, len(boxed))
+        self.places = self.moving([key for _, key in shown])
         return list(zip(boxed, [None, *(None if key in self.fixed else key for _, key in shown),
                                 *[None] * (len(extra) + 1)]))
 
-    def moving(self, keys: List[Optional[str]], tall, size) -> Places:
+    def moving(self, keys: List[Optional[str]]) -> Places:
         """Where something may move, given the key each line in the box is about"""
-        places = Places(sky=range(1, size - 1))
-        asking = {pin.item.key for pin in self.pins if pin.item.branch is not None}
-        checked = {row.key for row in self.board.tasks if row.stage is Stage.CHECKING}
-        for y, (key, before) in enumerate(zip(keys, [None, *keys]), 1):
-            is_head = bool(key) and key != before
-            if is_head:
+        places = Places()
+        breaths = {row.key: CHECK_BREATHS for row in self.board.tasks if row.stage is Stage.CHECKING}
+        breaths.update({pin.item.key: NEED_BREATHS for pin in self.pins if pin.item.branch is not None})
+        before, at = None, 0  # at counts the lines of a row
+        for y, key in enumerate(keys, 1):
+            at = at + 1 if key == before else 0
+            if key and not at:
                 places.heads[y] = key
-            if is_head and key in asking:
-                places.breaths[y] = Breath.APPROVAL
-            elif key in checked and is_head != tall:
-                places.breaths[y] = Breath.CHECK_CELL if tall else Breath.CHECK_BLOCK
+            if key in breaths and at < len(breaths[key]):
+                places.breaths[y] = breaths[key][at]
+            before = key
         return places
 
     def pins_in(self, form: Form, room, choice) -> Tuple[List[Row], int]:

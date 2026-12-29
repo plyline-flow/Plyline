@@ -1,16 +1,20 @@
 """Made-up tasks, waits and agents for the tests of the screen, put together by the dashboard's own code"""
+import os
 import re
 import sys
 import time
 import types
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 from support import INSTALLED, SRC  # noqa: E402
 
 if not INSTALLED:
     sys.path.insert(0, str(SRC))
+# The page has other signs in an old Windows console, and the tests expect the same ones on every system
+os.environ["WT_SESSION"] = "tests"
 
 from plyline.approval import Request  # noqa: E402
 from plyline.dashboard.approver import Page, Phase  # noqa: E402
@@ -174,6 +178,14 @@ class Watch:
     @property
     def selected(self):
         return [line for line in self.lines if line.startswith("║ >")]
+
+
+def opened_on(platform, environ, first):
+    """A Watch whose app started on this platform, with only these of the variables that decide about signs"""
+    with mock.patch.dict(os.environ, environ), mock.patch.object(sys, "platform", platform):
+        for name in {"WT_SESSION", "NO_COLOR"} - environ.keys():
+            os.environ.pop(name, None)
+        return Watch(first)
 
 
 def screen_lines(app):

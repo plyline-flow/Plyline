@@ -1,5 +1,6 @@
 """The dashboard over a real repo, real waits and files laid out like Claude Code's, from the first task to the
 delivery, as a person sees it"""
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -30,7 +31,8 @@ class WalkTest(WalkCase):
             await self.sees(pilot, r"idle +\[購物車\]", "0 agents running")
             self.agent("a1", worktree, "Build the cart")
             # On Windows nobody can tell whether it runs, which the question mark says
-            await self.sees(pilot, r"coding +\[購物車\] +implementer\??  +1m ║\n║ +Edit: cart\.py", "1 agent running")
+            await self.sees(pilot, r"coding +\[購物車\] +implementer\??  +1m ║\n║ +■ ■ ■ ■ ■  Edit: cart\.py",
+                            "1 agent running")
             self.agent("a1", worktree, "Build the cart", finished=True)
             await self.sees(pilot, r"idle +\[購物車\] +implementer ", "0 agents running")
             await pilot.press("e")
@@ -61,9 +63,9 @@ class WalkTest(WalkCase):
         app = self.open()
         async with app.run_test(size=(100, 30)) as pilot:
             waits = [self.wait_for(tree) for tree in trees.values()]
-            text = await self.sees(pilot, rf"{BASE}  \[(First|Second)\]  checking for .*, then \[(First|Second)\]",
+            text = await self.sees(pilot, r"║   \[(First|Second)\]  checking for \S+   then \[(First|Second)\]",
                                    r"checking +\[(First|Second)\]", r"queued +\[(First|Second)\]")
-            holder = next(line for line in text.splitlines() if BASE in line and "checking for" in line).split()[2]
+            holder = next(line for line in text.splitlines() if re.match(r"║   \[.*checking for", line)).split()[1]
             listed = self.plyline(self.main, "list").out
             entry = next(line for line in listed.splitlines() if "[merging]" in line)
             self.assertIn(f"feat/{holder.strip('[]').lower()}", entry)
@@ -72,8 +74,8 @@ class WalkTest(WalkCase):
             for wait in waits:
                 self.assertEqual(await self.ends(wait), 0)
             await self.sees(pilot, "Done 2 .* not in main yet", "\\? QUEST COMPLETE  2 tasks merged",
-                            "No tasks in progress",
-                            f"{BASE}  free", r"You receive loot: \[First\]", r"You receive loot: \[Second\]")
+                            "No tasks in progress", r"\[First\] merged", r"\[Second\] merged")
+            self.assertNotIn("checking for", "\n".join(screen_lines(app)))
 
         reopened = self.open()
         async with reopened.run_test(size=(100, 30)) as pilot:

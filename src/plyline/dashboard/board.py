@@ -134,7 +134,6 @@ class TaskRow:
     agent: Optional[Agent]  # the one to show in the list
     agents: Tuple[Agent, ...]
     steps: Steps
-    typical: Optional[float] = None  # how long the last checks on its base took; only while its own runs
 
 
 @dataclass(frozen=True)
@@ -372,8 +371,7 @@ def _task_row(task: Task, state, held: Optional[Held], agents: List[Agent], queu
         failure=failure, reason=reason, log=log, idle=max(0, now - active),
         unsure=not known and (problem is not None or any(agent.state is AgentState.UNKNOWN for agent in agents)),
         started=started, elapsed=None if started is None else max(0, now - started), agent=lead, agents=tuple(agents),
-        steps=_steps(stage, failed_at, agents, problem is None, now),
-        typical=typical if stage is Stage.CHECKING else None)
+        steps=_steps(stage, failed_at, agents, problem is None, now))
 
 
 def _doing(agent: Agent):

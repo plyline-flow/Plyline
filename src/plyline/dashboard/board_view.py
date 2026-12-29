@@ -1,4 +1,4 @@
-"""The main page: the tasks in progress, the merge locks, what is done, and what happened"""
+"""The main page: the tasks in progress, what merges and what is done, and what happened"""
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set
 
@@ -11,11 +11,12 @@ from .feed import Look
 from .lists import Row, plain, select, visible
 from .quest_view import FEWEST_ROWS, Quests
 from .top_view import Setting, footer, header, notices, with_motion
-from .words import MERGED, event_line, link, listed, name, names, unseen
+from .words import CHECK, LOCK, MERGED, event_line, link, listed, name, names, unseen
 
 FEWEST_DONE = 3
 FEWEST_EVENTS, MOST_EVENTS = 3, 5  # when all of them are asked for, and when they aren't
 SMALLEST_BOX = 3  # with one line in it
+SHORTEST_NAME = 14
 # Where both of these fit the events get a column of their own, as longer lines would only spread the tasks out. In a
 # narrower one the events are cut before they say what happened
 NARROWEST_LEFT, NARROWEST_RIGHT = 100, 72
@@ -62,8 +63,8 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now, combo
     said = notices(look, setting, width, height, now)
     room = height - len(said) - 2
 
-    quests = Quests(board, left - 4, now, setting.no_color)
-    locks = lock_lines(board, left - 4)
+    quests = Quests(board, left - 4, now, setting.marks)
+    whole_locks = lock_lines(board, left - 4)
     notes = [line for base in board.bases for line in base_note(base, left - 4)]
     # Whoever opens all events gets them before anything but what needs the person and one task, or isn't offered them
     events_least = 2 + min(FEWEST_EVENTS, len(board.events))
@@ -75,28 +76,30 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now, combo
     events_whole = 2 + max(1, len(events) if all_events else min(MOST_EVENTS, len(events)))
 
     spare = room - quests.least - events_least
-    locks_size = 2 + min(len(locks), max(1, min(room // 4, spare - 3)))
-    if events_least and spare <= locks_size:
-        locks_size = min(1, max(0, spare))
-    spare -= locks_size
-    can_open_done = bool(board.done) and spare >= SMALLEST_BOX
+    locks = capped(whole_locks, max(1, min(room // 4, spare - SMALLEST_BOX)), left - 4)
+    can_open_done = bool(board.done) and spare >= SMALLEST_BOX + len(locks)
     all_done = choice.all_done and can_open_done
-    done_least = max(0, min(3 + len(notes) + min(FEWEST_DONE, len(board.done)) if all_done else 1, spare))
+    if all_done:
+        merge_least = min(3 + len(locks) + len(notes) + min(FEWEST_DONE, len(board.done)), spare)
+    elif locks and (not events_least or spare >= 2 + len(locks)):
+        merge_least = 2 + len(locks)
+    else:
+        merge_least = max(0, min(2 if locks else 1, spare))
     if events_least:
-        spare -= done_least + max(0, min(FEWEST_ROWS, quests.others_count) - 1)
+        spare -= merge_least + max(0, min(FEWEST_ROWS, quests.others_count) - 1)
         # With both open they share what is left
         events_least = min(events_whole, events_least + max(0, spare // 2 if all_done else spare))
-    form, quests_size = quests.fit(room - locks_size - events_least - done_least)
+    form, quests_size = quests.fit(room - events_least - merge_least)
 
-    spare = room - locks_size - quests_size
+    spare = room - quests_size
     if all_done:
         shown = len(board.done)
-        done_size = min(2 + len(notes) + shown, spare - events_least)
-        events_size = 0 if right else events_fit(events_whole, spare - done_size)
+        merge_size = min(2 + len(locks) + len(notes) + shown, spare - events_least)
+        events_size = 0 if right else events_fit(events_whole, spare - merge_size)
     else:
-        events_size = 0 if right else events_fit(events_whole, spare - done_least)
-        shown, done_size = done_fit(len(board.done), len(notes), spare - events_size)
-    opened = board.done[:shown] if done_size > 1 else ()
+        events_size = 0 if right else events_fit(events_whole, spare - merge_least)
+        shown, merge_size = merge_fit(len(board.done), len(locks), len(notes), spare - events_size)
+    opened = board.done[:shown]
 
     order = quests.keys + [row.key for row in opened]
     if choice.key not in order:
@@ -104,14 +107,11 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now, combo
     choice.order = order
 
     rows: List[Row] = quests.box(form, choice, quests_size)
-    if locks_size > 1:
-        rows += plain(frame([("Merge lock", bold(TEXT))], capped(locks, locks_size - 2, left - 4), left))
-    elif locks_size:
-        rows.append((first_of(locks, left, [(" Merge lock  ", bold(TEXT))]), None))
-    if done_size > 1:
-        rows += done_box(board, opened, notes, choice, left, done_size, now, combo)
-    elif done_size:
-        rows.append((fill(done_summary(board, combo, can_open_done), left), None))
+    if merge_size >= SMALLEST_BOX:
+        rows += merge_box(board, locks, opened, notes, choice, left, merge_size, now, combo)
+    else:
+        summary = [first_of(whole_locks, left, [(" Merge", bold(TEXT))])] if locks else []
+        rows += plain([*summary, fill(done_summary(board, combo, can_open_done), left)][:merge_size])
     events_at = 0 if right else len(rows)
     if events_size:
         rows += plain(events_box(board, events, choice, all_events, all_events, left, events_size, now))
@@ -139,25 +139,31 @@ def draw(look: Look, setting: Setting, choice: Choice, width, height, now, combo
 
 
 def places(quests: Places, below, rows: List[Row]) -> Places:
-    """Where something may move on the page. The box with the tasks is the first, below that many lines"""
+    """Where something may move on the page. The box with the tasks is the first, below that many lines, and fireworks
+    may use all but the first line and the last"""
     done = {below + at: key for at, (_, key) in enumerate(rows) if key and key.startswith(MERGE)}
     return Places({**{below + y: key for y, key in quests.heads.items()}, **done},
                   {below + y: breath for y, breath in quests.breaths.items()},
-                  range(below + quests.sky.start, below + quests.sky.stop))
+                  range(1, below + len(rows)))
 
 
 def events_fit(whole, room):
     return min(whole, room) if room >= SMALLEST_BOX else 0
 
 
-def done_fit(count, notes, room):
-    """(how many done tasks to list in at most this many lines, how many lines that takes)"""
-    whole = 2 + notes + count
+def merge_fit(count, locks, notes, room):
+    """(how many done tasks to list in at most this many lines, how many lines that takes with what stands above
+    them)"""
+    whole = 2 + locks + notes + count
     if whole > 2 and whole <= room:
         return count, whole
     # One line tells how many more there are
-    shown = room - 2 - notes - 1
-    return (shown, room) if count and shown >= min(FEWEST_DONE, count) else (0, min(1, max(0, room)))
+    shown = room - 2 - locks - notes - 1
+    if count and shown >= min(FEWEST_DONE, count):
+        return shown, room
+    if locks and room >= 2 + locks:
+        return 0, min(2 + locks + notes + min(1, count), room)
+    return 0, max(0, min(2 if locks else 1, room))
 
 
 def nearest(key, board: Board, before: List[str], order: List[str]) -> Optional[str]:
@@ -188,43 +194,54 @@ def capped(lines: List[Line], room, width) -> List[Line]:
     return [*lines[:shown], [(f"  +{len(lines) - shown} more", TEXT)]]
 
 
-# The merge locks
+# Who merges now, and who comes next
 
 def lock_lines(board: Board, width) -> List[Line]:
+    """One for each lock that somebody has or waits for, with its branch where there could be another"""
+    locks = [lock for lock in board.locks if lock.status is not LockStatus.FREE or lock.waiting]
     # Those somebody has come first, as the others may be cut
-    locks = sorted(board.locks, key=lambda lock: lock.status is LockStatus.FREE)
-    widest = max((length([(lock.base, "")]) for lock in locks), default=0)
-    return [lock_line(lock, board, min(widest, width // 3), width) for lock in locks] or [[("No base", DIM)]]
+    locks.sort(key=lambda lock: lock.status is LockStatus.FREE)
+    several = {lock.base for lock in board.locks} | {base.name for base in board.bases}
+    widest = max((length([(lock.base, "")]) for lock in locks), default=0) if len(several) > 1 else 0
+    return [lock_line(lock, board, min(widest, width // 3), width) for lock in locks]
 
 
 def lock_line(lock: LockRow, board: Board, base_width, width) -> Line:
     called = {(row.base, row.branch): name(row) for row in board.tasks}
-    line: Line = [(f"{cell(lock.base, base_width)}  ", DIM)]
+    waiting = [called.get((lock.base, branch), branch) for branch in lock.waiting if branch != lock.holder]
+    line: Line = [("  ", TEXT)]
+    if base_width:
+        line.append((f"{cell(lock.base, base_width)}  ", DIM))
     if lock.status is LockStatus.FREE:
-        line.append(("free", DIM))
+        first, color, state = waiting.pop(0), LOCK, [("  next", TEXT)]
     elif lock.status is LockStatus.UNREADABLE:
-        line.append(("taken, but can't read by whom", TEXT))
+        first, color, state = None, TEXT, [("taken, but can't read by whom", TEXT)]
     else:
-        line.append((link(called.get((lock.base, lock.holder), lock.holder), max(14, width // 4)), bold(TEXT)))
-        line.append(("  has it" if lock.held is None else f"  checking for {duration(lock.held)}", DIM))
+        first, color = called.get((lock.base, lock.holder), lock.holder), CHECK
+        state = [("  has it" if lock.held is None else f"  checking for {duration(lock.held)}", TEXT)]
         if lock.maybe_gone:
-            line.append((", may be gone: it stopped renewing the lock", RED))
-    waiting = [link(called.get((lock.base, branch), branch)) for branch in lock.waiting if branch != lock.holder]
+            state.append((", may be gone: it stopped renewing the lock", RED))
+    then: Line = [("   then ", DIM)] if waiting else []
+    if first is not None:
+        following = min(length([(link(waiting[0]), "")]), max(SHORTEST_NAME, width // 4)) if waiting else 0
+        room = width - length([*line, *state, *then]) - following
+        line.append((link(first, max(SHORTEST_NAME, room)), bold(color)))
+    line += [*state, *then]
     if waiting:
-        line.append((", then " if lock.status is LockStatus.HELD else "  next: ", DIM))
         room = width - length(line)
-        line.append((as_fit(waiting, room) if room >= 8 else f"{len(waiting)}", DIM))
+        line += as_fit([link(each) for each in waiting], room) if room >= 8 else [(f"{len(waiting)}", DIM)]
     return line
 
 
-def as_fit(items: List[str], width):
-    """As many of the items as fit, and how many more there are"""
+def as_fit(items: List[str], width) -> Line:
+    """As many of those that wait as fit, and how many more there are"""
     for shown in range(len(items), 0, -1):
-        rest = f" +{len(items) - shown} more" if shown < len(items) else ""
-        text = ", ".join(items[:shown]) + rest
-        if length([(text, "")]) <= width:
-            return text
-    return cut(items[0], width)
+        line = [piece for item in items[:shown] for piece in ((", ", DIM), (item, bold(LOCK)))][1:]
+        if shown < len(items):
+            line.append((f" +{len(items) - shown} more", DIM))
+        if length(line) <= width:
+            return line
+    return [(f"{cut(items[0][:-1], width - 1)}]", bold(LOCK))]
 
 
 # What is done
@@ -270,18 +287,23 @@ def done_line(row: DoneRow, several, unchecked, width, now) -> Line:
             (f"  {cell(where, room - 2 - length([(called, '')]))}  ", DIM), *end]
 
 
-def done_box(board: Board, rows: Sequence[DoneRow], notes: List[Line], choice: Choice, width, size, now,
-             combo) -> List[Row]:
+def merge_box(board: Board, locks: List[Line], rows: Sequence[DoneRow], notes: List[Line], choice: Choice, width, size,
+              now, combo) -> List[Row]:
+    """Only what is below the locks scrolls"""
     unchecked = any(is_unchecked(row) for row in rows)
     made = [(done_line(row, len(board.bases) > 1, unchecked, width - 4, now), row.key) for row in rows]
     # The same number of lines whether there is one more or many
     rest = len(board.done) - len(rows)
     more = [[(f"  +{rest} more", TEXT), ("   d shows them", DIM)]] if rest > 0 else []
-    choice.done_top, shown, left_out = visible([*plain(notes), *made, *plain(more)], size - 2, choice.done_top,
-                                               choice.key)
+    room = size - 2 - len(locks)
+    shown, left_out = [], ""
+    if room:
+        choice.done_top, shown, left_out = visible([*plain(notes), *made, *plain(more)], room, choice.done_top,
+                                                   choice.key)
     lines = [select(line, width - 4) if key and key == choice.key else line for line, key in shown]
-    boxed = frame(done_title(board, combo), lines, width, right=not_delivered(board), below=left_out, lead="Loot")
-    return list(zip(boxed, [None, *(key for _, key in shown), None]))
+    boxed = frame(done_title(board, combo), [*locks, *lines], width, right=not_delivered(board), below=left_out,
+                  lead="Merge")
+    return list(zip(boxed, [None] * (1 + len(locks)) + [key for _, key in shown] + [None]))
 
 
 # What happened

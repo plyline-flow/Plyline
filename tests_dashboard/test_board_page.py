@@ -1,5 +1,6 @@
 """The main page: what a person sees and what the keys do"""
 import os
+import re
 import unittest
 from unittest import mock
 
@@ -78,7 +79,6 @@ class NeedsYouTest(PageTest):
         self.assertIn("! 12 need you", text)
         self.assertRegex(text, r"\+\d+ more need you ═╝")
         self.assertIn(APPROVE, text)
-        self.assertIn("Merge lock", text)
         self.assertTrue(any(line.startswith("║ >") for line in lines))
 
     async def test_reasons_go_one_by_one_and_only_as_far_as_the_window_asks_for(self):
@@ -113,20 +113,61 @@ class LockTest(PageTest):
         """AC2"""
         text = "\n".join(await self.seen(tasks=[task(), task("feat/cart", "購物車")], waits=[checking(), waiting()],
                                          locks=[held()]))
-        self.assertRegex(text, r"plyline/beta  \[Login\]  checking for 3m, then \[購物車\]")
+        self.assertRegex(text, r"╔═ Merge   Done 0 ═+╗\n║   \[Login\]  checking for 3m   then \[購物車\] +║\n╚")
         self.assertRegex(text, r"checking +\[Login\]")
         self.assertRegex(text, r"queued +\[購物車\]")
 
-    async def test_each_base_has_a_line(self):
-        lines = await self.seen(bases=[base(), base(name="next")], tasks=[task()], locks=[held()])
-        self.assertTrue(any("plyline/beta  [Login]" in line for line in lines))
-        self.assertTrue(any(line.startswith("║ next ") and "free" in line for line in lines))
+    async def test_with_several_bases_each_line_says_which_it_is_about(self):
+        given = dict(tasks=[task(), task("feat/n", "Next", base="next")], bases=[base(merge()), base(name="next")])
+        lines = await self.seen(**given, locks=[held()])
+        self.assertTrue(any(line.startswith(f"║   {BASE}  [Login]  checking for 3m ") for line in lines))
+        # Nobody has the other one or waits for it
+        self.assertFalse(any(line.startswith("║   next") for line in lines))
+        lines = await self.seen(**given, locks=[held("feat/n", name="next"), held()])
+        self.assertTrue(any(line.startswith("║   next          [Next]  checking for 3m ") for line in lines))
+        self.assertTrue(any(line.startswith(f"║   {BASE}  [Login]  checking for 3m ") for line in lines))
+
+    async def test_a_free_lock_shows_only_who_comes_next(self):
+        tasks = [task(), task("feat/cart", "Cart")]
+        watch = Watch(look(tasks, [waiting("feat/login"), waiting(since=ago(MINUTE))], bases=[base(merge())]))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            at = next(y for y, line in enumerate(watch.lines) if "Merge   Done 1" in line)
+            self.assertRegex(watch.lines[at + 1], r"^║   \[Login\]  next   then \[Cart\] +║$")
+            self.assertRegex(watch.lines[at + 2], r"^║   \[Search\] ")
+            await watch.show(pilot, look(tasks, bases=[base(merge())]))
+            self.assertRegex(watch.lines[at + 1], r"^║   \[Search\] ")
+            await watch.show(pilot, look(tasks))
+            self.assertRegex(watch.lines[at], "^ Done 0  nothing to deliver to main")
+
+    async def test_the_lines_about_a_lock_cannot_be_selected(self):
+        watch = Watch(look([task()], [checking()], locks=[held()], bases=[base(merge())]))
+        async with watch.app.run_test(size=(100, 30)) as pilot:
+            await press(pilot, "j")
+            self.assertIn("[Search]", watch.selected[0])
+            await press(pilot, "k")
+            self.assertIn("[Login]", watch.selected[0])
+            at = next(y for y, line in enumerate(watch.lines) if line.startswith("║   [Login]"))
+            await pilot.click(offset=(8, at))
+            await pilot.pause()
+            self.assertRegex(watch.selected[0], r"checking +\[Login\]")
+
+    async def test_the_whole_name_shows_where_there_is_room_and_who_comes_next_always(self):
+        title = "Rename getUser() to fetchUser()"
+        given = dict(tasks=[task(title=title), task("feat/cart", "Add a profile page")],
+                     waits=[checking(), waiting()], locks=[held()])
+        text = "\n".join(await self.seen(**given))
+        self.assertIn(f"║   [{title}]  checking for 3m   then [Add a profile page]", text)
+        self.assertRegex("\n".join(await self.seen((60, 14), **given)),
+                         r"║   \[Rename\S* ?\S*\.\.\.\]  checking for 3m   then \[Add a ")
 
     async def test_a_holder_that_may_be_gone_or_cannot_be_read_is_explained(self):
         text = "\n".join(await self.seen(tasks=[task()], locks=[held(renewed=ago(HOUR))]))
         self.assertIn("may be gone: it stopped renewing the lock", text)
-        text = "\n".join(await self.seen(locks=[held(None, None, None)]))
-        self.assertIn("taken, but can't read by whom", text)
+        for size in ((100, 30), (60, 14)):
+            text = "\n".join(await self.seen(size, tasks=[task(f"feat/t{n}") for n in range(20)],
+                                             locks=[held(None, None, None)]))
+            self.assertIn("taken, but can't read by whom", text)
 
 
 class TasksTest(PageTest):
@@ -134,7 +175,7 @@ class TasksTest(PageTest):
         lines = await self.seen(tasks=[task()], agents=[agent()])
         at = next(n for n, line in enumerate(lines) if line.startswith("║ >"))
         self.assertRegex(lines[at], r"coding +\[Login\] +implementer +30m ║")
-        self.assertRegex(lines[at + 1], r"║ +Edit: login\.py +║")
+        self.assertRegex(lines[at + 1], r"║ +■ ■ ■ ■ ■  Edit: login\.py +║")
 
     async def test_a_task_without_a_title_goes_by_its_branch(self):
         lines = await self.seen(tasks=[task(title="")])
@@ -162,8 +203,8 @@ class TasksTest(PageTest):
             colors = {}
             for y in range(30):
                 for segment in watch.app.canvas.render_line(y):
-                    if segment.style.bgcolor:
-                        colors.setdefault(segment.text.strip(), segment.style.bgcolor.name)
+                    if segment.style.color:
+                        colors.setdefault(segment.text.strip(), segment.style.color.name)
         self.assertEqual((colors["failed"], colors["stalled"], colors["approval"]), ("#ff7a62", "#ff7a62", "#ffd100"))
 
     async def test_the_selected_rows_branch_and_whole_note_stand_below_the_list(self):
@@ -250,7 +291,7 @@ class TasksTest(PageTest):
         self.assertIn("Bash: [bold]ls[/] [@click=quit]", lines[at + 1])
 
 
-class LockTest(PageTest):
+class LockRoomTest(PageTest):
     asks = [f"feat/ask{n}" for n in range(4)]
     given = dict(tasks=[task("feat/a", "Alpha"), task("feat/b", "Beta", base="next"),
                         *(task(branch, branch) for branch in asks)],
@@ -266,19 +307,17 @@ class LockTest(PageTest):
                     for width in (60, 100):
                         with self.subTest(asking=asking, keys=keys, size=(width, height)):
                             lines = await self.seen((width, height), keys, waits=waits, **self.given)
-                            at = next((y for y, line in enumerate(lines) if "Merge lock " in line), None)
+                            below = next(y for y, line in enumerate(lines) if line.startswith("╚"))
+                            at = next((y for y, line in enumerate(lines) if y > below and "checking for" in line),
+                                      None)
                             if at is None:  # what needs the person took all the room
                                 self.assertGreaterEqual(asking, 3)
                                 continue
-                            boxed = lines[at].startswith("╔")
-                            end = next(y for y, line in enumerate(lines) if y > at and line.startswith("╚")
-                                       ) if boxed else at + 1
-                            shown = lines[at + boxed:end]
-                            known = sum("checking for" in line for line in shown)
-                            self.assertGreaterEqual(known, 1)
-                            self.assertEqual("+1 more" in "".join(shown), known == 1)
+                            known = sum("checking for" in line for line in lines[at:])
+                            left_out = re.search(r"\+1 more(?! +d shows)", "\n".join(lines[at:at + 2]))
+                            self.assertEqual(bool(left_out), known == 1)
                             if known == 1:
-                                cut.add(boxed)
+                                cut.add(lines[at - 1].startswith("╔"))
         self.assertEqual(cut, {True, False})
 
 
@@ -289,7 +328,7 @@ class DoneTest(PageTest):
         def listed(lines):
             return [n for n in range(5) if any(line[4:].startswith(f"[Done task {n}] ") for line in lines)]
 
-        size = 100, 22  # what three of them need next to the other boxes
+        size = 100, 19  # what three of them need next to the other boxes
         lines = await self.seen(size, tasks=[task()], bases=[base(*done)])
         self.assertEqual(listed(lines), [0, 1, 2])
         self.assertTrue(any("+2 more" in line for line in lines))
@@ -352,7 +391,7 @@ class EventsTest(PageTest):
     async def test_events_without_room_are_counted_and_stay_new_whatever_is_pressed(self):
         tasks = [task(f"feat/t{n}", f"Task {n}") for n in range(12)]
         late = agent("late", "feat/t3", AgentState.STOPPED, ago(MINUTE), description="Late work")
-        for size in ((80, 24), (60, 14)):
+        for size in ((80, 21), (60, 14)):
             watch = Watch(look(tasks))
             async with watch.app.run_test(size=size) as pilot:
                 await pilot.pause()
@@ -374,7 +413,7 @@ class EventsTest(PageTest):
                 self.assertNotIn("1 new", watch.text)
 
     async def test_a_tasks_own_page_shows_its_events_and_so_makes_only_those_old(self):
-        tasks = [task(f"feat/t{n}", f"Task {n}") for n in range(15)]
+        tasks = [task(f"feat/t{n}", f"Task {n}") for n in range(18)]
         watch = Watch(look(tasks))
         async with watch.app.run_test(size=(80, 26)) as pilot:
             await pilot.pause()
@@ -406,7 +445,7 @@ class SizeTest(PageTest):
                 lines = await self.seen(size, **ten_tasks())
                 self.assertSound(lines, size)
                 text = "\n".join(lines)
-                for shown in ("! 1 needs you", APPROVE, "Merge lock", "[文章 schema]  checking for 3m", "In progress 10",
+                for shown in ("! 1 needs you", APPROVE, "[文章 schema]  checking for 3m", "In progress 10",
                               "Done 5", "q quit", *(title[:6] for title in TITLES)):
                     self.assertIn(shown, text)
                 self.assertTrue(any(line.startswith("║ >") for line in lines))
@@ -429,7 +468,7 @@ class SizeTest(PageTest):
                         self.assertEqual({cell_len(line) for line in lines}, {width})
                         self.assertEqual(len(lines), height)
                         text = "\n".join(lines)
-                        for shown in ("-> main", "! 1 needs you", APPROVE, "Merge lock", "文章 schema", "q quit"):
+                        for shown in ("-> main", "! 1 needs you", APPROVE, "schema]  checking for", "q quit"):
                             self.assertIn(shown, text)
                         self.assertTrue(any(line.startswith("║ >") for line in lines))
 
@@ -638,7 +677,9 @@ class TerminalTest(PageTest):
         # Without colors nothing moves, so there is nothing to turn off
         with_colors[-1] = with_colors[-1].replace("m motion   ", "").ljust(100)
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
-            self.assertEqual(await self.seen(**ten_tasks()), with_colors)
+            # The steps then take other signs, as one sign in three colors would say nothing
+            without = [line.replace("◆", "■").replace("·", "■") for line in await self.seen(**ten_tasks())]
+            self.assertEqual(without, with_colors)
         text = "\n".join(with_colors)
         for says in (">!  approval", "failed", "checking", "queued", "coding", "needs you"):
             self.assertIn(says, text)

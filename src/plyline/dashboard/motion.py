@@ -6,7 +6,7 @@ from typing import Dict, List, NamedTuple, Sequence, Tuple
 
 from .board import BASE, TASK, Board, Stage, TaskRow
 from .detail_view import ARROW
-from .drawing import DIM, GOLD, Line, takes_unicode
+from .drawing import DIM, GOLD, Line, takes_unicode, widens_signs
 from .effects import ASCII_SIGNS, FIREWORKS_LAST, FLASH, SIGNS, Places, breathe, fireworks, flash, stream
 from .news import Fresh
 from .quest_view import reached
@@ -33,6 +33,8 @@ class Motion:
     def __init__(self, possible, encoding):
         self.on = self.possible = possible
         self._signs = SIGNS if takes_unicode(encoding) else ASCII_SIGNS
+        if widens_signs():
+            self._signs = self._signs.replace("★", "*")
         self._steps: Dict[str, float] = {}  # {key: the step a task is at}
         self._flashes: Dict[str, Flash] = {}
         self._cleared: Dict[str, float] = {}  # {key of a base: when all its tasks were merged}
@@ -95,8 +97,8 @@ class Motion:
             part = FLASH * (1 - (now - lit.since) / lit.lasts)
             moved[y] = flash(moved.get(y, lines[y]), lit.color, part)
         for since in self._bursts():
-            sky = [moved.get(y, lines[y]) for y in places.sky]
-            moved.update(zip(places.sky, fireworks(sky, now - since, self._signs)))
+            lit = fireworks([moved.get(y, lines[y]) for y in places.sky], now - since, self._signs)
+            moved.update({places.sky[at]: line for at, line in lit.items()})
         if places.stream:
             moved.update(stream(lines, places, now))
         before, self._moved = self._moved, moved
