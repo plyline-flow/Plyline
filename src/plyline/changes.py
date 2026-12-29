@@ -12,11 +12,12 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import unicodedata
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from .git import Git, GitError, not_utf_8
+from .git import EMPTY_TREE, Git, GitError, not_utf_8
 
 # On macOS git would spell a name it is given in composed characters, and not find one that isn't
 AS_NAMED = ("-c", "core.precomposeunicode=false")
@@ -52,7 +53,7 @@ class Change(NamedTuple):
 
 class Content(NamedTuple):
     """What a file git counts no lines in holds"""
-    large: bool
+    size: int
     nul: bool  # git would call it binary going by its content alone
     data: bool  # it isn't UTF-8 either
     lines: int
@@ -77,15 +78,24 @@ def literal(path):
     return ":(glob)" + re.sub(r"[*?[\\]", lambda found: "?" if found[0] == "\\" else f"[{found[0]}]", path)
 
 
+def literals(paths):
+    """The pathspecs for these files, and for what is in a folder that replaces one"""
+    for path in paths:
+        yield literal(path)
+        if "\\" in path:  # any other name stands for the folder too
+            yield f"{literal(path)}/**"
+
+
 def batches(paths):
     """The files in lists that are each short enough for one command"""
     batch, length = [], 0
     for path in paths:
-        if batch and length + len(path) > MOST_NAMES:
+        more = sum(len(name) + 1 for name in literals([path]))
+        if batch and length + more > MOST_NAMES:
             yield batch
             batch, length = [], 0
         batch.append(path)
-        length += len(literal(path)) + 1
+        length += more
     if batch:
         yield batch
 
@@ -128,14 +138,16 @@ def changed_under(git: Git, old, new, pathspecs):
 @contextlib.contextmanager
 def _about(git: Git, ids, how):
     """What git cat-file says about these objects"""
-    # git reads a file at its own pace; into a pipe, it and this process could each wait for the other to read first
-    with tempfile.TemporaryFile() as asked:
-        asked.write("".join(f"{name}\n" for name in ids).encode())
-        asked.seek(0)
-        # git diff has read these by now, so nothing here can hang on a network, which BackgroundGit guards against
-        with subprocess.Popen(["git", *git.options, "cat-file", how], cwd=git.cwd, stdin=asked, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, pass_fds=git.inherited) as process:
-            yield process.stdout
+    # git diff has read these by now, so nothing here can hang on a network, which BackgroundGit guards against
+    with subprocess.Popen(["git", *git.options, "cat-file", how], cwd=git.cwd, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=git.inherited) as process:
+        def ask():
+            # Whoever reads the answers finds out when git ended early
+            with contextlib.suppress(OSError, ValueError), process.stdin:
+                process.stdin.write("".join(f"{name}\n" for name in ids).encode())
+        # Else git and this process could each wait for the other to read first
+        threading.Thread(target=ask, daemon=True).start()
+        yield process.stdout
 
 
 def _sizes(git: Git, ids):
@@ -182,18 +194,20 @@ def _read(git: Git, sizes):
                 except UnicodeDecodeError:
                     data = True
             out.readline()
-            yield name, Content(size > TOO_LARGE, nul, data, lines)
+            yield name, Content(size, nul, data, lines)
 
 
 def look(git: Git, changed, is_code=lambda path: False):
     """The Content by object id of the changed files git counts no lines in. Of one that is too large, only code is
     read"""
-    unseen = {path: change for path, change in changed.items() if change.removed is None}
+    # git diff doesn't read a file of which only the mode changes, so in a partial clone it may not be there
+    unseen = {path: change for path, change in changed.items()
+              if change.removed is None and change.old != change.new}
     if not unseen:
         return {}
     code = {name for path, change in unseen.items() if is_code(path) for name in change[1:]}
     sizes = _sizes(git, dict.fromkeys(name for change in unseen.values() for name in change[1:] if name))
-    found = {name: Content(True, False, False, 0) for name, size in sizes.items() if size > TOO_LARGE}
+    found = {name: Content(size, False, False, 0) for name, size in sizes.items() if size > TOO_LARGE}
     found.update(_read(git, {name: size for name, size in sizes.items() if name not in found or name in code}))
     return found
 
@@ -205,27 +219,29 @@ def contents(change, seen):
 
 
 def is_large(change, seen):
-    return any(content.large for content in contents(change, seen))
+    return any(content.size > TOO_LARGE for content in contents(change, seen))
 
 
 def is_binary(change, seen):
     """Whether git counts no lines in the file for its content, rather than for an attribute"""
-    return any(content.nul or content.large for content in contents(change, seen))
+    return is_large(change, seen) or any(content.nul for content in contents(change, seen))
 
 
 def is_data(change, seen, code):
     """Whether a file git counts no lines in holds none worth comparing, such as an image. Neither an attribute, a
     setting nor what the change makes of the file decides that. Code is data only when it isn't UTF-8 either, as in a
     video that ends in .ts"""
+    if change.removed is not None:
+        return False
     if code:
         return all(content.data for content in contents(change, seen))
     before = seen.get(change.old)
-    return not before or before.nul or before.large
+    return not before or before.nul or before.size > TOO_LARGE
 
 
 def by_file(diff):
     """Each file a diff shows, with its part of the diff; one that turns into a link has two, one after the other"""
-    for part in re.split(r"\n(?=diff --git )", diff):
+    for part in re.split(r"\n(?=diff --git )", diff.removesuffix("\n")):
         if part:
             # Without renames the line names the same file twice, as a/name b/name
             names = part.partition("\n")[0][len("diff --git "):]
@@ -236,12 +252,33 @@ def hunks_by_file(git: Git, old, new, paths):
     """Each of these files that lines change in, with the lines of each hunk"""
     for batch in map(dict.fromkeys, batches(paths)):
         # The names and lines found go into a commit message, which can't hold a NUL
-        diff = changed_lines(git, old, new, map(literal, batch), "--text").replace("\0", "\ufffd")
+        diff = changed_lines(git, old, new, literals(batch), "--text").replace("\0", "\ufffd")
         for path, parts in itertools.groupby(by_file(diff), key=lambda one: one[0]):
             hunks = [hunk.split("\n")[1:] for _, part in parts for hunk in part.split("\n@@")[1:]]
             # The name of a file that is now a folder also stands for the files in it, which have a turn of their own
             if path in batch and hunks:
                 yield path, hunks
+
+
+def shown_by_file(git: Git, old, new, paths, *options):
+    """What git diff prints of each of these files, by file"""
+    found = {}
+    for batch in map(dict.fromkeys, batches(paths)):
+        for path, part in by_file(show_diff(git, old, new, literals(batch), *options)):
+            if path in batch:
+                found[path] = found.get(path, "") + part + "\n"
+    return found
+
+
+def in_short(path, change, seen):
+    """A line that stands for a file of data"""
+    def side(name):
+        if name is None:
+            return "no file"
+        return f"{seen[name].size} bytes ({name[:7]})" if name in seen else name[:7]
+    # Another line, or one that reads in another order, could pass for one of the diff's own
+    name = path if path.isprintable() else ascii(path)
+    return f"{name} is binary: {side(change.old)} before, {side(change.new)} after\n"
 
 
 def unquoted(name):
@@ -257,33 +294,42 @@ def unquoted(name):
 @functools.lru_cache(maxsize=1)
 def hidden_in(git: Git, commit, paths):
     """Which of the paths the commit's own attributes tell git to show no lines of"""
-    kind, objects, tree = git.out("rev-parse", "--show-object-format", "--path-format=absolute", "--git-path",
-                                  "objects", f"{commit}^{{tree}}").splitlines()
+    # git diff also brings over what a partial clone left out, which git can't do in the repo below
+    folders = dict.fromkeys(path[:end] for path in paths
+                            for end in (0, *(i + 1 for i, letter in enumerate(path) if letter == "/")))
+    attributes = {}
+    for batch in batches(f"{folder}.gitattributes" for folder in folders):
+        attributes.update(changed_under(git, EMPTY_TREE, commit, literals(batch)))
+    kind, objects = git.out("rev-parse", "--show-object-format", "--path-format=absolute", "--git-path",
+                            "objects").splitlines()
     ignore_case = git.run("config", "--type=bool", "--get", "core.ignoreCase", check=False).stdout.strip() or "false"
-    # A repo of its own with nothing in it, since git would go by this one's info/attributes too, which an agent can
-    # write and no commit shows. Not from git init, which can write to this one when a variable names it
-    with tempfile.TemporaryDirectory(prefix="plyline-") as folder:
-        (Path(folder) / "refs").mkdir()
-        (Path(folder) / "HEAD").write_bytes(b"ref: refs/heads/none\n")
-        # The tree can hold names that no file on this system can have
-        (Path(folder) / "config").write_bytes(
-            f"[core]\nrepositoryFormatVersion = 1\nbare = true\nignoreCase = {ignore_case}\nprecomposeUnicode = false\n"
-            f"protectNTFS = false\nprotectHFS = false\nattributesFile = /dev/null\n"
-            f"[extensions]\nobjectFormat = {kind}\n".encode())
-        # Every variable of git's goes, more than git rev-parse --local-env-vars lists, which leaves out some that name
-        # settings or attributes. Without the alternates, git may not find the tree
-        environment = {name: value for name, value in os.environ.items()
-                       if not name.upper().startswith("GIT_") or name == "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
-        environment.update(GIT_DIR=folder, GIT_INDEX_FILE=f"{folder}/index", GIT_OBJECT_DIRECTORY=objects,
-                           GIT_ATTR_NOSYSTEM="1", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
+    try:
+        # A repo of its own with nothing in it, since git would go by this one's info/attributes too, which an agent
+        # can write and no commit shows. Not from git init, which can write to this one when a variable names it
+        with tempfile.TemporaryDirectory(prefix="plyline-") as folder:
+            (Path(folder) / "refs").mkdir()
+            (Path(folder) / "HEAD").write_bytes(b"ref: refs/heads/none\n")
+            # The commit can hold names that no file on this system can have
+            (Path(folder) / "config").write_bytes(
+                f"[core]\nrepositoryFormatVersion = 1\nbare = true\nignoreCase = {ignore_case}\n"
+                f"precomposeUnicode = false\nprotectNTFS = false\nprotectHFS = false\nattributesFile = /dev/null\n"
+                f"[extensions]\nobjectFormat = {kind}\n".encode())
+            # Every variable of git's goes, more than git rev-parse --local-env-vars lists, which leaves out some that
+            # name settings or attributes. Without the alternates, git may not find the attributes
+            environment = {name: value for name, value in os.environ.items()
+                           if not name.upper().startswith("GIT_") or name == "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
+            environment.update(GIT_DIR=folder, GIT_INDEX_FILE=f"{folder}/index", GIT_OBJECT_DIRECTORY=objects,
+                               GIT_ATTR_NOSYSTEM="1", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
 
-        def run(*args, given=b""):
-            result = subprocess.run(["git", *args], cwd=git.cwd, input=given, capture_output=True, env=environment,
-                                    pass_fds=git.inherited)
-            if result.returncode:
-                raise GitError(f"git {' '.join(args)} failed:\n{result.stderr.decode('utf-8', 'replace').strip()}")
-            return result.stdout.decode("utf-8")
-        run("read-tree", tree)
-        said = run("check-attr", "--cached", "--stdin", "-z", "diff",
-                   given="".join(f"{path}\0" for path in paths).encode()).split("\0")
+            def run(*args, given):
+                result = subprocess.run(["git", *args], input="".join(f"{one}\0" for one in given).encode(),
+                                        cwd=git.cwd, capture_output=True, env=environment, pass_fds=git.inherited)
+                if result.returncode:
+                    raise GitError(f"git {' '.join(args)} failed:\n{result.stderr.decode('utf-8', 'replace').strip()}")
+                return result.stdout.decode("utf-8")
+            run("update-index", "-z", "--index-info",
+                given=[f"100644 {change.new}\t{path}" for path, change in attributes.items()])
+            said = run("check-attr", "--cached", "--stdin", "-z", "diff", given=paths).split("\0")
+    except OSError as reason:
+        raise GitError(f"can't read the attributes of {commit[:7]} in a temporary folder: {reason}")
     return {path for path, value in zip(said[::3], said[2::3]) if value == "unset"}

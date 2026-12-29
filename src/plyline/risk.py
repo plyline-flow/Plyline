@@ -14,7 +14,8 @@ from difflib import SequenceMatcher
 from typing import NamedTuple
 
 from .changes import (AS_NAMED, TOO_LARGE, batches, by_file, changed_files, changed_lines, changed_under, hidden_in,
-                      hunks_by_file, is_binary, is_data, is_large, literal, look, show_diff, spellings)
+                      hunks_by_file, in_short, is_binary, is_data, is_large, literal, literals, look, shown_by_file,
+                      spellings)
 from .git import Git, GitError, not_utf_8
 
 # Test runner config files can turn tests off for the whole repo. Files that also hold other settings, such as
@@ -148,7 +149,7 @@ def hits(git: Git, old, new, risk_paths):
     readable = []
     for path, change in changed.items():
         # Every feature adds tests, so only removed lines stand out
-        if change.removed == 0 or change.removed is None and is_data(change, seen, language(path)):
+        if change.removed == 0 or is_data(change, seen, language(path)):
             continue
         if not is_large(change, seen):
             readable.append(path)
@@ -496,7 +497,7 @@ def test_changes(git: Git, old, new):
     changed = changed_files(git, old, new, TEST_FILES)
     seen = look(git, changed, language)
     for path, change in changed.items():
-        if not language(path) or change.removed is None and is_data(change, seen, True):
+        if not language(path) or is_data(change, seen, True):
             continue
         if is_large(change, seen):
             tests.markers.append((path, UNREAD))
@@ -536,14 +537,18 @@ def test_changes(git: Git, old, new):
 
 
 def test_diff(git: Git, old, new):
-    """The whole change to the test files, for a person to read; no digest comes from it"""
+    """The whole change to the test files, for a person to read, with one line for a file of data; no digest comes from
+    it"""
     changed = changed_files(git, old, new, TEST_FILES)
-    seen = look(git, changed)
-    large = [path for path, change in changed.items() if is_large(change, seen)]
-    # git can't compare those as text, and only says that they differ
-    others = TEST_FILES + [literal(path).replace(":(", ":(exclude,", 1) for path in large]
-    return show_diff(git, old, new, others, "--text") + "".join(
-        show_diff(git, old, new, map(literal, batch)) for batch in batches(large))
+    seen = look(git, changed, language)
+    # A new file loses no lines, so it is data to wait even where it is text that an attribute hides
+    short = {path: in_short(path, change, seen) for path, change in changed.items()
+             if is_binary(change, seen) and is_data(change, seen, language(path))}
+    # git can't compare these as text, and only says that they differ
+    large = [path for path, change in changed.items() if path not in short and is_large(change, seen)]
+    shown = {**shown_by_file(git, old, new, [path for path in changed if path not in {*short, *large}], "--text"),
+             **shown_by_file(git, old, new, large), **short}
+    return "".join(shown[path] for path in changed)
 
 
 def describe(found, tests):
@@ -600,7 +605,7 @@ def digest(git: Git, old, head, paths):
 def own_changes(git: Git, old, head, paths):
     """Each file with the lines the task adds and removes in it, or its content at head when git shows no lines"""
     for batch in batches(paths):
-        changed = changed_under(git, old, head, map(literal, batch))
+        changed = changed_under(git, old, head, literals(batch))
         seen = look(git, changed)
         # In a binary file every byte matters, so its lines don't stand for it
         hidden = [path for path in batch if changed[path].removed is None and not is_binary(changed[path], seen)]
@@ -609,7 +614,7 @@ def own_changes(git: Git, old, head, paths):
         for names, options in ((shown, ()), (hidden, ("--text",))):
             if not names:
                 continue
-            for path, part in by_file(changed_lines(git, old, head, map(literal, names), *options)):
+            for path, part in by_file(changed_lines(git, old, head, literals(names), *options)):
                 # What is in a folder also counts for the file that the folder replaces
                 for name in {path, *folders(path)}.intersection(names):
                     parts[name].append(part)

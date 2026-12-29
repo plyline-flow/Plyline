@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tracemalloc
 import unicodedata
 from pathlib import Path
@@ -586,3 +587,110 @@ class SameReviewTest(PlylineTest):
         objects.mkdir()
         with mock.patch.dict(os.environ, {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(elsewhere)}):
             self.assertEqual(self.review(old, new).record, {})
+
+    def test_lines_that_look_like_a_diff_hide_nothing_after_them(self):
+        lines = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-- a/x\n++ b/x\n"
+        names = ("before.txt", "test_lib.py", "tests/z.txt")
+        # Removed and added, ahead of what counts in the same hunk and in a later one
+        old, new = self.changed(
+            {**dict.fromkeys(names, "same\n"), "test_lib.py": f'"""\n{lines}"""\n{TESTS}'},
+            {"test_lib.py": f'"""\n+{lines}{lines}"""\n' + DROP_THREE.replace(
+                "    def test_two", "    @unittest.skip('later')\n    def test_two")})
+        found = self.review(old, new)
+        self.assertEqual(found.tests.lost(), [("test_lib.py", "test_three")])
+        self.assertEqual(found.tests.markers, [("test_lib.py", "@unittest.skip('later')")])
+        old, new = self.changed({"test_lib.py": f"{lines}{TESTS}", "tests/z.txt": f"{lines}a\n"},
+                                {"test_lib.py": f"{lines}{lines}", "tests/z.txt": "b\n"})
+        found = self.review(old, new)
+        self.assertEqual([name for _, name in found.tests.lost()], ["test_one", "test_two", "test_three"])
+        self.assertEqual(found.record["tests/z.txt"], "tests/z.txt (test lines removed: 7)")
+        self.assertEqual(sorted(found.record), ["test_lib.py", "tests/z.txt"])
+        other = commit_bytes(self.main, {"test_lib.py": f"{lines}{lines}# more\n"}, "more after them")
+        self.assertNotEqual(self.review(old, other).approval_digest, found.approval_digest)
+
+    def test_a_digest_covers_the_folder_that_replaces_a_file_whatever_its_name_holds(self):
+        for name in ("test_a\\b.txt", "test_a\\[b]*?.txt", "test_a b.txt"):
+            old = self.commit_tree({name: "a\n", "test_axb.txt": "a\n"})
+            digests = {self.review(old, self.commit_tree({f"{name}/x/y": text, "test_axb.txt": "a\n"}, old)).reason_digest
+                       for text in ("1\n", "2\n")}
+            with self.subTest(name):
+                self.assertEqual(len(digests), 2)
+                self.assertNotIn(None, digests)
+
+    def test_code_the_repo_hides_is_found_in_a_clone_that_leaves_objects_out(self):
+        name = "tests/deep/a.min.js"
+        old, new = self.changed(
+            {".gitattributes": "*.min.js binary\n", "tests/.gitattributes": "*.txt text\n", name: b"a('caf\xe9')\n"},
+            {".gitattributes": "*.min.js binary\n*.png binary\n", "tests/.gitattributes": None, name: b"b('caf\xe8')\n"})
+        plain = self.review(old, new)
+        self.assertNotIn(name, plain.record)
+        git(self.main, "config", "uploadpack.allowFilter", "true")
+        git(self.main, "config", "uploadpack.allowAnySHA1InWant", "true")
+        for left_out in ("blob:none", "tree:0"):
+            for reader in (Git, BackgroundGit):
+                with self.subTest(left_out, reader=reader.__name__):
+                    clone = self.tmp / f"{left_out[:4]}-{reader.__name__}"
+                    git(self.tmp, "clone", "-q", f"--filter={left_out}", self.main.as_uri(), str(clone))
+                    there = reader(clone)
+                    self.assertEqual(risk.review(there, old, new, settings.load(there).risk_paths, ()), plain)
+
+    def test_a_review_needs_no_temporary_file_unless_it_reads_attributes(self):
+        image, script = "tests/a.png", "tests/a.min.js"
+        old, new = self.changed({image: b"\0a", ".github/a.png": b"\0a"}, {image: b"\0b", ".github/a.png": b"\0b"})
+        plain = self.review(old, new)
+        hidden = self.changed({".gitattributes": "*.js -diff\n", script: b"a('caf\xe9')\n"},
+                              {script: b"b('caf\xe8')\n"})
+        with mock.patch.object(tempfile, "tempdir", str(self.tmp / "no such folder")):
+            self.assertEqual(self.review(old, new), plain)
+            with self.assertRaisesRegex(GitError, "temporary folder"):
+                self.review(*hidden)
+
+    def test_what_a_person_reads_has_one_line_for_each_file_of_data(self):
+        image = b"\x89PNG\0" + b"\xff\n" * 1000
+        script = "test('adds', () => {})\n"
+        old, new = self.changed(
+            {"tests/a.png": image, "tests/gone.png": image, "tests/v.ts": b"G\0\xff\n", "tests/zero.js": f"// \0\n{script}",
+             "tests/b.txt": "a\n", "test_lib.py": TESTS, "tests/run.sh": "a\n"},
+            {"tests/a.png": image + b"\0", "tests/gone.png": None, "tests/new.png": image, "tests/v.ts": b"G\0\xff\n\n",
+             "tests/zero.js": "// \0\n", "tests/b.txt": "b\n", "test_lib.py": DROP_THREE, "tests/run.sh": "\0b\n"})
+        name = {spec: git(self.main, "rev-parse", spec)[:7] for spec in (
+            f"{old}:tests/a.png", f"{new}:tests/a.png", f"{old}:tests/v.ts", f"{new}:tests/v.ts")}
+        for reader in (Git, BackgroundGit):
+            shown = risk.test_diff(reader(self.main / "web"), old, new)
+            for line in (f"tests/a.png is binary: 2005 bytes ({name[f'{old}:tests/a.png']}) before, "
+                         f"2006 bytes ({name[f'{new}:tests/a.png']}) after\n",
+                         f"tests/gone.png is binary: 2005 bytes ({name[f'{old}:tests/a.png']}) before, no file after\n",
+                         f"tests/new.png is binary: no file before, 2005 bytes ({name[f'{old}:tests/a.png']}) after\n",
+                         f"tests/v.ts is binary: 4 bytes ({name[f'{old}:tests/v.ts']}) before, "
+                         f"5 bytes ({name[f'{new}:tests/v.ts']}) after\n"):
+                self.assertIn(f"\n{line}", f"\n{shown}")
+            self.assertNotIn("PNG", shown)
+            # Code, and a file that only now holds a NUL, are there to read
+            for line in ("-    def test_three(self):", "-test('adds', () => {})", " // \0", "-a\n+b", "-a\n+\0b"):
+                self.assertIn(f"\n{line}\n", shown)
+
+    def test_what_a_person_reads_is_what_git_shows_of_files_that_are_not_data(self):
+        names = ["test_a\\b.py", "test_axb.py", "tests/a b.txt", "tests/caf\u00e9.txt", "tests/cafe\u0301.txt", "tests/lf\n.txt",
+                 "tests/x.py"]
+        old = self.commit_tree({**dict.fromkeys(names, "a\r\nb\rdiff --git a/x b/x\n"), "tests/n": "\0"})
+        new = self.commit_tree({**dict.fromkeys(names[:-1], "a\r\nc\n"), "tests/x.py/y": "c", "tests/n": "\0"}, old)
+        there = Git(self.main)
+        self.assertEqual(risk.test_diff(there, old, new), changes.show_diff(there, old, new, risk.TEST_FILES, "--text"))
+        with mock.patch.object(changes, "MOST_NAMES", 1):
+            self.assertEqual(risk.test_diff(there, old, new),
+                             changes.show_diff(there, old, new, risk.TEST_FILES, "--text"))
+
+    def test_a_file_of_data_adds_only_its_own_line_to_what_a_person_reads(self):
+        name = "tests/a\nBinary\u202e.png"
+        old = self.commit_tree({name: "\0a", "tests/b.png": "\0a"})
+        new = self.commit_tree({name: "\0b", "tests/b.png": "\0a"}, old)
+        shown = risk.test_diff(Git(self.main), old, new)
+        self.assertEqual(shown.count("\n"), 1)
+        self.assertTrue(shown.startswith(ascii(name)), shown)
+        # Its mode is all that changes, which git says without showing its content
+        plain = self.commit_tree({"tests/b.png": "\0a"})
+        git(self.main, "read-tree", plain)
+        image = git(self.main, "rev-parse", f"{plain}:tests/b.png")
+        git(self.main, "update-index", "--cacheinfo", f"100755,{image},tests/b.png")
+        mode = git(self.main, "commit-tree", git(self.main, "write-tree"), "-m", "mode", "-p", plain)
+        self.assertIn("\nnew mode 100755\n", risk.test_diff(Git(self.main), plain, mode))
