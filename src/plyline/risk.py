@@ -14,8 +14,8 @@ from difflib import SequenceMatcher
 from typing import NamedTuple
 
 from .changes import (AS_NAMED, TOO_LARGE, batches, by_file, changed_files, changed_lines, changed_under, hidden_in,
-                      hunks_by_file, in_short, is_binary, is_data, is_large, literal, literals, look, shown_by_file,
-                      spellings)
+                      hunks_by_file, in_short, is_binary, is_data, is_large, is_picture, literal, literals, look,
+                      shown_by_file, spellings)
 from .git import Git, GitError, not_utf_8
 
 # Test runner config files can turn tests off for the whole repo. Files that also hold other settings, such as
@@ -537,13 +537,11 @@ def test_changes(git: Git, old, new):
 
 
 def test_diff(git: Git, old, new):
-    """The whole change to the test files, for a person to read, with one line for a file of data; no digest comes from
-    it"""
+    """The whole change to the test files, for a person to read, with one line for a picture; no digest comes from it"""
     changed = changed_files(git, old, new, TEST_FILES)
-    seen = look(git, changed, language)
-    # A new file loses no lines, so it is data to wait even where it is text that an attribute hides
-    short = {path: in_short(path, change, seen) for path, change in changed.items()
-             if is_binary(change, seen) and is_data(change, seen, language(path))}
+    seen = look(git, changed)
+    # Anything else may be what a check runs, whatever bytes it holds, so a person gets to see it
+    short = {path: in_short(path, change, seen) for path, change in changed.items() if is_picture(path, change, seen)}
     # git can't compare these as text, and only says that they differ
     large = [path for path, change in changed.items() if path not in short and is_large(change, seen)]
     shown = {**shown_by_file(git, old, new, [path for path in changed if path not in {*short, *large}], "--text"),

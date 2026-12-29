@@ -40,6 +40,9 @@ PART = 1 << 16
 MOST_NAMES = 20000
 # A pathspec that leaves files out, in git's short form such as :!name or :/^name, or in its long one
 LEAVES_OUT = re.compile(r":/*[!^]|:\((?:(?:\\.|[^\\,)])*,)*exclude[,)]")
+# What the pictures that every browser shows begin with, by file extension
+PICTURES = {"png": rb"\x89PNG\r\n\x1a\n", "gif": rb"GIF8[79]a", "webp": rb"(?s:RIFF....WEBP)",
+            **dict.fromkeys(("jpg", "jpeg"), rb"\xff\xd8\xff")}
 # The escapes git writes in a quoted file name, besides a backslash and three octal digits for a byte
 ESCAPES = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r", b'"': b'"',
            b"\\": b"\\"}
@@ -49,6 +52,11 @@ class Change(NamedTuple):
     removed: Optional[int]  # how many lines went, or None where git counts none
     old: Optional[str]  # the object ids before and after, None where the path had no file
     new: Optional[str]
+    old_mode: Optional[str]
+    new_mode: Optional[str]
+
+    def ids(self):
+        return [name for name in (self.old, self.new) if name]
 
 
 class Content(NamedTuple):
@@ -57,6 +65,7 @@ class Content(NamedTuple):
     nul: bool  # git would call it binary going by its content alone
     data: bool  # it isn't UTF-8 either
     lines: int
+    start: bytes
 
 
 def spellings(name):
@@ -122,16 +131,17 @@ def changed_under(git: Git, old, new, pathspecs):
     """changed_files for pathspecs that count only as they are spelled"""
     # -z keeps names as they are; otherwise git quotes non-ASCII ones, and they no longer match as a pathspec
     records = iter(show_diff(git, old, new, pathspecs, "--raw", "--numstat", "--no-abbrev", "-z").split("\0"))
-    ids, found = {}, {}
+    sides, found = {}, {}
     for record in filter(None, records):
         if record.startswith(":"):
-            ids[next(records)] = [None if set(name) == {"0"} else name for name in record.split()[2:4]]
+            old_mode, new_mode, *ids = record[1:].split()[:4]
+            sides[next(records)] = [None if set(side) == {"0"} else side for side in (*ids, old_mode, new_mode)]
             continue
         _, removed, path = record.split("\t", 2)
         # Not every system can hand such a name back to git, which then finds no such file and shows no change in it
         if not_utf_8(path):
             raise GitError(f"can't tell what changed in {path}: its name isn't UTF-8")
-        found[path] = Change(None if removed == "-" else int(removed), *ids[path])
+        found[path] = Change(None if removed == "-" else int(removed), *sides[path])
     return found
 
 
@@ -178,10 +188,11 @@ def _read(git: Git, sizes):
         for name, size in sizes.items():
             out.readline()
             nul = data = False
-            lines = 0
+            lines, start = 0, b""
             decoder = codecs.getincrementaldecoder("utf-8")()
             for number, part in enumerate(_parts(out, size)):
-                nul = nul or number == 0 and b"\0" in part
+                if number == 0:
+                    nul, start = b"\0" in part, part[:12]
                 lines += part.count(b"\n")
                 if nul and not data:
                     try:
@@ -194,20 +205,18 @@ def _read(git: Git, sizes):
                 except UnicodeDecodeError:
                     data = True
             out.readline()
-            yield name, Content(size, nul, data, lines)
+            yield name, Content(size, nul, data, lines, start)
 
 
 def look(git: Git, changed, is_code=lambda path: False):
     """The Content by object id of the changed files git counts no lines in. Of one that is too large, only code is
     read"""
-    # git diff doesn't read a file of which only the mode changes, so in a partial clone it may not be there
-    unseen = {path: change for path, change in changed.items()
-              if change.removed is None and change.old != change.new}
+    unseen = {path: change for path, change in changed.items() if change.removed is None}
     if not unseen:
         return {}
-    code = {name for path, change in unseen.items() if is_code(path) for name in change[1:]}
-    sizes = _sizes(git, dict.fromkeys(name for change in unseen.values() for name in change[1:] if name))
-    found = {name: Content(size, False, False, 0) for name, size in sizes.items() if size > TOO_LARGE}
+    code = {name for path, change in unseen.items() if is_code(path) for name in change.ids()}
+    sizes = _sizes(git, dict.fromkeys(name for change in unseen.values() for name in change.ids()))
+    found = {name: Content(size, False, False, 0, b"") for name, size in sizes.items() if size > TOO_LARGE}
     found.update(_read(git, {name: size for name, size in sizes.items() if name not in found or name in code}))
     return found
 
@@ -215,7 +224,7 @@ def look(git: Git, changed, is_code=lambda path: False):
 def contents(change, seen):
     """What look saw of the file before and after, nothing where git counts its lines, even when another file has the
     same content"""
-    return [seen[name] for name in change[1:] if change.removed is None and name in seen]
+    return [seen[name] for name in change.ids() if change.removed is None and name in seen]
 
 
 def is_large(change, seen):
@@ -270,15 +279,18 @@ def shown_by_file(git: Git, old, new, paths, *options):
     return found
 
 
+def is_picture(path, change, seen):
+    """Whether the file is a picture both before and after, going by its name and content, which nothing runs"""
+    start = PICTURES.get(path.rpartition(".")[2].lower())
+    return bool(start and {change.old_mode, change.new_mode} <= {"100644", None}
+                and all(name in seen and re.match(start, seen[name].start) for name in change.ids()))
+
+
 def in_short(path, change, seen):
-    """A line that stands for a file of data"""
-    def side(name):
-        if name is None:
-            return "no file"
-        return f"{seen[name].size} bytes ({name[:7]})" if name in seen else name[:7]
+    """A line that stands for a picture"""
+    before, after = (f"{seen[name].size} bytes ({name[:7]})" if name else "no file" for name in change[1:3])
     # Another line, or one that reads in another order, could pass for one of the diff's own
-    name = path if path.isprintable() else ascii(path)
-    return f"{name} is binary: {side(change.old)} before, {side(change.new)} after\n"
+    return f"Binary file {path if path.isprintable() else ascii(path)}: {before} before, {after} after\n"
 
 
 def unquoted(name):
