@@ -14,6 +14,7 @@ Several agents work in this repo at once, one branch per task. `plyline wait` me
 - Commit and push each time a step works. If `plyline.remote` is `.`, only commit.
 - Run `plyline status "<what you are doing>"` when your status changes, and at least hourly while you have nothing to push. A task idle for 2 hours shows as stalled.
 - Every feature ships with tests, including one that walks through it as a user would. A failing test is the only way another agent learns it broke your feature.
+- Before `plyline wait`, run only the tests your change affects: `wait` runs the checks in `git config plyline.check` on the merge. Run what they leave out yourself, or all tests if it is `none`.
 - If you stop working on a task, run `plyline drop` in its worktree and do what it prints.
 
 **Merge**

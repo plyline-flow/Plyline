@@ -228,6 +228,30 @@ class FirstTimeMessagesTest(PlylineTest):
         self.assertExit(result, 8, "not allowed with")
         self.assertEqual(git(self.repo, "config", "--get", "plyline.selfApprove", check=False), "")
 
+    def test_init_in_a_repo_with_ci_asks_agents_to_look_at_what_triggers_it(self):
+        for name in (".github/workflows/test.yml", ".github/workflows/test.yaml", ".gitlab-ci.yml"):
+            with self.subTest(name=name):
+                repo = self.repo / name.replace("/", "-")
+                (repo / name).parent.mkdir(parents=True)
+                (repo / name).write_text("on: push\n", encoding="utf-8")
+                (repo / "src").mkdir()
+                git(repo, "init", "-q")
+                for args in (("--check", "make test"), ()):
+                    result = self.plyline(repo / "src", "init", *args)
+                    self.assertExit(result, 0, "docs/ci.md")
+                    self.assertIn("tell the person", result.out)
+                self.assertEqual((repo / name).read_text(encoding="utf-8"), "on: push\n")
+
+    def test_init_says_nothing_of_ci_where_plyline_starts_none(self):
+        git(self.repo, "init", "-q")
+        (self.repo / ".github/workflows").mkdir(parents=True)
+        (self.repo / ".github/workflows/README.md").write_text("None yet\n", encoding="utf-8")
+        self.assertNotIn("docs/ci.md", self.plyline(self.repo, "init", "--check", "make test").out)
+        (self.repo / ".gitlab-ci.yml").write_text("test: {script: make test}\n", encoding="utf-8")
+        without_remote = self.plyline(self.repo, "init", "--remote", ".")
+        self.assertExit(without_remote, 0)
+        self.assertNotIn("docs/ci.md", without_remote.out)
+
     def test_a_missing_remote_says_how_to_add_it_or_to_do_without(self):
         git(self.repo, "init", "-q")
         for args in (("list",), ("start", "task", "Title", "Scope")):
