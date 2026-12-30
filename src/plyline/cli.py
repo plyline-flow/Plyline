@@ -12,6 +12,7 @@ from .guard import invalid_checks
 
 # Exit code for anything plyline itself can't do, so an agent never mistakes it for a red check (2)
 FAILED = 8
+CI_DOCS = "https://github.com/plyline-flow/Plyline/blob/main/docs/ci.md#keep-ci-from-running-several-times-per-task"
 
 
 class Parser(argparse.ArgumentParser):
@@ -128,6 +129,11 @@ def init(git: Git, args):
         print(f"\nIf {base} can't run the check yet, because the Makefile, script or test runner config it needs isn't"
               " on it, land that first in a task of its own before starting others: no task merges until it does.")
     root = Path(git.out("rev-parse", "--show-toplevel"))
+    # Without a remote nothing is pushed, so no CI starts
+    if has_ci(root) and git.config("plyline.remote", settings_module.DEFAULTS["remote"]) != ".":
+        print(f"\nThis repo has CI. If a push to any branch starts it, each task starts it several times: when plyline start"
+              " makes the branch, at each push and at the merge. Agents: read what triggers it. If tasks would, tell the"
+              f" person and suggest the change in {CI_DOCS}. Don't change it on your own.")
     changed = agent_section.update(root, add=first or args.rules)
     if changed:
         print(f"\nWrote the section that points agents to `plyline rules` into {' and '.join(changed)}.")
@@ -144,6 +150,10 @@ def init(git: Git, args):
                       f" overwrite {name}.")
         print("To leave it out, delete it. plyline init adds it again only with --rules.")
     hook.install(Git(root), add=first or args.rules)
+
+
+def has_ci(root: Path):
+    return (root / ".gitlab-ci.yml").is_file() or any((root / ".github" / "workflows").glob("*.y*ml"))
 
 
 def check_base(git: Git, base):

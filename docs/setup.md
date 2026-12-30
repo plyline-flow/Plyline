@@ -38,7 +38,7 @@ Agents in worktrees of one clone with no remote can keep everything in the repo 
 
 In a new repo the check often needs something the integration branch doesn't have yet, such as a Makefile, a script or a test runner config. Until a task brings it, the check fails on every merge, so no task can merge. Land it first, in a task of its own, then start the others. `plyline wait` points this out when a check fails before anything has merged through it, or when the check command isn't found.
 
-A repo with no tests yet can start with `plyline init --no-check`: tasks then merge one at a time without anything testing them, and each merge is marked as unchecked; see [Merging without checks](commands.md#merging-without-checks). The checks run on the merge, in a worktree Plyline keeps on your machine. To have CI decide instead, see [CI as a check](ci.md). [Commands and settings](commands.md) lists every setting.
+A repo with no tests yet can start with `plyline init --no-check`: tasks then merge one at a time without anything testing them, and each merge is marked as unchecked; see [Merging without checks](commands.md#merging-without-checks). The checks run on the merge, in a worktree Plyline keeps on your machine. To have CI decide instead, see [CI as a check](ci.md). If the repo has CI that starts on every push, each task starts it several times: see [how to keep it from doing so](ci.md#keep-ci-from-running-several-times-per-task). [Commands and settings](commands.md) lists every setting.
 
 ## Tell your agents
 

@@ -80,6 +80,38 @@ done
 plyline init --check "bash scripts/ci-check.sh"
 ```
 
+## Keep CI from running several times per task
+
+If your CI starts on a push to any branch, such as with `on: push`, one task starts it when `plyline start` makes the branch, before anything changed, again at each push, and once more when the merge reaches the integration branch. With CI as a check there is also the run that decides the merge. `plyline wait` tests every merge anyway, so let CI start only where it adds something.
+
+`plyline init` asks agents to look at this in a repo that has CI. They suggest the change and leave it to you, since others on the repo may count on those runs.
+
+On GitHub, name the branches in each workflow that runs the tests:
+
+```yaml
+on:
+  push:
+    branches: [main]  # with CI as a check: [main, "plyline-try/**"]
+  pull_request:
+```
+
+On GitLab, do it once for the whole pipeline in `.gitlab-ci.yml`:
+
+```yaml
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH =~ /^plyline-try\//  # only with CI as a check
+```
+
+A task then starts no run, or only the one that decides its merge. Before you change it:
+
+- Look for jobs that run nowhere else, such as integration tests that `plyline.check` leaves out. Add the integration branch, `plyline/beta` by default, to the branches of that workflow, and they run once per merge, after it.
+- If tags start your CI, for example to publish a release, keep that: add `tags: ["v*"]` under `push` on GitHub, or a rule `- if: $CI_COMMIT_TAG` on GitLab. Both examples leave tags out.
+- Teammates who push a branch without a pull or merge request no longer get a run. If they need it, start agents' branches with a prefix, such as `agent/`, and leave out only those and the integration branch: `branches-ignore: ["agent/**", "plyline/**"]` instead of `branches` on GitHub, or the rule `- if: $CI_COMMIT_BRANCH =~ /^(agent|plyline)\//` with `when: never` on GitLab, before a last rule `- when: always`.
+- A pull request from the integration branch into `main` runs CI again at every merge while it is open. Open it when you are ready to send the work on.
+
 ## Notes
 
 - The scripts push to `origin`. If your `plyline.remote` is another remote, change it there too; with `plyline.remote` set to `.` there is no CI to push to.
