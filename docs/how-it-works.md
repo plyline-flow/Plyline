@@ -23,6 +23,7 @@ Everything the agents share lives in refs on the remote, `plyline.remote`, or in
 | `refs/plyline/work/<branch>` | The task's record: a commit whose message holds its title, scope, integration branch, status and reason. `wait` merges into the integration branch it names, and merges no branch without a record |
 | `refs/plyline/lock/<base>` | The lock of an integration branch, held by the task merging into it |
 | `refs/plyline/approved/<branch>` | A person's approval of the tests a task loses |
+| `refs/plyline/history/<clone>` | The history of waits of one clone, only while that clone [shares it](commands.md#sharing-the-history) |
 
 Refs under `refs/plyline/` don't show up in branch lists, and pushing them triggers no GitHub Actions workflow or GitLab pipeline; pushing a branch does.
 

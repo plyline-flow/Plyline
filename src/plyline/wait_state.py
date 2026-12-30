@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import List, NamedTuple, Optional
 
-from . import gate as gates
+from . import gate as gates, wait_history
 from .errors import Stop
 from .git import Git, GitError
 
@@ -138,6 +138,9 @@ class Reporter:
         self.head: Optional[str] = None
         self.failed_log: Optional[Path] = None
         self.task_gone = False  # whether the task has no record, such as once it is dropped: then it has no state
+        self.merged: Optional[str] = None  # the merge commit, once this wait landed it
+        self.phases: List[wait_history.Phase] = []  # those that are over, all of them once the with block ended
+        self._began = time.time()
         self._phase = self._since = None
         self._files: Optional[_Files] = None
         self._held = None
@@ -147,6 +150,11 @@ class Reporter:
         return self
 
     def __exit__(self, _kind, error, _trace):
+        self._close_phase(time.time())
+        with contextlib.suppress(*IGNORED):
+            wait_history.add(self.git.common_dir(), branch=self.branch, base=self.base, head=self.head,
+                             start=self._began, end=time.time(), code=_outcome(error)[0] if error else 0,
+                             merged=self.merged, phases=tuple(self.phases))
         with contextlib.suppress(*IGNORED):
             if error is None or self.task_gone:
                 self._clear()
@@ -165,13 +173,23 @@ class Reporter:
     def enter(self, phase, reason=None, refused=None, digest=None):
         """Writes only when something changed since the last time, so it costs nothing in a loop"""
         if phase != self._phase:
-            self._phase, self._since = phase, time.time()
+            now = time.time()
+            self._close_phase(now)
+            self._phase, self._since = phase, now
         with contextlib.suppress(*IGNORED):
             if self.task_gone:
                 self._clear()
             else:
                 self._write(State(self.branch, self.base, self.head, phase, self._since, os.getpid(),
                                   reason=reason and _one_line(reason), refused=refused, digest=digest))
+
+    def _close_phase(self, now):
+        if self._phase:
+            self.phases.append(wait_history.Phase(self._phase, self._since, now))
+
+    def spent(self, phase):
+        """Seconds in all phases of this name that are over"""
+        return sum(max(0.0, past.end - past.start) for past in self.phases if past.name == phase)
 
     def _owns(self):
         if self._files is None:
