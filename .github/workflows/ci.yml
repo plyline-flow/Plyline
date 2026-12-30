@@ -105,7 +105,7 @@ jobs:
       - run: printf '%s\n' ${{ matrix.shares }} | xargs -P4 -I{} python tests/shard.py ${{ matrix.options }} {} ${{ matrix.of }}
         shell: bash
 
-  # What isn't in the shares: one job per system, as the dashboard's tests alone take 3 to 10 minutes
+  # What isn't in the shares above: one job per system, as the dashboard's tests take several minutes of their own
   test-rest:
     needs: [already-tested, changes]
     # Also when a job it needs was skipped or failed: only already-tested's yes saves these
@@ -136,7 +136,9 @@ jobs:
       - run: plyline rules
       # Last, so everything above runs without Textual, as for most users
       - run: python -m pip install ".[dashboard]"
-      - run: python -m unittest discover -s tests_dashboard
+      # Two shares at once: one after another, these tests took over 13 of the job's 15 minutes on Windows
+      - run: printf '%s\n' 1 2 | xargs -P2 -I{} python tests/shard.py {} 2 tests_dashboard
+        shell: bash
 
   tests-passed:
     # If this job were skipped after an upstream failure, GitHub would count it as passing;
