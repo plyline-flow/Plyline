@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from . import approval, deliver, newer
+from . import approval, deliver, newer, shared_history
 from . import gate as gates
 from .approval import APPROVALS, Unapproved, Vetted
 from .errors import Stop
@@ -19,6 +19,7 @@ from .git import Git, GitError, Push
 from .guard import invalid_checks
 from .lock import Lock
 from .settings import NO_CHECK, Settings
+from .stats import clock
 from .tasks import WORK, Record, clear_carried, current_task
 from .wait_state import APPROVAL, CHECKING, WAITING, Reporter
 
@@ -404,7 +405,7 @@ class Waiter:
             pushed = self.confirm(merged)
         if pushed is Push.OK:
             lock.sha = None  # the push took the lock away with it
-            self.landed = head
+            self.landed, self.state.merged = head, merged
             print(f"{self.branch} merged into {self.base} as {merged[:7]}")
             return 0
         if detached:
@@ -541,6 +542,24 @@ def _end(number, _frame):
     raise SystemExit(128 + number)
 
 
+def print_times(waiter: Optional[Waiter]):
+    """Where the time went, if a check ran. Before the next steps, since agents often read only the end"""
+    checked = waiter.state.spent(CHECKING) if waiter else 0
+    if checked and not waiter.unchecked:
+        print(f"Waited {clock(waiter.state.spent(WAITING))} for the lock, checked for {clock(checked)}")
+
+
+def share_history(git: Git, settings: Settings):
+    """By now the task has merged or not, so nothing that goes wrong here may change how the wait ends"""
+    if not settings.share_history or git.local:
+        return
+    try:
+        shared_history.share(git)
+    except (GitError, OSError, ValueError) as error:
+        print(f"Couldn't share the history of this wait, which changes nothing about the task; the next wait sends it"
+              f" along: {' '.join(str(error).split())}")
+
+
 def run(git: Git, settings: Settings, named=None, for_approval=False):
     # Ctrl-C unwinds through the finally blocks that stop the check and give the lock back; a plain kill must too,
     # or others wait plyline.turn seconds for a lock nobody holds
@@ -551,11 +570,16 @@ def run(git: Git, settings: Settings, named=None, for_approval=False):
         with waiter.state:
             code = waiter.wait()
     except Stop as stop:
+        print_times(waiter)
+        share_history(git, settings)
         steps = stop.next_steps or next_steps(stop.code, waiter, named, for_approval)
         raise Stop(stop.code, "\n".join([stop.message, *steps]))
     except (GitError, ValueError) as error:
+        print_times(waiter)
         # Worded as the cli words a failure it catches, so the steps can follow it
         steps = next_steps(FAILED, waiter, named, for_approval)
         raise Stop(FAILED, "\n".join([f"plyline failed: {error}", *steps]))
+    print_times(waiter)
+    share_history(git, settings)
     print("\n".join(next_steps(code, waiter)))
     return code
