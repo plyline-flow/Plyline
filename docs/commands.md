@@ -20,6 +20,8 @@ plyline approve feat/search                        # a person, at a terminal: ap
 plyline approve feat/search --digest 3f2a9c1d      # an agent: record the approval its person gave in the conversation
 plyline deliver                                    # what the integration branch brings, to send it on
 plyline dashboard                                  # a person: watch all of this on one full-screen page
+plyline stats                                      # where plyline wait spent its time in this clone
+plyline stats --all                                # the same for every clone that shares its history
 ```
 
 `status`, `wait` and `drop` work on the task whose worktree you run them in. On a branch that `plyline start` didn't register, `wait` ends with 8 when the branch has commits of its own, and `drop` ends with 1. Neither changes anything on the remote. `wait` ends with 0 and says the branch is already merged when the branch isn't on the remote and its last commit is already in a remote branch, since that is how a task looks once its record went away with the merge.
@@ -180,6 +182,67 @@ The worktrees of one clone share its git config. An agent that changes `plyline.
 
 Sending the branch on, such as opening a pull request into `main`, is up to your team's own process. The rules tell agents never to merge it themselves, and `deliver` ends with a line on stderr that tells them to pass the whole list on, naming the marks it shows. Its stdout holds only the list, so a pull request body made from it doesn't get that line.
 
+## Where the time goes
+
+When a check ran, `plyline wait` prints how long it waited for the lock and how long it checked, above the next steps. `plyline stats` adds up the waits of the last 14 days, or of as many as `--days` says:
+
+```
+plyline wait in this clone, the last 14 days: 52 runs
+
+              median   longest      total
+lock wait       0:20     18:40    1:52:10
+check           9:50     14:10    8:03:25
+approval        3:05   1:12:00    2:20:41
+
+Results: merged 41, check failed 8, conflict 2, timed out 1
+Failed checks took 1:16:20 of the 8:03:25 spent checking
+Checks that began while another task waited: 6 of 49 (12%)
+```
+
+- Long checks and a short lock wait mean the checks themselves are slow.
+- Much time in failed checks points to flaky tests, or to failures a quick check listed first in `plyline.check` could find sooner.
+- Many checks that began while another task waited mean tasks queue up behind each other.
+- `lock wait` covers only waits that got as far as a check or timed out, and includes the seconds it takes to read the remote. `check` includes the merge before the checks and the push after them. Times come from the machine's clock, so they include the time it slept.
+
+`plyline stats --json` prints the waits themselves, one line of JSON each, oldest first, for a script or a database that feeds your own charts:
+
+```json
+{"v": 1, "id": "5f0c2e...", "branch": "feat/search", "base": "plyline/beta", "head": "4f2c9ab...", "start": "2026-12-30T09:10:00.000Z", "end": "2026-12-30T09:25:20.000Z", "code": 0, "merged": "91d7a3e...", "phases": [{"phase": "waiting", "start": "2026-12-30T09:10:00.000Z", "end": "2026-12-30T09:15:10.000Z"}, {"phase": "checking", "start": "2026-12-30T09:15:10.000Z", "end": "2026-12-30T09:25:20.000Z"}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `v` | The format, now 1. It goes up when a field changes its meaning or goes away; new fields can come without that |
+| `id` | Different for each `wait`, so importing the same line twice can be told |
+| `branch`, `base`, `head` | The task's branch, its integration branch and its commit on the remote. The last two are `null` when `wait` ended before it read them |
+| `start`, `end` | When the `wait` began and ended, in UTC |
+| `code` | Its [exit code](#exit-codes); 130 for Ctrl-C and 143 when it was asked to end |
+| `merged` | The merge commit this `wait` made. `null` with code 0 means another `wait` had merged the task before |
+| `phases` | When it was `waiting` for the lock, `checking`, or in `approval`, waiting for a person. A phase comes up again when the task had to queue again |
+
+The lines are in `.git/plyline/history.jsonl`, which a tool that follows files can also read directly: lines are only ever added. At 1 MB the file is renamed to `history.1.jsonl`, in place of the one before it. All worktrees of a clone share it, and it stays on the machine unless you [share it](#sharing-the-history). It holds branch names, so mind where you copy it. To clear it, delete both files.
+
+It covers only waits that ended on this machine in this clone. One that was killed with `kill -9` or by a power cut leaves no line, and a `wait` that can't write its line merges all the same.
+
+### Sharing the history
+
+Agents on several machines each leave their history in their own clone. To see them together, turn sharing on in each clone:
+
+```bash
+plyline init --share-history
+plyline stats --all            # from any clone, whether it shares its own or not
+plyline stats --all --json     # each wait once, with the id of its clone as "clone"
+```
+
+- After each `wait`, the clone sends a copy of its two history files to a ref of its own, `refs/plyline/history/<clone>`. `<clone>` is a random id, not the machine's name. The commit does carry the name and email git has for you, like the ones Plyline makes for tasks.
+- This comes after the merge and in a push of its own. When it fails, `wait` says so and ends with the same exit code as without it, and the next `wait` sends everything that is missing. A `wait` that Ctrl-C or a signal ends sends nothing itself.
+- It takes one more look at the remote and one more push, so a `wait` ends a little later.
+- Everyone who can read the repo can read the history: on a public repo, that is everyone.
+- For charts, run `plyline stats --all --json` on a schedule in one clone and import the lines into a database by their `id`.
+- With `plyline.remote` set to `.` there is nowhere to send it, and one clone has it all anyway.
+
+`plyline init --no-share-history` stops it and leaves the ref as it is. `git ls-remote origin 'refs/plyline/history/*'` lists the refs, and `git push origin --delete refs/plyline/history/<clone>` removes one. The id of a clone is in its `.git/plyline/history.shared`.
+
 ## Undoing a task
 
 Each task lands on the integration branch as one merge commit, the sha `plyline deliver` prints for it, so one revert takes the whole task back out. Make the revert a task of its own, so it reaches the integration branch through the checks like any other change:
@@ -222,6 +285,7 @@ Settings live in git config, so they stay out of the repo's files. Set a value f
 | `plyline.riskPath` | `.github/` and `.gitlab-ci.yml` at the root, and test runner configs (`conftest.py`, `pytest.ini`, `jest.config.*`, `vitest.config.*`) at any depth | Git pathspecs whose changes need a reason; setting any replaces the defaults |
 | `plyline.selfApprove` | `false` | `true` lets the reason an agent writes for lost tests or skip markers stand for a person's approval; set it with `plyline init --self-approve`, see [Letting agents approve lost tests](#letting-agents-approve-lost-tests) |
 | `plyline.updateCheck` | `true` | `false` stops `list` and `start` from looking on PyPI for a newer Plyline, for when you pin a version |
+| `plyline.shareHistory` | `false` | `true` sends this clone's history of waits to the remote after each `wait`; set it with `plyline init --share-history`, see [Sharing the history](#sharing-the-history) |
 | `plyline.remote` | `origin` | Where the refs live; `.` keeps everything in this repo, for agents in worktrees of one clone |
 | `plyline.turn` | `60` | Seconds a lock may go unrenewed before its holder counts as gone |
 | `plyline.every` | `10` | Seconds between looks at a lock someone else holds, for an approval, and between those of `plyline dashboard` at the remote |

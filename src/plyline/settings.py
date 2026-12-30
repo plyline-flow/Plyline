@@ -19,6 +19,7 @@ UNITS = {"": 1, "s": 1, "m": 60, "h": 3600}
 NO_CHECK = "none"
 SELF_APPROVE = "plyline.selfApprove"
 UPDATE_CHECK = "plyline.updateCheck"
+SHARE_HISTORY = "plyline.shareHistory"
 
 
 def seconds(text):
@@ -39,6 +40,7 @@ class Settings(NamedTuple):
     timeout: float
     self_approve: bool
     update_check: bool
+    share_history: bool
 
     @property
     def unchecked(self):
@@ -69,6 +71,15 @@ def update_check(git: Git):
     return found.stdout.strip() != "false"
 
 
+def share_history(git: Git):
+    """Whether plyline wait sends this clone's history of waits to the remote"""
+    found = git.run("config", "--type=bool", "--get", SHARE_HISTORY, check=False)
+    if found.returncode not in (0, 1):
+        raise ValueError(f"{SHARE_HISTORY} is neither true nor false; set it with plyline init --share-history or"
+                         f" --no-share-history, or remove it with git config --unset {SHARE_HISTORY}")
+    return found.stdout.strip() == "true"
+
+
 def load(git: Git):
     def value(name):
         return git.config(f"plyline.{name}", DEFAULTS[name])
@@ -77,4 +88,4 @@ def load(git: Git):
     risk_paths = git.config_all("plyline.riskPath") or risk.RISK_PATHS
     return Settings(value("remote"), value("base"), git.config_all("plyline.check"), risk_paths,
                     seconds(value("every")), seconds(value("turn")), seconds(value("stale")), seconds(value("timeout")),
-                    self_approve(git), update_check(git))
+                    self_approve(git), update_check(git), share_history(git))

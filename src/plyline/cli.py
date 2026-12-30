@@ -5,7 +5,7 @@ import sys
 from importlib import resources
 from pathlib import Path
 
-from . import VERSION, agent_section, approval, deliver, hook, settings as settings_module, tasks, update, wait
+from . import VERSION, agent_section, approval, deliver, hook, settings as settings_module, stats, tasks, update, wait
 from .errors import Stop
 from .git import Git, GitError
 from .guard import invalid_checks
@@ -29,6 +29,12 @@ def commit_id(text):
     return text.lower()
 
 
+def day_count(text):
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", text):
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a number of days from 1 to 99999")
+    return int(text)
+
+
 def build_parser():
     parser = Parser(prog="plyline", description="Several agents, one integration branch, one merge at a time.")
     parser.add_argument("--version", action="version", version=f"plyline {VERSION}")
@@ -46,6 +52,10 @@ def build_parser():
                                 " each such merge [self-approved]")
     approvals.add_argument("--no-self-approve", action="store_true",
                            help="have a person approve lost tests again, as by default")
+    sharing = init.add_mutually_exclusive_group()
+    sharing.add_argument("--share-history", action="store_true",
+                         help="send this clone's history of waits to the remote, for plyline stats --all anywhere")
+    sharing.add_argument("--no-share-history", action="store_true", help="keep it on this machine again, as by default")
     init.add_argument("--remote", help='where the refs live: a remote name, or "." for this repo itself')
     init.add_argument("--rules", action="store_true",
                       help="add the section that points agents to plyline rules and the pre-commit hook, even if"
@@ -86,6 +96,14 @@ def build_parser():
     send.add_argument("--since", help="list from this commit instead of where the base forked from --into")
     send.add_argument("--until", help="list up to and including this commit instead of up to the tip")
 
+    numbers = commands.add_parser("stats", help="show where plyline wait spent its time in this clone")
+    numbers.add_argument("--days", type=day_count, default=14, metavar="<n>",
+                         help="count the waits that ended in the last n days, instead of 14")
+    numbers.add_argument("--all", action="store_true",
+                         help="count the waits of every clone that shares its history on the remote too")
+    numbers.add_argument("--json", action="store_true",
+                         help="print each of those waits as one line of JSON instead, for other tools")
+
     board = commands.add_parser("dashboard", help="watch the tasks on a full-screen board; needs plyline[dashboard]")
     board.add_argument("--base", action="append", default=[],
                        help="the integration branch, instead of plyline.base and those of the tasks; repeat for more")
@@ -113,6 +131,10 @@ def init(git: Git, args):
         git.run("config", settings_module.SELF_APPROVE, "true")
     if args.no_self_approve:
         git.run("config", "--unset-all", settings_module.SELF_APPROVE, check=False)
+    if args.share_history:
+        git.run("config", settings_module.SHARE_HISTORY, "true")
+    if args.no_share_history:
+        git.run("config", "--unset-all", settings_module.SHARE_HISTORY, check=False)
     # git config --get-regexp ends with 1 when nothing matches, as in a repo where init set nothing
     print(git.run("config", "--get-regexp", r"^plyline\.", check=False).stdout, end="")
     if not git.config_all("plyline.check"):
@@ -123,6 +145,9 @@ def init(git: Git, args):
         print(f"\n{settings_module.SELF_APPROVE} is true: a task that loses tests or adds markers that skip them merges"
               " once its agent wrote the reason, without a person's approval, and plyline deliver marks each"
               " [self-approved]")
+    if settings_module.share_history(git):
+        print(f"\n{settings_module.SHARE_HISTORY} is true: after each plyline wait, this clone's history of waits, branch"
+              " names among it, goes to the remote, where everyone who can read the repo can read it")
     base = git.config("plyline.base", settings_module.DEFAULTS["base"])
     check_base(Git(git.cwd, git.config("plyline.remote", settings_module.DEFAULTS["remote"])), base)
     if first_check:
@@ -251,6 +276,8 @@ def main(argv=None):
             hook.check(git, settings)
         elif args.command == "deliver":
             deliver.deliver(git, settings, args.base or settings.base, args.since, args.into, args.until)
+        elif args.command == "stats":
+            stats.show(git, args.days, args.json, args.all)
         elif args.command == "dashboard":
             return dashboard(git, settings, args.base, args.into)
         return 0
