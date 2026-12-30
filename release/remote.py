@@ -10,6 +10,7 @@ it. GitLab: the GitLab release/gitlab_env.py up started. Ends with 0 only when e
 """
 import argparse
 import base64
+import json
 import os
 import re
 import secrets
@@ -93,7 +94,8 @@ class Run:
         self.forge, self.plyline, self.work = forge, plyline, work
         self.url = forge.url
         self.env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "PYTHONDONTWRITEBYTECODE": "1", **forge.env}
-        # Every name this run makes holds the mark, so cleaning up finds them all and nothing of another run
+        # Every name this run makes holds the mark, so cleaning up finds them all and nothing of another run. Only the
+        # refs of shared histories have names plyline draws, which histories() looks up
         self.mark = f"e2e-{time.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2)}"
         self.base = f"plyline/{self.mark}"
         self.into = f"{self.mark}-main"
@@ -179,12 +181,21 @@ class Run:
                  f"HEAD:refs/heads/{self.protected_base}")
         self.a, self.b = self.clone("A", self.base), self.clone("B", self.base)
 
+    def histories(self):
+        """{clone: the ref it shares its history of waits on}, for the clones of this run that did"""
+        return {path.parents[2].name: f"refs/plyline/history/{json.loads(path.read_text())['id']}"
+                for path in self.work.glob("*/.git/plyline/history.shared")}
+
+    def left(self):
+        histories = self.histories().values()
+        return [ref for ref in self.remote_refs() if self.mark in ref or ref in histories]
+
     def clean_up(self):
         """Deletes every branch and ref this run made; returns those still on the remote"""
-        made = [ref for ref in self.remote_refs() if self.mark in ref]
+        made = self.left()
         if made and self.seed.exists():
             self.git(self.seed, "push", "-q", self.url, *[f":{ref}" for ref in made], check=False)
-        return [ref for ref in self.remote_refs() if self.mark in ref]
+        return self.left()
 
 
 def expect(got, code, text=None):
@@ -312,6 +323,36 @@ def self_approval(r: Run):
     assert not r.remote_sha(f"refs/plyline/approved/{branch}"), "an approval ref was written"
 
 
+def shared_history(r: Run):
+    """Two clones that share their waits each keep one ref up to date, and stats --all in a third reads both"""
+    good, bad = r.task("shared"), r.task("shared-red")
+    for clone in (r.a, r.b):
+        expect(r.ply(clone, "init", "--share-history"), 0, "plyline.shareHistory is true")
+    try:
+        w_good = r.start(r.a, good, {"shared.txt": "x\n"})
+        w_bad = r.start(r.b, bad, {"FAIL": "x"})
+        outs = [expect(r.ply(w_good, "wait"), 0), expect(r.ply(w_bad, "wait"), 2)]
+        first = r.remote_sha(r.histories()["B"])
+        r.write(w_bad, {"FAIL": None, "shared-red.txt": "x\n"}, "fix")
+        outs.append(expect(r.ply(w_bad, "wait"), 0))
+    finally:
+        for clone in (r.a, r.b):
+            expect(r.ply(clone, "init", "--no-share-history"), 0)
+    assert all("Couldn't share the history" not in out for out in outs), outs
+    refs = r.histories()
+    assert set(refs) == {"A", "B"}, refs
+    on_remote = r.remote_refs("refs/plyline/history/*")
+    assert set(refs.values()) <= set(on_remote), f"{refs} aren't all on the remote"
+    assert first and on_remote[refs["B"]] != first, "the second wait of a clone didn't take its first copy's place"
+    reader = r.clone("C", r.base)
+    expect(r.ply(reader, "stats", "--all"), 0, r"plyline wait in \d+ clones")
+    # Another run on the same repo can share histories of its own
+    lines = [json.loads(line) for line in expect(r.ply(reader, "stats", "--all", "--json"), 0).splitlines()]
+    seen = [(line["branch"], line["code"], f"refs/plyline/history/{line['clone']}") for line in lines
+            if line["branch"] in (good, bad)]
+    assert seen == [(good, 0, refs["A"]), (bad, 2, refs["B"]), (bad, 0, refs["B"])], seen
+
+
 def lock_heartbeat(r: Run):
     """A check longer than plyline.turn keeps the lock by renewing it; the other wait queues and merges after"""
     before = r.remote_sha(f"refs/heads/{r.base}")
@@ -401,7 +442,7 @@ def protected_base(r: Run):
 
 
 SCENARIOS = [start_and_list, concurrent_conflict, red_check, risk_reason, lost_test_approval, self_approval,
-             lock_heartbeat, unpushed_and_stalled, deliver, protected_base]
+             shared_history, lock_heartbeat, unpushed_and_stalled, deliver, protected_base]
 
 
 def run_scenarios(r: Run):
