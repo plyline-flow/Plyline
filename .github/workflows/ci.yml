@@ -41,23 +41,43 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.event.pull_request.head.sha }}
 
+  # README.md is the only one of these files anything here reads: it becomes the package's readme. So a merge that
+  # changes nothing else needs the package installed once, and no test of what the command does
+  changes:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      only-readme: ${{ steps.look.outputs.only-readme }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      # The first parent of the merge plyline wait makes is plyline/beta, whose commit passed already. Any other commit
+      # runs all tests
+      - id: look
+        run: |
+          if git rev-parse -q --verify HEAD^2 &&
+              git diff --quiet HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude)docs' ':(exclude)playground/README.md'; then
+            echo only-readme=true | tee -a "$GITHUB_OUTPUT"
+          fi
+
   # Real git and local repos only, so it runs as is on each system agents use
   test-core:
-    needs: [already-tested]
-    # Also when already-tested was skipped or failed: only its yes saves the tests
+    needs: [already-tested, changes]
+    # Also when a job it needs was skipped or failed: only their yes saves the tests
     if: >-
-      !cancelled() && needs.already-tested.outputs.passed != 'true'
+      !cancelled() && needs.already-tested.outputs.passed != 'true' && needs.changes.outputs.only-readme != 'true'
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     # tests-passed finds the jobs by the start of this name
-    name: test-core (${{ matrix.os }}, ${{ matrix.shares && format('shares {0} of {1}', matrix.shares, matrix.of) || 'the rest' }})
+    name: test-core (${{ matrix.os }}, shares ${{ matrix.shares }} of ${{ matrix.of }})
     strategy:
       fail-fast: false
       matrix:
         # A job runs its shares at once. The lock tests mostly wait, so Ubuntu runs all four in one job. Starting git
-        # is slow on Windows and keeps the CPU busy, so there each job runs two. What isn't in the shares has a job of
-        # its own on each system, as the dashboard's tests alone take 3 to 10 minutes. More jobs would leave fewer of
-        # the account's concurrent jobs for a second run. macOS is left out for now: its jobs waited 10 to 15 minutes in
-        # the queue for a runner on some runs
+        # is slow on Windows and keeps the CPU busy, so there each job runs two. More jobs would leave fewer of the
+        # account's concurrent jobs for a second run. macOS is left out for now: its jobs waited 10 to 15 minutes in the
+        # queue for a runner on some runs
         include:
           # The oldest Python the package supports, on the Ubuntu that setup-python still builds it for.
           # The oldest git too: no distro ships 2.31, so it is built from source. Windows keeps the
@@ -67,13 +87,10 @@ jobs:
             oldest-git: true
             shares: "1 2 3 4"
             of: 4
-          - {os: ubuntu-24.04, python: "3.9", oldest-git: true, rest: true}
-          - {os: windows-latest, python: "3.12", shares: "1 2", of: 10}
-          - {os: windows-latest, python: "3.12", shares: "3 4", of: 10}
-          - {os: windows-latest, python: "3.12", shares: "5 6", of: 10}
-          - {os: windows-latest, python: "3.12", shares: "7 8", of: 10}
-          - {os: windows-latest, python: "3.12", shares: "9 10", of: 10}
-          - {os: windows-latest, python: "3.12", rest: true}
+          - {os: windows-latest, python: "3.12", shares: "1 2", of: 8, options: --no-repeats}
+          - {os: windows-latest, python: "3.12", shares: "3 4", of: 8, options: --no-repeats}
+          - {os: windows-latest, python: "3.12", shares: "5 6", of: 8, options: --no-repeats}
+          - {os: windows-latest, python: "3.12", shares: "7 8", of: 8, options: --no-repeats}
     runs-on: ${{ matrix.os }}
     # A job takes up to about 12 minutes; without a limit a hung test holds a runner for GitHub's 6 hours
     timeout-minutes: 15
@@ -85,45 +102,71 @@ jobs:
       - if: matrix.oldest-git
         uses: ./.github/actions/oldest-git
       # xargs ends with an error when any share fails. On Windows it comes with Git Bash
-      - if: matrix.shares
-        run: printf '%s\n' ${{ matrix.shares }} | xargs -P4 -I{} python tests/shard.py {} ${{ matrix.of }}
+      - run: printf '%s\n' ${{ matrix.shares }} | xargs -P4 -I{} python tests/shard.py ${{ matrix.options }} {} ${{ matrix.of }}
         shell: bash
-      # One job per system runs the rest
-      - if: matrix.rest
-        run: python -m unittest discover -s playground
+
+  # What isn't in the shares: one job per system, as the dashboard's tests alone take 3 to 10 minutes
+  test-rest:
+    needs: [already-tested, changes]
+    # Also when a job it needs was skipped or failed: only already-tested's yes saves these
+    if: >-
+      !cancelled() && needs.already-tested.outputs.passed != 'true'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    # tests-passed finds the jobs by the start of this name
+    name: test-rest (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.only-readme == 'true' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-latest"]') }}
+        # The Python and git of each system, as in test-core
+        include:
+          - {os: ubuntu-24.04, python: "3.9", oldest-git: true}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python || '3.12' }}
+      - if: matrix.oldest-git
+        uses: ./.github/actions/oldest-git
+      - run: python -m unittest discover -s playground
       # Installs it the way users do, so the command and the rules shipped with it are checked too
-      - if: matrix.rest
-        run: python -m pip install .
-      - if: matrix.rest
-        run: plyline rules
+      - run: python -m pip install .
+      - run: plyline rules
       # Last, so everything above runs without Textual, as for most users
-      - if: matrix.rest
-        run: python -m pip install ".[dashboard]"
-      - if: matrix.rest
-        run: python -m unittest discover -s tests_dashboard
+      - run: python -m pip install ".[dashboard]"
+      - run: python -m unittest discover -s tests_dashboard
 
   tests-passed:
     # If this job were skipped after an upstream failure, GitHub would count it as passing;
     # only draft PRs skip it, and ready_for_review runs CI before the PR can merge
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    needs: [already-tested, test-core]
+    needs: [already-tested, changes, test-core, test-rest]
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
     steps:
-      - if: needs.already-tested.outputs.passed != 'true' && needs.test-core.result != 'success'
+      - if: needs.already-tested.outputs.passed != 'true' && needs.test-rest.result != 'success'
         run: exit 1
-      # GitHub reports needs.test-core.result as success when a leg was cancelled because no runner took it, even
+      - if: >-
+          needs.already-tested.outputs.passed != 'true' && needs.changes.outputs.only-readme != 'true'
+          && needs.test-core.result != 'success'
+        run: exit 1
+      # GitHub reports the result of such a job as success when a leg was cancelled because no runner took it, even
       # beside a failed leg (https://github.com/orgs/community/discussions/211624), so each leg is judged on its own
       - if: needs.already-tested.outputs.passed != 'true'
         run: |
           gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --attempt "$GITHUB_RUN_ATTEMPT" --json jobs \
-            --jq '.jobs[] | select(.name | startswith("test-core")) | "\(.conclusion)\t\(.name)"' | tee legs
+            --jq '.jobs[] | select(.name | test("^test-(core|rest)")) | "\(.conclusion)\t\(.name)"' | tee legs
           test -s legs
+          # A job skipped as a whole shows as one skipped leg, and only a change of README.md may skip test-core
+          if [ "$ONLY_README" = true ]; then sed -i '/^skipped\ttest-core/d' legs; fi
           if grep -v '^success' legs; then exit 1; fi
         env:
           GH_TOKEN: ${{ github.token }}
+          ONLY_README: ${{ needs.changes.outputs.only-readme }}
       # A PR into main must be a version of plyline/beta: gh pr create without --base aims at main
       - if: github.event_name == 'pull_request' && github.base_ref == 'main'
         run: |
