@@ -28,4 +28,4 @@ plyline = "plyline.cli:main"
 version = { attr = "plyline.VERSION" }
 
 [tool.setuptools.package-data]
-plyline = ["rules.md"]
+plyline = ["rules.md", "guides/*.md"]

@@ -127,7 +127,7 @@ class ListWaitsTest(ListCase):
             self.assertRegex(second, rf"^.*\| idle 0m \| waited {AGE} for the lock, behind feat/a$")
         self.let_go()
         self.finish(*waits)
-        self.assertEqual(self.listed(), ["nothing in progress"])
+        self.assertEqual(self.listed(), [f"nothing in progress; tasks merge into {BASE}"])
 
     def test_a_failed_check_shows_with_its_log_and_how_long_ago_until_a_new_commit(self):
         worktree = self.failed()
@@ -249,7 +249,7 @@ class ListWaitsTest(ListCase):
         self.failed()
         git(self.store, "update-ref", "-d", "refs/plyline/work/broken")
         self.assertTrue(self.state_file().exists())
-        self.assertEqual(self.listed(), ["nothing in progress"])
+        self.assertEqual(self.listed(), [f"nothing in progress; tasks merge into {BASE}"])
 
     def test_it_looks_at_the_remote_once_and_fetches_nothing_it_has(self):
         worktree, digest = self.lacks_approval()
