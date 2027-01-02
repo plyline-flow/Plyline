@@ -66,6 +66,11 @@ class TasksTest(PlylineTest):
         message = git(self.store, "log", "-1", "--format=%B", "refs/plyline/work/feat/search")
         self.assertIn("base: plyline/beta", message)
 
+    def test_an_empty_list_names_the_integration_branch_that_is_set(self):
+        self.assertExit(self.plyline(self.main, "list"), 0, f"nothing in progress; tasks merge into {BASE}\n")
+        git(self.main, "config", "plyline.base", "dev")
+        self.assertExit(self.plyline(self.main, "list"), 0, "nothing in progress; tasks merge into dev\n")
+
     def test_start_refuses_branch_names_under_plyline(self):
         result = self.plyline(self.main, "start", "plyline/lock/x", "X", "x")
         self.assertExit(result, 1, "names under plyline/ are kept for plyline")
@@ -132,7 +137,7 @@ class TasksTest(PlylineTest):
         self.assertExit(self.plyline(worktree, "drop"), 0, "git worktree remove")
         self.assertNotIn("refs/heads/given-up", self.refs())
         self.assertNotIn("refs/plyline/work/given-up", self.refs())
-        self.assertExit(self.plyline(self.main, "list"), 0, "nothing in progress")
+        self.assertExit(self.plyline(self.main, "list"), 0, f"nothing in progress; tasks merge into {BASE}")
         git(self.main, "worktree", "remove", "--force", str(worktree))
         git(self.main, "branch", "-D", "given-up", check=False)
         self.start("given-up")
@@ -263,7 +268,7 @@ class TasksTest(PlylineTest):
         self.assertExit(self.plyline(self.main, "list"), 0, f"feat/search -> {BASE}")
 
     def test_list_says_when_nothing_is_in_progress(self):
-        self.assertExit(self.plyline(self.main, "list"), 0, "nothing in progress")
+        self.assertExit(self.plyline(self.main, "list"), 0, f"nothing in progress; tasks merge into {BASE}")
 
     def test_list_shows_who_is_merging_into_which_base_after_the_tasks(self):
         self.start("feat/search")

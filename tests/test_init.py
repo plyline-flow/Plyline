@@ -96,6 +96,12 @@ class InitSectionTest(PlylineTest):
         self.assertFalse((self.repo / "AGENTS.md").exists())
         self.assertNotIn("AGENTS.md", result.out)
 
+    def test_a_section_deleted_after_an_init_without_options_stays_deleted(self):
+        self.assertExit(self.plyline(self.repo, "init"), 0)
+        (self.repo / "AGENTS.md").unlink()
+        self.assertExit(self.init(), 0)
+        self.assertFalse((self.repo / "AGENTS.md").exists())
+
     def test_init_with_rules_adds_the_section_back(self):
         self.assertExit(self.init(), 0)
         (self.repo / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
@@ -145,6 +151,17 @@ class FirstTimeMessagesTest(PlylineTest):
         self.assertExit(result, 0, 'plyline init --check "<command>"')
         self.assertIn("no check is set", result.out.lower())
         self.assertTrue((self.repo / "AGENTS.md").exists())
+
+    def test_init_without_a_base_writes_the_default_one(self):
+        git(self.repo, "init", "-q")
+        self.assertExit(self.plyline(self.repo, "init", "--check", "true"), 0, f"plyline.base {BASE}")
+        self.assertEqual(git(self.repo, "config", "--local", "plyline.base"), BASE)
+
+    def test_init_without_a_base_keeps_the_one_that_is_set(self):
+        git(self.repo, "init", "-q")
+        self.plyline(self.repo, "init", "--base", "dev", "--check", "true")
+        self.assertExit(self.plyline(self.repo, "init", "--check", "make test"), 0, "plyline.base dev")
+        self.assertEqual(git(self.repo, "config", "--get-all", "plyline.base"), "dev")
 
     def test_init_with_a_check_does_not_say_none_is_set(self):
         git(self.repo, "init", "-q")

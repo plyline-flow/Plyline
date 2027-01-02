@@ -10,7 +10,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from support import PYTHON, SRC, PlylineTest, git, plyline_command
+from support import BASE, PYTHON, SRC, PlylineTest, git, plyline_command
 
 FILE = [{"filename": "plyline.whl", "yanked": False}]
 
@@ -81,7 +81,7 @@ class UpdateNoticeTest(PlylineTest):
     def test_list_tells_an_older_version_how_to_upgrade_without_touching_its_output(self):
         result = self.run_plyline("list")
         self.assertEqual(result.returncode, 0, result)
-        self.assertEqual(result.stdout, "nothing in progress\n")
+        self.assertEqual(result.stdout, f"nothing in progress; tasks merge into {BASE}\n")
         self.assertIn(self.notice(), result.stderr)
         self.assertIn("uv tool install --upgrade plyline" if self.candidate else "uv tool upgrade plyline", result.stderr)
         self.assertIn("pipx install --force plyline" if self.candidate else "pipx upgrade plyline", result.stderr)
@@ -101,7 +101,7 @@ class UpdateNoticeTest(PlylineTest):
                 self.empty_cache()
                 self.server.body = releases("1.3.9", "1.4.0rc2", "1.4.0rc3", newest)
                 result = self.run_plyline("list", version="1.4.0rc2")
-                self.assertEqual((result.returncode, result.stdout), (0, "nothing in progress\n"), result)
+                self.assertEqual((result.returncode, result.stdout), (0, f"nothing in progress; tasks merge into {BASE}\n"), result)
                 self.assertIn(f"Plyline: 1.4.0rc2 -> {newest} available", result.stderr)
                 # uv tool upgrade keeps to the exact version a candidate was installed with
                 self.assertIn("uv tool install --upgrade plyline", result.stderr)

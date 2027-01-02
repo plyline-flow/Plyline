@@ -13,6 +13,7 @@ from .guard import invalid_checks
 # Exit code for anything plyline itself can't do, so an agent never mistakes it for a red check (2)
 FAILED = 8
 CI_DOCS = "https://github.com/plyline-flow/Plyline/blob/main/docs/ci.md#keep-ci-from-running-several-times-per-task"
+GUIDES = ("orca", "multica", "gastown")
 
 
 class Parser(argparse.ArgumentParser):
@@ -36,7 +37,9 @@ def day_count(text):
 
 
 def build_parser():
-    parser = Parser(prog="plyline", description="Several agents, one integration branch, one merge at a time.")
+    parser = Parser(prog="plyline", description="Several agents, one integration branch, one merge at a time.",
+                    epilog="If Orca, Multica or Gas Town starts your agents, plyline guide <tool> prints how to set it"
+                           " up and work with it.")
     parser.add_argument("--version", action="version", version=f"plyline {VERSION}")
     commands = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
 
@@ -62,6 +65,8 @@ def build_parser():
                            " they were deleted")
 
     commands.add_parser("rules", help="print the rules agents follow")
+    guide = commands.add_parser("guide", help="print how to set up and work with a tool that starts the agents")
+    guide.add_argument("tool", choices=GUIDES)
     commands.add_parser("hook", help="for the pre-commit hook: stop a commit made outside a task's worktree")
 
     start = commands.add_parser("start", help="register a task and open a worktree for it")
@@ -120,6 +125,9 @@ def init(git: Git, args):
     first_check = not git.config_all("plyline.check") and args.check
     if args.base:
         git.run("config", "plyline.base", args.base)
+    elif not git.config("plyline.base"):
+        # Agents look the branch up in the settings, and take it for main when they find none
+        git.run("config", "plyline.base", settings_module.DEFAULTS["base"])
     if args.remote:
         git.run("config", "plyline.remote", args.remote)
     commands = [settings_module.NO_CHECK] if args.no_check else args.check
@@ -175,6 +183,13 @@ def init(git: Git, args):
                       f" overwrite {name}.")
         print("To leave it out, delete it. plyline init adds it again only with --rules.")
     hook.install(Git(root), add=first or args.rules)
+    if first or args.rules:
+        print("\nIf Orca, Multica or Gas Town starts your agents, plyline guide <tool> prints the rest of the setup:"
+              f" {', '.join(GUIDES)}.")
+
+
+def packaged(*path):
+    return resources.files("plyline").joinpath(*path).read_text(encoding="utf-8")
 
 
 def has_ci(root: Path):
@@ -243,7 +258,11 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         if args.command == "rules":
-            print(resources.files("plyline").joinpath("rules.md").read_text(encoding="utf-8"))
+            print(packaged("rules.md"))
+            return 0
+        if args.command == "guide":
+            print(packaged("guides", "setup.md"))
+            print(packaged("guides", f"{args.tool}.md"))
             return 0
         Git(".").require_version()
         if not Git(".").ok("rev-parse", "--git-dir"):
