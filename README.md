@@ -31,7 +31,7 @@ You set your test command once, give your agents tasks as usual, and review at t
 - **Made for you if** you run two or more agents at once on a project with tests.
 - **You don't need it yet if** you run one agent at a time.
 
-Plyline starts no agents itself, so it works with the tools that do. [Multica](https://github.com/multica-ai/multica), a board where you assign issues to agents, and [Orca](https://github.com/stablyai/orca), an app where a lead agent hands work to others, have been tried with Claude Code, and so has [Gas Town](https://github.com/gastownhall/gastown). `plyline guide <tool>` tells your agent how to set each one up; see also the notes on [Multica](docs/dispatch.md#from-a-board), [Orca](docs/dispatch.md#workers-in-orca) and [Gas Town](docs/dispatch.md#workers-in-gas-town).
+Plyline starts no agents itself, so it works with the tools that do. [Orca, Multica, Gas Town and Vibe Kanban](#tools-tried-with-plyline) have been tried with it.
 
 ## The dashboard
 
@@ -160,6 +160,19 @@ plyline dashboard
 | [One agent that splits a task among subagents](docs/dispatch.md#one-agent-that-splits-a-task-among-subagents) | A long task has parts that don't depend on each other | Claude Code subagents, Orca workers, Gas Town |
 | [From a board](docs/dispatch.md#from-a-board) | You assign issues and the agents run in the background | Multica |
 | [Across several repos](docs/multi-repo.md) | A change in one repo can break another | A check that fetches the other repo, or an umbrella repo with submodules |
+
+### Tools tried with Plyline
+
+Each of these started Claude Code agents whose tasks merged through Plyline, in January 2027. Other coding agents haven't been tried with them.
+
+| Tool | How work starts | Version tried | Setup |
+|---|---|---|---|
+| [Orca](https://github.com/stablyai/orca) | A lead agent starts workers | 1.4.330, on Linux without the desktop app | `plyline guide orca` ([notes](docs/dispatch.md#workers-in-orca)) |
+| [Multica](https://github.com/multica-ai/multica) | You assign issues on a board | 0.19.2, self-hosted | `plyline guide multica` ([notes](docs/dispatch.md#from-a-board)) |
+| [Gas Town](https://github.com/gastownhall/gastown) | A lead agent hands beads to workers called polecats | 1.2.1 | `plyline guide gastown` ([notes](docs/dispatch.md#workers-in-gas-town)) |
+| [Vibe Kanban](https://github.com/BloopAI/vibe-kanban) | You start an agent in a workspace | 0.1.48 | By hand ([notes](docs/dispatch.md#workspaces-in-vibe-kanban)) |
+
+`plyline guide <tool>` prints steps written for an agent, so you can ask yours: "Set this repo up for Plyline and Orca. Start with `plyline guide orca`."
 
 ## Limits
 
