@@ -54,6 +54,7 @@ def at_work(git: Git, settings: Settings, base):
 
 class BatchWaiter(Waiter):
     line: Optional[Line] = None  # once the base is known
+    alone = False  # whether the remote turned a batch of this wait down, so that it takes no other task along any more
 
     def wait(self):
         try:
@@ -65,7 +66,7 @@ class BatchWaiter(Waiter):
     def identify(self):
         found = super().identify()
         if self.base:
-            self.line = Line(self.git, self.base, self.branch)
+            self.line = Line(self.git, self.base, self.branch, self.began)
         return found
 
     # In line, while another wait has the lock
@@ -109,17 +110,22 @@ class BatchWaiter(Waiter):
     def merged_with_others(self, refs):
         """Goes by the commit this wait stood in line with, since the worktree may be further by now"""
         entry = self.line.entry
-        if entry is None:
-            return False
         if self.work_ref in refs and not self.is_replaced(refs):
-            if refs.get(self.head_ref) != entry.head:
+            if entry and refs.get(self.head_ref) != entry.head:
                 self.line.leave()  # until the new commit is vetted
             return False
-        merge = batch_merge(self.git, refs[self.base_ref], entry.head, self.branch)
-        if merge is None:
+        # While another wait of the same task stands in line, this one doesn't
+        head = entry.head if entry else self.vetted.head if self.vetted else refs.get(self.head_ref)
+        merge = head and batch_merge(self.git, refs[self.base_ref], head, self.branch)
+        if not merge:
             return False
         self.state.task_gone = True  # also when another task has the name by now
-        self.landed, self.state.merged = entry.head, merge
+        self.landed = head
+        if entry is None:
+            # The other one counts the merge and, with no remote, deletes the branch
+            print(f"{self.branch} is already merged into {self.base} {refs[self.base_ref][:7]}")
+            return True
+        self.state.merged = merge
         if self.git.local and self.work_ref not in refs and refs.get(self.head_ref) == entry.head:
             self.delete_own_branch(entry.head)
         print(f"{self.branch} merged into {self.base} as {merge[:7]}")
@@ -131,7 +137,7 @@ class BatchWaiter(Waiter):
         if self.hear():
             return None
         # A task that went away before it stood in line has nothing to wait for
-        if self.line.joined and not self.settled(lock):
+        if self.line.joined and not self.alone and not self.settled(lock):
             return None
         return super().attempt(lock)
 
@@ -164,16 +170,16 @@ class BatchWaiter(Waiter):
 
     def merge(self, lock: Lock, refs):
         base_sha, batch = refs[self.base_ref], secrets.token_hex(4)
-        entries = {entry.branch: entry for entry in self.company()}
+        entries = {} if self.alone else {entry.branch: entry for entry in self.company()}
         others = self.ready(base_sha, entries, batch) if entries else []
         if others:
             own = self.member(self.branch, self.record(refs), refs, self.vetted, batch)
-            with gates.Gate(self.git, self.base) as gate:
-                merges, left = stack(gate, self.git, base_sha, [own, *others])
-                if len(merges) > 1:
-                    for member in left:
-                        print(f"Left {member.branch} out, since it doesn't merge with the others; its own wait goes on")
-                    return self.merge_together(lock, refs, gate, merges, entries)
+            try:
+                merges, result = self.check_together(lock, base_sha, [own, *others], entries)
+                if merges:
+                    return self.end_together(lock, refs, merges, result, entries)
+            finally:
+                self.line.set_checking([])
         return super().merge(lock, refs)
 
     def member(self, branch, record: Record, refs: Dict[str, str], vetted: approval.Vetted, batch):
@@ -192,30 +198,49 @@ class BatchWaiter(Waiter):
                 continue
             with contextlib.suppress(Stop, GitError):
                 record = Record.parse(self.git.message(refs[work_ref]))
-                if record.fields.get("base") == self.base:
+                if record.fields.get("base") == self.base and self.git.is_ancestor(entry.began, refs[work_ref]):
                     vetted = approval.vet(self.git, self.settings, branch, base_sha, entry.head, record,
                                           refs.get(approval_ref))
                     found.append(self.member(branch, record, refs, vetted, batch))
         return found
 
-    def merge_together(self, lock: Lock, refs, gate: gates.Gate, merges: List[Merged], entries: Dict[str, Entry]):
-        base_sha, tip = refs[self.base_ref], merges[-1].commit
-        members = [merged.member for merged in merges]
-        named = ", ".join(f"{member.branch} {member.head[:7]}" for member in members)
-        print(f"Checking {len(members)} tasks together, merged with {self.base} {base_sha[:7]}: {named}")
-        waits = [entries[member.branch] for member in members if member.branch != self.branch]
-        self.line.set_checking(waits)
-        try:
+    def check_together(self, lock: Lock, base_sha, members: List[Member], entries: Dict[str, Entry]):
+        """(the merges, the result of their check), or ([], None) when this task has to merge alone. Has the gate no
+        longer than that, or a push that hangs would keep whoever takes the lock over out of it"""
+        with gates.Gate(self.git, self.base) as gate:
+            merges, left = stack(gate, self.git, base_sha, members)
+            if len(merges) < 2:
+                return [], None
+            for member in left:
+                print(f"Left {member.branch} out, since it doesn't merge with the others; its own wait goes on")
+            named = ", ".join(f"{merged.member.branch} {merged.member.head[:7]}" for merged in merges)
+            print(f"Checking {len(merges)} tasks together, merged with {self.base} {base_sha[:7]}: {named}")
+            self.line.set_checking(self.waits_of(merges, entries))
             # The last merge as the head, so that a check that looks only at what changed sees all of them
-            result = self.check(gate, lock, base_sha, tip)
-            if result.lost_lock:
-                print(f"{self.branch}: lost the lock while checking; queueing again")
-                return None
-            if not result.passed:
-                self.fail_together(result, base_sha, merges, waits)
-            return self.land_together(lock, refs, merges, waits)
-        finally:
-            self.line.set_checking([])
+            return merges, self.check(gate, lock, base_sha, merges[-1].commit)
+
+    def waits_of(self, merges: List[Merged], entries: Dict[str, Entry]):
+        """The entries of the other waits in the batch"""
+        return [entries[merged.member.branch] for merged in merges if merged.member.branch != self.branch]
+
+    def end_together(self, lock: Lock, refs, merges: List[Merged], result: gates.CheckResult, entries: Dict[str, Entry]):
+        waits = self.waits_of(merges, entries)
+        if result.lost_lock:
+            print(f"{self.branch}: lost the lock while checking; queueing again")
+            return None
+        if not result.passed:
+            self.fail_together(result, refs[self.base_ref], merges, waits)
+        return self.land_together(lock, refs, merges, waits)
+
+    def refused(self, said, along):
+        """In a batch it can be the ref of one task that the remote keeps, such as a protected branch it won't delete,
+        so each then finds out by itself"""
+        if not along:
+            return super().refused(said, along)
+        self.alone = True
+        print(f"{self.git.remote} refused to merge these tasks together; {self.branch} now merges on its own"
+              + (f"\n{self.git.remote} said:\n{said}" if said else ""))
+        return None
 
     def fail_together(self, result: gates.CheckResult, base_sha, merges: List[Merged], waits: List[Entry]):
         message = "\n".join([f"check failed: {result.command}", f"Output: {result.log}", gates.tail(result.log),
@@ -291,4 +316,6 @@ class BatchWaiter(Waiter):
             return False
         # One that couldn't be fetched tells nothing
         return before == after or (self.git.has(after)
+                                   # Without this one before it, it is the record of another task with the name
+                                   and self.git.is_ancestor(before, after)
                                    and without_status(self.git, before) == without_status(self.git, after))

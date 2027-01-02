@@ -22,6 +22,7 @@ from .wait_state import IGNORED, REPLACE_PAUSE, REPLACE_TRIES, give_back, is_loc
 class Entry(NamedTuple):
     branch: str
     head: str  # the commit the wait wants merged
+    began: str  # the task's record, as a commit, when the wait began: another task can get the name later
     joined: float  # seconds since the epoch
     token: str  # tells this wait from an earlier or later one of the same task
     checking: List[str]  # while the wait checks a batch: the tokens of those in it
@@ -58,7 +59,7 @@ def _load(path, kind):
     return None
 
 
-_LIKE = {Entry: Entry("", "", 0.0, "", []), Verdict: Verdict("", "", True)}
+_LIKE = {Entry: Entry("", "", "", 0.0, "", []), Verdict: Verdict("", "", True)}
 
 
 def _draft(path):
@@ -71,9 +72,9 @@ def _save(path, value):
 
 
 class Line:
-    def __init__(self, git: Git, base, branch):
+    def __init__(self, git: Git, base, branch, began):
         self.folder = Path(git.common_dir()) / "plyline" / "batch" / _name(base) / "line"
-        self.branch, self._name = branch, _name(branch)
+        self.branch, self.began, self._name = branch, began, _name(branch)
         self.token = secrets.token_hex(8)
         self.joined: Optional[float] = None
         self.entry: Optional[Entry] = None  # as it stands in the line; None while this wait isn't in it
@@ -96,7 +97,7 @@ class Line:
                 if self._held is None:
                     return
                 self._clear(self._name)
-            self._write(Entry(self.branch, head, self.joined, self.token, []))
+            self._write(Entry(self.branch, head, self.began, self.joined, self.token, []))
 
     def _write(self, entry):
         _save(self._files(self._name)[0], entry)
@@ -128,7 +129,7 @@ class Line:
                 locked = is_locked(path.with_suffix(".lock"))
                 if locked is False:
                     self._remove_killed(path.stem)
-                elif locked and entry and not path.with_suffix(".verdict").exists():
+                elif locked and entry and not self._verdict_on(entry):
                     found.append(entry)
         return sorted(found, key=lambda entry: (entry.joined, entry.branch))
 
@@ -157,11 +158,12 @@ class Line:
 
     def verdict(self) -> Optional[Verdict]:
         """What the wait that checked this one's commit found"""
-        if self.entry is None:
-            return None
-        path = self._files(self._name)[1]
-        found = _load(path, Verdict) if path.exists() else None
-        return found if found and (found.token, found.head) == (self.token, self.entry.head) else None
+        return self._verdict_on(self.entry) if self.entry else None
+
+    def _verdict_on(self, entry: Entry) -> Optional[Verdict]:
+        """Not one on an earlier commit, which the wait never acts on and leaves there"""
+        found = _load(self._files(_name(entry.branch))[1], Verdict)
+        return found if found and (found.token, found.head) == (entry.token, entry.head) else None
 
     def forget_verdict(self):
         """Back in line, with the word of the other wait acted on"""

@@ -313,9 +313,11 @@ class Waiter:
         return False
 
     def delete_own_branch(self, head):
-        detached = self.detach_for_local_merge(head)
-        if self.git.push(f":{self.head_ref}", leases=[(self.head_ref, head)]) is not Push.OK and detached:
-            self.git.run("switch", "-q", self.branch)
+        # The task has merged, whatever comes of its branch, which another wait of it may be deleting just now
+        with contextlib.suppress(GitError):
+            detached = self.detach_for_local_merge(head)
+            if self.git.push(f":{self.head_ref}", leases=[(self.head_ref, head)]) is not Push.OK and detached:
+                self.git.run("switch", "-q", self.branch)
 
     def require_committed(self):
         """wait merges commits only: changes left in the worktree would silently stay out of the merge"""
@@ -351,6 +353,8 @@ class Waiter:
         """One try while holding the lock: an exit code, or None to queue again"""
         self.state.enter(CHECKING)
         refs = self.read(lock)
+        if self.merged_with_others(refs):
+            return 0
         if self.is_replaced(refs):
             return self.over(refs)
         base_sha, head = refs[self.base_ref], refs.get(self.head_ref)
@@ -464,12 +468,16 @@ class Waiter:
         if detached:
             self.git.run("switch", "-q", self.branch)
         if pushed is Push.REJECTED and self.unmoved(leases):
-            raise Stop(8, f"{self.git.remote} refused to move {self.base} although nothing changed since it was read:"
-                          f" a protected branch or a ruleset keeps pushes off it, and plyline wait pushes to it"
-                          f" directly. Allow that, or merge into another integration branch"
-                          + (f"\n{self.git.remote} said:\n{said}" if said else ""))
+            return self.refused(said, along)
         print(f"{self.branch}: {self.base}, the branch or the lock moved before the merge landed; queueing again")
         return None
+
+    def refused(self, said, along):
+        """The remote turned the push down for a reason of its own"""
+        raise Stop(8, f"{self.git.remote} refused to move {self.base} although nothing changed since it was read:"
+                      f" a protected branch or a ruleset keeps pushes off it, and plyline wait pushes to it"
+                      f" directly. Allow that, or merge into another integration branch"
+                      + (f"\n{self.git.remote} said:\n{said}" if said else ""))
 
     def unmoved(self, leases):
         """Whether every ref the push leased is still as read, so the remote turned the push down for another reason"""

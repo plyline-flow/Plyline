@@ -48,9 +48,10 @@ class BatchCase(PlylineTest):
         """What each run of the check saw"""
         return [json.loads(line) for line in self.runs.read_text().splitlines()] if self.runs.exists() else []
 
-    def wait_in_background(self, worktree, *args, settle=NEVER, longest=NEVER, settings=None):
-        """plyline wait with the seconds it gives others to join replaced. settings are for this wait alone"""
+    def wait_in_background(self, worktree, *args, settle=NEVER, longest=NEVER, settings=None, env=None):
+        """plyline wait with the seconds it gives others to join replaced. settings and env are for this wait alone"""
         command, environ = plyline_command()
+        environ.update(env or {})
         if INSTALLED:
             python = next(path for path in Path(INSTALLED).parent.iterdir() if path.stem == "python")
         else:

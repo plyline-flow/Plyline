@@ -76,6 +76,28 @@ class BatchChangesTest(BatchCase):
         self.assertExit(self.result(waits[checker]), 0, "git worktree remove")
         self.assertEqual(len(self.checks()), 1)
 
+    def test_a_task_that_moved_on_during_a_failed_check_joins_the_next_batch(self):
+        tasks = self.tasks("moved", "next")
+        bad = self.start("bad", {**task_files("bad"), "FAIL": ""})
+        self.hold.touch()
+        with LockHolder(self.store):
+            waits = {"bad": self.wait_in_background(bad, settle=0),
+                     # Rarely enough that the next one gets the lock and has to take this one along
+                     "moved": self.wait_in_background(tasks["moved"], settings={"plyline.every": "10"}, settle=0)}
+            self.wait_for_line("bad", "moved")
+        self.wait_for_check()
+        self.assertEqual(self.checker(waits)[0], "bad")
+        newer = write(tasks["moved"], {"more.txt": "more\n"}, "one more")
+        self.push(tasks["moved"])
+        self.until(lambda: newer in [entry["head"] for entry in self.in_line()], "the newer commit in line")
+        waits["next"] = self.wait_in_background(tasks["next"], settle=0)
+        self.wait_for_line("moved", "next")
+        self.go_on()
+        self.assertExit(self.result(waits.pop("bad")), 2, "FAIL is there")
+        self.assertAllMerged(waits)
+        self.assertEqual(self.merged_branches(), ["next", "moved"])
+        self.assertEqual(len(self.checks()), 2)
+
     def test_a_dropped_task_has_the_others_checked_again_without_it(self):
         tasks = self.tasks("a", "b", "c")
         waits = self.checked_together(tasks)
