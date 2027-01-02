@@ -115,6 +115,10 @@ class SetUpForAToolTest(PlylineTest):
         git(task, "push", "-q", "origin", "HEAD")
         self.assertExit(self.plyline(task, "wait"), 0, BASE)
 
+        # An agent that starts in the clone, still on main, reads this copy until main has the section too
+        git(clone, "worktree", "remove", "--force", str(task))
+        self.assertIn(START, (clone / "AGENTS.md").read_text(encoding="utf-8"))
+
         # As the tools do it: a worktree of their own, without plyline start
         git(clone, "fetch", "-q", "origin", BASE)
         made_by_tool = self.tmp / "made-by-tool"
