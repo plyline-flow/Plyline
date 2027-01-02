@@ -31,7 +31,7 @@ You set your test command once, give your agents tasks as usual, and review at t
 - **Made for you if** you run two or more agents at once on a project with tests.
 - **You don't need it yet if** you run one agent at a time.
 
-Plyline starts no agents itself, so it works with the tools that do. [Multica](https://github.com/multica-ai/multica), a board where you assign issues to agents, and [Orca](https://github.com/stablyai/orca), an app where a lead agent hands work to others, have both been tried with Claude Code: see how to set up [Multica](docs/dispatch.md#from-a-board) and [Orca](docs/dispatch.md#workers-in-orca).
+Plyline starts no agents itself, so it works with the tools that do. [Multica](https://github.com/multica-ai/multica), a board where you assign issues to agents, and [Orca](https://github.com/stablyai/orca), an app where a lead agent hands work to others, have been tried with Claude Code, and so has [Gas Town](https://github.com/gastownhall/gastown). `plyline guide <tool>` tells your agent how to set each one up; see also the notes on [Multica](docs/dispatch.md#from-a-board), [Orca](docs/dispatch.md#workers-in-orca) and [Gas Town](docs/dispatch.md#workers-in-gas-town).
 
 ## The dashboard
 
@@ -157,7 +157,7 @@ plyline dashboard
 | Way | When | For example |
 |---|---|---|
 | [One agent per task](docs/dispatch.md#one-agent-per-task) | You hand out tasks as you think of them | A terminal per agent, Conductor, Claude Squad |
-| [One agent that splits a task among subagents](docs/dispatch.md#one-agent-that-splits-a-task-among-subagents) | A long task has parts that don't depend on each other | Claude Code subagents, Orca workers |
+| [One agent that splits a task among subagents](docs/dispatch.md#one-agent-that-splits-a-task-among-subagents) | A long task has parts that don't depend on each other | Claude Code subagents, Orca workers, Gas Town |
 | [From a board](docs/dispatch.md#from-a-board) | You assign issues and the agents run in the background | Multica |
 | [Across several repos](docs/multi-repo.md) | A change in one repo can break another | A check that fetches the other repo, or an umbrella repo with submodules |
 

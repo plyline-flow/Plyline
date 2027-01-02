@@ -4,6 +4,8 @@ Part of the [Plyline](../README.md) docs.
 
 Plyline starts no agents. You dispatch them, and however an agent was started, it registers its task with `plyline start` and merges it with `plyline wait`. This page covers three ways to dispatch them and what to watch for in each.
 
+For Orca, Multica and Gas Town, `plyline guide <tool>` prints the setup and working steps, written for an agent. Ask the agent that sets up the tool to run that command and follow it. Every guide starts with the same setup of Plyline, also in [setup.md](https://github.com/plyline-flow/Plyline/blob/main/src/plyline/guides/setup.md). It merges the section `plyline init` writes into `AGENTS.md` before anything is dispatched, because these tools open worktrees from the integration branch, and an agent in a worktree without the section doesn't know about Plyline.
+
 ## One agent per task
 
 For each task you think of, open an agent, talk the task over with it, and let it build while you open the next one. A terminal per agent is enough. [Conductor](https://www.conductor.build/docs) and [Claude Squad](https://github.com/smtg-ai/claude-squad) keep several such sessions in one window.
@@ -51,32 +53,23 @@ With `--head`, `wait` merges only that commit. When a failed check or a conflict
 
 [Orca](https://github.com/stablyai/orca) runs coding agents side by side on a desktop or a server. With its [orchestration](https://orca.dev/docs/cli/orchestration) skill a lead agent starts workers, which can be another coding tool than the lead's, and Orca wakes the lead when one asks something or finishes. It has no step that merges the workers' branches, so Plyline does that. The setup below was tried in January 2027 with Plyline 0.6.10, a headless Orca 1.4.330 and Claude Code on Linux. Codex, and workers on a second computer, have not been tried.
 
-Run [`plyline init`](commands.md#commands) in the clone you add to Orca, then have Orca show the worktrees Plyline makes, which it hides by default. The command is `orca-ide` on Linux, `orca` elsewhere:
+Have the lead run `plyline guide orca` ([read it on GitHub](https://github.com/plyline-flow/Plyline/blob/main/src/plyline/guides/orca.md)). It makes the worktrees Plyline opens visible in Orca, which hides them by default, and tells the lead how to start workers, review their tasks and pass approvals on to you. It also has a paragraph for the lead to put at the end of each task spec.
 
-```bash
-orca-ide repo list --json
-orca-ide repo set --repo id:<repo id> --external-worktree-visibility show
-```
-
-Give the lead its work together with this text:
-
-```text
-Use the orchestration skill. Start every worker with `--worktree current`: each opens its own worktree with `plyline start`. Make a part that needs another one depend on it with `--deps`.
-
-Review each task before it merges. When a worker asks for a review, read the diff of the commit it names against the integration branch, then reply with what to fix or with the line `plyline wait --head <commit>`.
-
-The workers you start count as your subagents in the Plyline rules. When one needs my approval, show me the tests it lists, and once I say yes, record that yourself.
-
-End each task spec with this paragraph:
-
-This repo merges through Plyline. Run `plyline rules` first, then `plyline start`, and commit only in the worktree it prints. When the work is done and tested, push, `ask` your coordinator to review the commit, naming its full hash, and end your turn. When the answer releases a commit, run the `plyline wait --head <commit>` it gives you in the background. Send worker_done only after it prints that the task merged, because worker_done starts the tasks that depend on yours. If it ends any other way, `ask` with its output instead.
-```
-
-- Orca starts a dependent task as soon as the one before it reports `worker_done`, merged or not, and its standard brief tells a worker that waits for CI or a review to report right away. A task started too early branches from an integration branch without the work it needs. The last paragraph above overrides the brief.
+- Orca starts a dependent task as soon as the one before it reports `worker_done`, merged or not, and its standard brief tells a worker that waits for CI or a review to report right away. A task started too early branches from an integration branch without the work it needs. The paragraph at the end of each task spec overrides the brief.
 - A worker Orca puts in a worktree of its own, with `new-child` or `new-top-level`, still has to run `plyline start` and then has two. The `pre-commit` hook stops a commit in the one Orca made.
-- Without the paragraph about subagents, the lead passed on the list of lost tests but left the approval to you: at a terminal, or in the worker's own chat.
+- The guide says that workers count as the lead's subagents. Without that, the lead passed on the list of lost tests but left the approval to you: at a terminal, or in the worker's own chat.
 - A check of 12 minutes ran in the background and merged, and Orca woke the lead only once the worker had reported.
-- Deleting a task's worktree in Orca leaves its branch and its record. To give a task up, have its agent run `plyline drop`. Leave Orca's pull request and merge buttons alone.
+- Deleting a task's worktree in Orca leaves its branch and its record. To give a task up, have its agent run `plyline drop`.
+
+### Workers in Gas Town
+
+In [Gas Town](https://github.com/gastownhall/gastown), work is a bead, `gt sling` hands it to a worker called a polecat, and the Refinery merges the polecats' branches. With Plyline the Refinery stays out and each polecat merges its own task. This was tried in January 2027 with gt 1.2.1, bd 1.0.4 and Claude Code.
+
+`plyline guide gastown` ([read it on GitHub](https://github.com/plyline-flow/Plyline/blob/main/src/plyline/guides/gastown.md)) has the steps.
+
+- The polecats work in worktrees of a repo of Gas Town's own, so the `plyline.*` settings of your clone don't reach them. The guide copies them over.
+- A directive tells the polecats to merge through Plyline. `no_merge` on a bead only keeps the Refinery out.
+- Gas Town's default formula ends with steps that contradict Plyline, so the guide slings beads without it.
 
 ### Unattended sessions
 
@@ -92,34 +85,21 @@ A session you work in from a terminal has no time limit on background commands.
 
 ## From a board
 
-On a board such as [Multica](https://www.multica.ai/docs), you assign an issue to an agent, and a runtime on a connected computer [starts the coding tool there](https://www.multica.ai/docs/how-multica-works). The steps below were tried in December 2026 with Plyline 0.6.7, a self-hosted Multica v0.17.4 and Claude Code. Codex and Multica Cloud have not been tried.
+On a board such as [Multica](https://www.multica.ai/docs), you assign an issue to an agent, and a runtime on a connected computer [starts the coding tool there](https://www.multica.ai/docs/how-multica-works). This was tried in December 2026 with Plyline 0.6.7, a self-hosted Multica v0.17.4 and Claude Code, and again in January 2027 with Multica 0.19.2. Codex and Multica Cloud have not been tried.
 
 ### Set up Multica
 
-1. Install `plyline` on every computer that runs a Multica daemon. In your clone, run [`plyline init`](commands.md#commands). It writes a section that points agents to the rules into `AGENTS.md` or `CLAUDE.md`. If the integration branch doesn't have that section yet, the next `plyline start` copies it into its task's worktree, and it merges with that task.
-2. Link the repo to the Multica project in one of the two ways below.
-3. Add this to the agent's instructions in Multica:
+1. Install `plyline` on every computer that runs a Multica daemon.
+2. In your clone, have an agent run `plyline guide multica` ([read it on GitHub](https://github.com/plyline-flow/Plyline/blob/main/src/plyline/guides/multica.md)) and do its setup. It links the repo to the Multica project in one of the two ways below and has the line to add to the agent's instructions in Multica.
 
-   ```text
-   If `git config plyline.check` prints anything, Plyline delivers the work, not the branch this run started on. Commit only in the worktree `plyline start` opens, and never copy or cherry-pick that work onto the `agent/...` branch. Leaving that branch without commits is correct here.
+That line sends each agent Multica starts to the same guide. Two things in there differ from what Multica does on its own:
 
-   Run `plyline wait` as a background command with the longest timeout your tool allows, and end the run only after it has reported back. If it says a person has to approve the task, don't run it with `--for-approval`: ask on the issue and end the run, since the answer starts a new one.
-
-   Before you end the run, comment on the issue with the line `plyline wait` printed, such as "merged into plyline/beta as <commit>". If it did not merge, say so and why, and do not move the issue to in_review.
-   ```
-
-   In `worktree` mode Multica tells the agent to deliver on an `agent/...` branch of its own. Without the first paragraph, one of two agents merged through Plyline and then cherry-picked the same commit onto that branch.
-
-   The third paragraph makes `in_review` mean that the task has merged into the integration branch. By default Multica leaves `done` to a person, so move the issue there once you have delivered its work.
+- In `worktree` mode Multica tells the agent to deliver on an `agent/...` branch of its own. Before its instructions said otherwise, one of two agents merged through Plyline and then cherry-picked the same commit onto that branch.
+- `in_review` means that the task has merged into the integration branch. By default Multica leaves `done` to a person, so move the issue there once you have delivered its work. An issue made to wait for another with `--blocked-by` starts only when that one is `done`, so move it earlier if the next issue needs its work.
 
 #### As a local directory
 
-Link your clone as a [local directory](https://www.multica.ai/docs/project-resources) in `worktree` mode, which Multica Desktop calls **Run in parallel**. The web app can't add one, but the CLI can. `multica daemon status --output json` prints the daemon's ID:
-
-```bash
-multica project resource add <project-id> --type local_directory \
-  --local-path /absolute/path/to/clone --daemon-id <daemon-id> --execution-mode worktree
-```
+Your clone is linked as a [local directory](https://www.multica.ai/docs/project-resources) in `worktree` mode, which Multica Desktop calls **Run in parallel**. The web app can't add one, but the CLI can, and the guide has the command.
 
 Multica's worktrees share your clone's git config, so the `plyline.*` settings apply in them. The task and gate worktrees land next to your clone. The default mode, `in_place`, works too: the agent starts in the clone itself and still commits only in the worktree `plyline start` opens. Multica then runs one issue at a time in that directory.
 
@@ -144,3 +124,7 @@ Link as many repos that use Plyline as you like, each in a Multica project of it
 - Multica sets [no time limit on a run](https://www.multica.ai/docs/environment-variables), but it stops one that stays silent for 2 hours (`MULTICA_AGENT_IDLE_WATCHDOG`), and the time Claude Code spends waiting for a background command counts as silence. The default `plyline.timeout` of 90 minutes fits under that. If you raise the timeout, raise the watchdog too. A check of 11 minutes ran and merged within one run.
 - A daemon runs up to 20 runs at once (`MULTICA_DAEMON_MAX_CONCURRENT_TASKS`). Merges still go [one at a time](how-it-works.md#limits), each taking as long as the checks, and a `wait` that hasn't had its turn after `plyline.timeout` ends with 4.
 - An agent on a board can split its issue among subagents as described above. The limits on unattended sessions apply to it, and for Codex, Multica keeps native subagents off by default: a run ends when the parent thread does, and [results the subagents haven't handed back are lost](https://www.multica.ai/docs/daemon-runtimes).
+
+### Workspaces in Vibe Kanban
+
+In [Vibe Kanban](https://github.com/BloopAI/vibe-kanban) you start an agent in a workspace, which gets a worktree from the target branch you pick. It was tried in January 2027 with version 0.1.48 and Claude Code. Merge the `AGENTS.md` section into the integration branch first, as in [setup.md](https://github.com/plyline-flow/Plyline/blob/main/src/plyline/guides/setup.md): without it, the agents didn't know about Plyline until the `pre-commit` hook stopped their commit. Then pick `origin/plyline/beta` as the target branch of each workspace, and leave Vibe Kanban's merge button alone.
