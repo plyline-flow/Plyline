@@ -155,7 +155,7 @@ plyline dashboard
 | Way | When | For example |
 |---|---|---|
 | [One agent per task](docs/dispatch.md#one-agent-per-task) | You hand out tasks as you think of them | A terminal per agent, Conductor, Claude Squad |
-| [One agent that splits a task among subagents](docs/dispatch.md#one-agent-that-splits-a-task-among-subagents) | A long task has parts that don't depend on each other | Claude Code subagents |
+| [One agent that splits a task among subagents](docs/dispatch.md#one-agent-that-splits-a-task-among-subagents) | A long task has parts that don't depend on each other | Claude Code subagents, Orca workers |
 | [From a board](docs/dispatch.md#from-a-board) | You assign issues and the agents run in the background | Multica |
 | [Across several repos](docs/multi-repo.md) | A change in one repo can break another | A check that fetches the other repo, or an umbrella repo with submodules |
 
