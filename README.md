@@ -31,6 +31,8 @@ You set your test command once, give your agents tasks as usual, and review at t
 - **Made for you if** you run two or more agents at once on a project with tests.
 - **You don't need it yet if** you run one agent at a time.
 
+Plyline starts no agents itself, so it works with the tools that do. [Multica](https://github.com/multica-ai/multica), a board where you assign issues to agents, and [Orca](https://github.com/stablyai/orca), an app where a lead agent hands work to others, have both been tried with Claude Code: see how to set up [Multica](docs/dispatch.md#from-a-board) and [Orca](docs/dispatch.md#workers-in-orca).
+
 ## The dashboard
 
 `plyline dashboard` shows the work on one page in your terminal: what waits for you, which task is being checked, what each Claude Code subagent does, and what is done but not in `main` yet.
