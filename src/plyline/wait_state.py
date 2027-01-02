@@ -73,7 +73,7 @@ class _Files:
                 path.unlink()
 
 
-def _take(path):
+def take(path):
     """The lock file, open and locked, or None while another wait has it"""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a+")
@@ -89,7 +89,7 @@ def _take(path):
     return None
 
 
-def _give_back(handle, path):
+def give_back(handle, path):
     # Elsewhere than on Windows the file goes first: once unlocked, it could already be another wait's
     if sys.platform == "win32":
         handle.close()
@@ -98,7 +98,7 @@ def _give_back(handle, path):
     handle.close()
 
 
-def _replace(source, target):
+def replace(source, target):
     for _ in range(REPLACE_TRIES - 1):
         try:
             return os.replace(source, target)
@@ -167,7 +167,7 @@ class Reporter:
                                   digest=getattr(error, "digest", None)))
         with contextlib.suppress(*IGNORED):
             if self._held:
-                _give_back(self._held, self._files.lock)
+                give_back(self._held, self._files.lock)
                 self._held = None
 
     def enter(self, phase, reason=None, refused=None, digest=None):
@@ -195,7 +195,7 @@ class Reporter:
         if self._files is None:
             self._files = _Files.of(self.git.common_dir(), self.branch)
         if self._held is None:
-            self._held = _take(self._files.lock)
+            self._held = take(self._files.lock)
         return self._held is not None
 
     def _clear(self):
@@ -212,7 +212,7 @@ class Reporter:
         data = state._asdict()
         del data["running"], data["began"]
         self._files.draft.write_text(json.dumps(data), encoding="utf-8")
-        _replace(self._files.draft, self._files.state)
+        replace(self._files.draft, self._files.state)
         self._written = state
 
 
@@ -223,9 +223,9 @@ def forget(git: Git, branch):
         files = _Files.of(git.common_dir(), branch)
         files.remove_state()
         if files.lock.exists():
-            held = _take(files.lock)
+            held = take(files.lock)
             if held:
-                _give_back(held, files.lock)
+                give_back(held, files.lock)
 
 
 def _load(path):
@@ -246,7 +246,7 @@ def _load(path):
     return state if fits and state.phase in PHASES else None
 
 
-def _is_locked(path) -> Optional[bool]:
+def is_locked(path) -> Optional[bool]:
     """Whether a wait has the lock, or None when that can't be told"""
     try:
         # Over NFS only a file opened for writing can be locked; nothing is written
@@ -273,7 +273,7 @@ def _is_locked(path) -> Optional[bool]:
 def _look(files: _Files):
     state = _load(files.state)
     while state is not None:
-        locked = _is_locked(files.lock)
+        locked = is_locked(files.lock)
         # A wait that ended or took over between the two reads would otherwise look killed
         again = _load(files.state)
         if again == state:

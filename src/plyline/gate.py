@@ -210,13 +210,30 @@ class Gate:
             raise GitError(f"{self.path} is broken or left over from another repo and can't be removed: {error}\n"
                            "The gate holds nothing but files of past checks; delete it by hand") from error
 
-    def merge(self, base_sha, head_sha, message):
-        """The merge commit of head into base_sha, or None when they conflict, with the files that conflict"""
+    def merge(self, base_sha, head_sha, message, stacking=False):
+        """The merge commit of head into base_sha, or None when they conflict, with the files that conflict. Stacking,
+        when base_sha is itself a merge made here, also makes a commit when base_sha has head already, so that each
+        task gets one; put_at has to follow the last"""
         with self._git_to_itself() as handle:
             merged, conflicts = self._merge(base_sha, head_sha, message, handle)
-        if merged is None:
+            if stacking and merged == base_sha != head_sha:
+                merged = self.git.out("commit-tree", f"{base_sha}^{{tree}}", "-p", base_sha, "-p", head_sha,
+                                      "-m", message)
+        # While stacking, more gits follow, or the checks
+        if merged is None and not stacking:
             self._mark_clean()
         return merged, conflicts
+
+    def put_at(self, sha):
+        """Has the gate hold this commit, whatever the merges before left there"""
+        with self._git_to_itself() as handle:
+            self._put_at(self._gate_git(self.path, handle), sha)
+
+    def _put_at(self, gate, sha):
+        gate.run("merge", "--abort", check=False)
+        gate.run("checkout", "-q", "--detach", "--force", sha)
+        # -x is left out on purpose: ignored files are the dependencies and caches worth keeping
+        gate.run("clean", "-fdq")
 
     def _merge(self, base_sha, head_sha, message, handle):
         gate = self._gate_git(self.path, handle)
@@ -226,10 +243,7 @@ class Gate:
             # Forced twice, since git keeps a worktree it was stopped from making marked as locked
             self._gate_git(self.git.cwd, handle).run("worktree", "add", "-q", "-f", "-f", "--detach", str(self.path),
                                                      base_sha)
-        gate.run("merge", "--abort", check=False)
-        gate.run("checkout", "-q", "--detach", "--force", base_sha)
-        # -x is left out on purpose: ignored files are the dependencies and caches worth keeping
-        gate.run("clean", "-fdq")
+        self._put_at(gate, base_sha)
         # Hooks are the repo's rules for commits people write; plyline writes this message, and the checks vet the merge.
         # An empty hooks folder keeps out every hook, also the ones --no-verify still runs, such as prepare-commit-msg
         self._no_hooks.mkdir(parents=True, exist_ok=True)

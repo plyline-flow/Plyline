@@ -25,6 +25,10 @@ MARKS = (RISK, TESTS, NO_CHECK_MARK, CHECKS_DIFFER, SELF_APPROVED_MARK, APPROVED
 SECOND = {RISK, TESTS}
 
 
+# What the merges of tasks that were checked together have in common
+BATCH = re.compile(r"^batch: ([0-9a-f]{8})$", re.MULTILINE)
+
+
 class Entry(NamedTuple):
     merged: bool  # whether plyline wait merged it
     headline: str  # the commit and its title
@@ -95,6 +99,23 @@ def merged_through_wait(git: Git, sha):
         if wait_merge(subject, fields(body), git.out("log", "-1", "--format=%P", commit).split()):
             return True
     return False
+
+
+def batch_of(git: Git, commit):
+    """The id of the batch plyline wait merged this task in, or None when it merged alone"""
+    found = BATCH.findall(git.message(commit))
+    return found[-1] if found else None
+
+
+def last_of_batch(git: Git, commits, end):
+    """The last of these first-parent commits that is in the same batch as end, which may be end itself"""
+    batch = batch_of(git, end)
+    if batch:
+        for commit in commits[commits.index(end) + 1:]:
+            if batch_of(git, commit) != batch:
+                break
+            end = commit
+    return end
 
 
 def risky_changes(git: Git, settings: Settings, commit):
@@ -173,6 +194,10 @@ def deliver(git: Git, settings: Settings, base, since=None, into=None, until=Non
         if end not in commits:
             raise Stop(8, f"{until} isn't on {base}'s first-parent line since {described}, so no entry of the list"
                           f" ends there; pass one of the commits deliver lists, such as a task's merge commit")
+        last = last_of_batch(git, commits, end)
+        if last != end:
+            raise Stop(8, f"{until} is in the middle of a batch: the check ran once, on {last[:7]}, for all its tasks, and"
+                          f" nothing tested {until} by itself. To end the list with this batch, pass --until {last}")
         commits = commits[:commits.index(end) + 1]
     if not commits:
         print(f"{base} {base_sha[:7]} has nothing to deliver since {described}")

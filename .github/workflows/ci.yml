@@ -52,13 +52,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 2
-      # The first parent of the merge plyline wait makes is plyline/beta, whose commit passed already. Any other commit
-      # runs all tests
+          fetch-depth: 0
+      # plyline wait pushes a merge here, or several on top of each other when it checks tasks together, so all that is
+      # new since plyline/beta counts, whose commit passed already. Any other commit runs all tests, also one that is on
+      # plyline/beta by now, as when somebody runs this again
       - id: look
         run: |
-          if git rev-parse -q --verify HEAD^2 &&
-              git diff --quiet HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude)docs' ':(exclude)playground/README.md'; then
+          if git rev-parse -q --verify HEAD^2 && base=$(git merge-base HEAD origin/plyline/beta) &&
+              [ "$base" != "$(git rev-parse HEAD)" ] &&
+              git diff --quiet "$base" HEAD -- . ':(exclude)README.md' ':(exclude)docs' ':(exclude)playground/README.md'; then
             echo only-readme=true | tee -a "$GITHUB_OUTPUT"
           fi
 

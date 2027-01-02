@@ -20,6 +20,7 @@ NO_CHECK = "none"
 SELF_APPROVE = "plyline.selfApprove"
 UPDATE_CHECK = "plyline.updateCheck"
 SHARE_HISTORY = "plyline.shareHistory"
+BATCH = "plyline.batch"
 
 
 def seconds(text):
@@ -41,6 +42,7 @@ class Settings(NamedTuple):
     self_approve: bool
     update_check: bool
     share_history: bool
+    batch: bool
 
     @property
     def unchecked(self):
@@ -80,6 +82,15 @@ def share_history(git: Git):
     return found.stdout.strip() == "true"
 
 
+def batch(git: Git):
+    """Whether tasks of this clone that wait at the same time are checked and merged together"""
+    found = git.run("config", "--type=bool", "--get", BATCH, check=False)
+    if found.returncode not in (0, 1):
+        raise ValueError(f"{BATCH} is neither true nor false; set it with plyline init --batch or --no-batch, or remove"
+                         f" it with git config --unset {BATCH}")
+    return found.stdout.strip() == "true"
+
+
 def load(git: Git):
     def value(name):
         return git.config(f"plyline.{name}", DEFAULTS[name])
@@ -88,4 +99,4 @@ def load(git: Git):
     risk_paths = git.config_all("plyline.riskPath") or risk.RISK_PATHS
     return Settings(value("remote"), value("base"), git.config_all("plyline.check"), risk_paths,
                     seconds(value("every")), seconds(value("turn")), seconds(value("stale")), seconds(value("timeout")),
-                    self_approve(git), update_check(git), share_history(git))
+                    self_approve(git), update_check(git), share_history(git), batch(git))

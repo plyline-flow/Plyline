@@ -59,6 +59,11 @@ def build_parser():
     sharing.add_argument("--share-history", action="store_true",
                          help="send this clone's history of waits to the remote, for plyline stats --all anywhere")
     sharing.add_argument("--no-share-history", action="store_true", help="keep it on this machine again, as by default")
+    batching = init.add_mutually_exclusive_group()
+    batching.add_argument("--batch", action="store_true",
+                          help="check tasks of this clone that wait at the same time once, together, and merge them in"
+                               " one go")
+    batching.add_argument("--no-batch", action="store_true", help="check each task on its own again, as by default")
     init.add_argument("--remote", help='where the refs live: a remote name, or "." for this repo itself')
     init.add_argument("--rules", action="store_true",
                       help="add the section that points agents to plyline rules and the pre-commit hook, even if"
@@ -143,6 +148,10 @@ def init(git: Git, args):
         git.run("config", settings_module.SHARE_HISTORY, "true")
     if args.no_share_history:
         git.run("config", "--unset-all", settings_module.SHARE_HISTORY, check=False)
+    if args.batch:
+        git.run("config", settings_module.BATCH, "true")
+    if args.no_batch:
+        git.run("config", "--unset-all", settings_module.BATCH, check=False)
     # git config --get-regexp ends with 1 when nothing matches, as in a repo where init set nothing
     print(git.run("config", "--get-regexp", r"^plyline\.", check=False).stdout, end="")
     if not git.config_all("plyline.check"):
@@ -156,6 +165,9 @@ def init(git: Git, args):
     if settings_module.share_history(git):
         print(f"\n{settings_module.SHARE_HISTORY} is true: after each plyline wait, this clone's history of waits, branch"
               " names among it, goes to the remote, where everyone who can read the repo can read it")
+    if settings_module.batch(git):
+        print(f"\n{settings_module.BATCH} is true: tasks of this clone that wait at the same time are checked once,"
+              " together, and merge in one go. When that check fails, none of them merges")
     base = git.config("plyline.base", settings_module.DEFAULTS["base"])
     check_base(Git(git.cwd, git.config("plyline.remote", settings_module.DEFAULTS["remote"])), base)
     if first_check:

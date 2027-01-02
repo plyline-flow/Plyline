@@ -116,5 +116,6 @@ A task then starts no run, or only the one that decides its merge. Before you ch
 
 - The scripts push to `origin`. If your `plyline.remote` is another remote, change it there too; with `plyline.remote` set to `.` there is no CI to push to.
 - `scripts/ci-check.sh` is a file the check command names, so a task that changes it needs a reason before it merges, like a change to the CI files themselves.
+- If a script or workflow decides from the changed files what to run, compare the commit with the integration branch: `git diff "$PLYLINE_BASE_SHA" HEAD` in the check script, or `git diff "$(git merge-base HEAD origin/plyline/beta)" HEAD` in CI, with enough history fetched. `HEAD^1` shows only the last task when `plyline.batch` is on and several are checked together, so what the others need would be skipped.
 - When the lock is lost during the run, Plyline kills the script and everything it started, so its `trap` doesn't run and the branch stays. The task's next try pushes over it and deletes it when it ends; branches of tasks that never try again, you delete by hand.
 - Both scripts give up after about five minutes with no run or pipeline for the commit, for example when the workflow doesn't run on those branches.

@@ -14,6 +14,7 @@ from typing import Optional
 from . import approval, deliver, newer, shared_history
 from . import gate as gates
 from .approval import APPROVALS, Unapproved, Vetted
+from .batch_stack import batch_merge
 from .errors import Stop
 from .git import Git, GitError, Push
 from .guard import invalid_checks
@@ -42,13 +43,15 @@ GONE = [f"Next: unless this was your own doing, {TELL} what is gone, and stop."]
 REPLACED = [f"Next: {TELL} that, and stop. Leave the branch and the record of the other task alone."]
 
 
-def merge_message(branch, base, record: Optional[Record], vetted: Vetted, checks):
+def merge_message(branch, base, record: Optional[Record], vetted: Vetted, checks, batch=None):
     lines = [f"Merge {branch} into {base}", ""]
     if record is not None:
         lines += [record.title, ""] + [f"{key}: {value}" for key, value in record.fields.items() if key != "status"]
     if vetted.approval:
         lines.append(vetted.approval)
     lines += [f"check: {command}" for command in checks]
+    if batch:
+        lines.append(f"batch: {batch}")
     return "\n".join(lines)
 
 
@@ -206,7 +209,7 @@ class Waiter:
         self.end = time.monotonic() + self.settings.timeout
         waiting_said = False
         out_of_reach = None
-        while time.monotonic() < self.end:
+        while self.has_time():
             # What the last wait left says that the task needs an approval, which holds until this one knows better
             if self.vetted or not self.for_approval:
                 self.state.enter(WAITING)
@@ -218,25 +221,45 @@ class Waiter:
                 out_of_reach = out_of_reach or time.monotonic()
                 if time.monotonic() - out_of_reach > OUTAGE_LIMIT:
                     raise
-                time.sleep(self.settings.every)
+                self.pause()
                 continue
+            if self.merged_with_others(refs):
+                return 0
             refs = self.approved(lock, refs)
             if not self.is_there(refs):
                 return self.over(refs)
             self.state.enter(WAITING)
+            self.line_up(refs)
             if not lock.acquire(refs.get(lock.ref)):
                 if not waiting_said:
                     print(f"Another task is merging into {self.base}; waiting for the lock")
                     waiting_said = True
-                time.sleep(self.settings.every)
+                self.pause()
                 continue
             try:
-                self.state.enter(CHECKING)
                 code = self.attempt(lock)
             finally:
                 lock.release()
             if code is not None:
                 return code
+        return self.out_of_time(lock)
+
+    # What batch_wait does differently, with plyline.batch on
+    def has_time(self):
+        return time.monotonic() < self.end
+
+    def pause(self):
+        """Between two looks at the remote"""
+        time.sleep(self.settings.every)
+
+    def line_up(self, refs):
+        """Called with a task that may merge, before each try to get the lock"""
+
+    def merged_with_others(self, refs):
+        """Whether the wait of another task merged this one along with its own"""
+        return False
+
+    def out_of_time(self, lock: Lock):
         raise Stop(4, f"timed out after {self.settings.timeout / 60:.0f} minutes waiting to merge {self.branch}")
 
     def identify(self):
@@ -258,6 +281,8 @@ class Waiter:
             if merged:
                 print(f"{self.branch} is already merged into {merged}")
                 return False
+        elif self.git.local and self.left_by_a_batch(refs[self.head_ref]):
+            return False
         raise Stop(8, f"{self.branch} isn't a task registered with plyline start, so plyline wait won't merge it:"
                       f" run plyline wait in the worktree of your task")
 
@@ -274,6 +299,23 @@ class Waiter:
             if self.git.is_ancestor(local, heads[ref]):
                 return f"{ref[len('refs/heads/'):]} {heads[ref][:7]}"
         return None
+
+    def left_by_a_batch(self, head):
+        """Whether the wait of another task merged this one, and this task's own wait was killed before it deleted the
+        branch, which with no remote only it could do"""
+        heads = self.git.remote_refs("refs/heads/*")
+        for ref in sorted(heads, key=lambda ref: ref != f"refs/heads/{self.settings.base}"):
+            if batch_merge(self.git, heads[ref], head, self.branch):
+                print(f"{self.branch} is already merged into {ref[len('refs/heads/'):]} {heads[ref][:7]}")
+                self.landed = head
+                self.delete_own_branch(head)
+                return True
+        return False
+
+    def delete_own_branch(self, head):
+        detached = self.detach_for_local_merge(head)
+        if self.git.push(f":{self.head_ref}", leases=[(self.head_ref, head)]) is not Push.OK and detached:
+            self.git.run("switch", "-q", self.branch)
 
     def require_committed(self):
         """wait merges commits only: changes left in the worktree would silently stay out of the merge"""
@@ -307,6 +349,7 @@ class Waiter:
 
     def attempt(self, lock: Lock):
         """One try while holding the lock: an exit code, or None to queue again"""
+        self.state.enter(CHECKING)
         refs = self.read(lock)
         if self.is_replaced(refs):
             return self.over(refs)
@@ -316,6 +359,11 @@ class Waiter:
         self.require_pinned(head)
         if self.vetted is None or self.vetted.head != head:
             return None  # the branch moved since it was vetted: vet it again before merging
+        return self.merge(lock, refs)
+
+    def merge(self, lock: Lock, refs):
+        """Merges the vetted task, if the checks pass on that"""
+        base_sha, head = refs[self.base_ref], refs[self.head_ref]
         record = self.record(refs)
         message = merge_message(self.branch, self.base, record, self.vetted, self.settings.checks)
         with gates.Gate(self.git, self.base) as gate:
@@ -329,10 +377,8 @@ class Waiter:
                 self.unchecked = True
                 result = gate.check([], {}, lock.lost, self.branch)
             else:
-                env = {"PLYLINE_BASE": self.base, "PLYLINE_BRANCH": self.branch, "PLYLINE_BASE_SHA": base_sha,
-                       "PLYLINE_HEAD_SHA": head, "PLYLINE_ROOT": str(self.root)}
                 print(f"Checking {self.branch} {head[:7]} merged with {self.base} {base_sha[:7]}")
-                result = gate.check(self.settings.checks, env, lock.lost, self.branch)
+                result = self.check(gate, lock, base_sha, head)
         if result.lost_lock:
             print(f"{self.branch}: lost the lock while checking; queueing again")
             return None
@@ -342,6 +388,11 @@ class Waiter:
             raise Stop(2, f"check failed: {result.command}\nOutput: {result.log}\n{gates.tail(result.log)}{merges}"
                           + self.bootstrap_hint(result, base_sha))
         return self.land(lock, refs, merged)
+
+    def check(self, gate: gates.Gate, lock: Lock, base_sha, head):
+        env = {"PLYLINE_BASE": self.base, "PLYLINE_BRANCH": self.branch, "PLYLINE_BASE_SHA": base_sha,
+               "PLYLINE_HEAD_SHA": head, "PLYLINE_ROOT": str(self.root)}
+        return gate.check(self.settings.checks, env, lock.lost, self.branch)
 
     def bootstrap_hint(self, result, base_sha):
         """In a new repo the check may fail only because the task that brings what it runs hasn't merged yet, which
@@ -386,15 +437,17 @@ class Waiter:
         lost = "record" if self.head_ref in refs else "branch"
         raise Stop(FAILED, f"the {lost} of {self.branch} is gone from {self.git.remote}", GONE)
 
-    def land(self, lock: Lock, refs, merged):
-        """Moves the base to the checked merge commit, and cleans up, in one push that holds only if nothing moved"""
+    def land(self, lock: Lock, refs, merged, tip=None, along=()):
+        """Moves the base to the checked merge commit, and cleans up, in one push that holds only if nothing moved. tip
+        is the last merge of a batch, and along has (refspec, (ref, lease)) for each other ref the push takes along"""
+        tip = tip or merged
         lock.stop_heartbeat()
         if lock.lost.is_set():
             print(f"{self.branch}: lost the lock while checking; queueing again")
             return None
         head = refs[self.head_ref]
-        refspecs = [f"{merged}:{self.base_ref}", f":{lock.ref}"]
-        leases = [(self.base_ref, refs[self.base_ref]), (lock.ref, lock.sha)]
+        refspecs = [f"{tip}:{self.base_ref}", f":{lock.ref}", *(refspec for refspec, _ in along)]
+        leases = [(self.base_ref, refs[self.base_ref]), (lock.ref, lock.sha), *(lease for _, lease in along)]
         for ref in (self.head_ref, self.work_ref, self.approval_ref):
             if ref in refs:
                 refspecs.append(f":{ref}")
@@ -402,7 +455,7 @@ class Waiter:
         detached = self.detach_for_local_merge(head)
         pushed, said = self.git.push_with_reason(*refspecs, leases=leases)
         if pushed is Push.FAILED:
-            pushed = self.confirm(merged)
+            pushed = self.confirm(tip)
         if pushed is Push.OK:
             lock.sha = None  # the push took the lock away with it
             self.landed, self.state.merged = head, merged
@@ -484,9 +537,14 @@ def steps_with_head(code, waiter: Optional[Waiter], named, for_approval):
         steps = approval_steps(named)
     else:
         steps = next_steps(code, waiter)
-    return steps + [f"To run plyline wait again without a new commit, use {again}.",
-                    f"After a new commit, don't run it yet: test and push it, {TELL} the new commit, and stop until"
-                    " they release it for --head."]
+    return steps + until_released(named, for_approval or code == NEEDS_APPROVAL)
+
+
+def until_released(named, for_approval):
+    again = command(named, for_approval)
+    return [f"To run plyline wait again without a new commit, use {again}.",
+            f"After a new commit, don't run it yet: test and push it, {TELL} the new commit, and stop until"
+            " they release it for --head."]
 
 
 def next_steps(code, waiter: Optional[Waiter], named=None, for_approval=False):
@@ -560,13 +618,21 @@ def share_history(git: Git, settings: Settings):
               f" along: {' '.join(str(error).split())}")
 
 
+def waiter_class(settings: Settings):
+    # With nothing to check, a batch would save nothing and only hold the first task up
+    if not settings.batch or settings.unchecked:
+        return Waiter
+    from .batch_wait import BatchWaiter  # it builds on this module, so at the top they would wait for each other
+    return BatchWaiter
+
+
 def run(git: Git, settings: Settings, named=None, for_approval=False):
     # Ctrl-C unwinds through the finally blocks that stop the check and give the lock back; a plain kill must too,
     # or others wait plyline.turn seconds for a lock nobody holds
     signal.signal(signal.SIGTERM, _end)
     waiter = None
     try:
-        waiter = Waiter(git, settings, os.getcwd(), named, for_approval)
+        waiter = waiter_class(settings)(git, settings, os.getcwd(), named, for_approval)
         with waiter.state:
             code = waiter.wait()
     except Stop as stop:
