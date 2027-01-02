@@ -47,6 +47,37 @@ A subagent merges its task as soon as it is done, unless whoever gave it the tas
 
 With `--head`, `wait` merges only that commit. When a failed check or a conflict takes a new commit, `wait` tells the subagent to push it and stop again, and the lead reviews and releases the new one; see [Merging only a reviewed commit](commands.md#merging-only-a-reviewed-commit). Nothing but the agents enforces the review: a subagent that runs `plyline wait` without `--head` merges whatever its branch holds.
 
+### Workers in Orca
+
+[Orca](https://github.com/stablyai/orca) runs coding agents side by side on a desktop or a server. With its [orchestration](https://orca.dev/docs/cli/orchestration) skill a lead agent starts workers, which can be another coding tool than the lead's, and Orca wakes the lead when one asks something or finishes. It has no step that merges the workers' branches, so Plyline does that. The setup below was tried in January 2027 with Plyline 0.6.10, a headless Orca 1.4.330 and Claude Code on Linux. Codex, and workers on a second computer, have not been tried.
+
+Run [`plyline init`](commands.md#commands) in the clone you add to Orca, then have Orca show the worktrees Plyline makes, which it hides by default. The command is `orca-ide` on Linux, `orca` elsewhere:
+
+```bash
+orca-ide repo list --json
+orca-ide repo set --repo id:<repo id> --external-worktree-visibility show
+```
+
+Give the lead its work together with this text:
+
+```text
+Use the orchestration skill. Start every worker with `--worktree current`: each opens its own worktree with `plyline start`. Make a part that needs another one depend on it with `--deps`.
+
+Review each task before it merges. When a worker asks for a review, read the diff of the commit it names against the integration branch, then reply with what to fix or with the line `plyline wait --head <commit>`.
+
+The workers you start count as your subagents in the Plyline rules. When one needs my approval, show me the tests it lists, and once I say yes, record that yourself.
+
+End each task spec with this paragraph:
+
+This repo merges through Plyline. Run `plyline rules` first, then `plyline start`, and commit only in the worktree it prints. When the work is done and tested, push, `ask` your coordinator to review the commit, naming its full hash, and end your turn. When the answer releases a commit, run the `plyline wait --head <commit>` it gives you in the background. Send worker_done only after it prints that the task merged, because worker_done starts the tasks that depend on yours. If it ends any other way, `ask` with its output instead.
+```
+
+- Orca starts a dependent task as soon as the one before it reports `worker_done`, merged or not, and its standard brief tells a worker that waits for CI or a review to report right away. A task started too early branches from an integration branch without the work it needs. The last paragraph above overrides the brief.
+- A worker Orca puts in a worktree of its own, with `new-child` or `new-top-level`, still has to run `plyline start` and then has two. The `pre-commit` hook stops a commit in the one Orca made.
+- Without the paragraph about subagents, the lead passed on the list of lost tests but left the approval to you: at a terminal, or in the worker's own chat.
+- A check of 12 minutes ran in the background and merged, and Orca woke the lead only once the worker had reported.
+- Deleting a task's worktree in Orca leaves its branch and its record. To give a task up, have its agent run `plyline drop`. Leave Orca's pull request and merge buttons alone.
+
 ### Unattended sessions
 
 Claude Code limits background work in a session nobody attends, such as a run with the `-p` flag, and `plyline wait` can run for up to `plyline.timeout`, 90 minutes by default:
