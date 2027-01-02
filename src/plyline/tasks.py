@@ -225,7 +225,7 @@ def list_tasks(git: Git, settings: Settings):
                      f" | idle {idle_text(idle)}" + (f" | {printable(told)}" if told else ""))
     for base in locked:
         lines.append(f"[merging] {overview.lock_holder(refs, notes, base) or '?'} into {base}")
-    print("\n".join(lines) if lines else "nothing in progress")
+    print("\n".join(lines) if lines else f"nothing in progress; tasks merge into {settings.base}")
     if any_stalled:
         print("Agents: a task marked [stalled ...] is still taken: never take it over on your own. Tell the person who"
               " gave you your task its branch, status and idle time, once for each such task; only they can tell"

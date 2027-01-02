@@ -2,6 +2,8 @@
 
 Several agents work in this repo at once, one branch per task. `plyline wait` merges tasks into their integration branch (after `->` in `plyline list`) one at a time, if the checks pass on the merge with its latest state. Nothing stops you from going around Plyline, so the person who set it up relies on you to follow these rules. "The person" is whoever gave you your task.
 
+If Orca, Multica or Gas Town started you, or you will start other agents with one of them, also run `plyline guide <tool>` and follow it.
+
 **Start**
 
 - Run `plyline list`. If a task covers the same feature, pick another task, or tell the person if that feature is the task you were given.
