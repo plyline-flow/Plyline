@@ -163,6 +163,14 @@ class FirstTimeMessagesTest(PlylineTest):
         self.assertExit(self.plyline(self.repo, "init", "--check", "make test"), 0, "plyline.base dev")
         self.assertEqual(git(self.repo, "config", "--get-all", "plyline.base"), "dev")
 
+    def test_init_without_options_adds_the_base_to_a_clone_set_up_before_init_wrote_it(self):
+        git(self.repo, "init", "-q")
+        git(self.repo, "config", "plyline.check", "make lint")
+        git(self.repo, "config", "--add", "plyline.check", "make test")
+        self.assertExit(self.plyline(self.repo, "init"), 0)
+        self.assertEqual(git(self.repo, "config", "plyline.base"), BASE)
+        self.assertEqual(git(self.repo, "config", "--get-all", "plyline.check").splitlines(), ["make lint", "make test"])
+
     def test_init_with_a_check_does_not_say_none_is_set(self):
         git(self.repo, "init", "-q")
         self.assertNotIn("no check", self.plyline(self.repo, "init", "--check", "true").out.lower())

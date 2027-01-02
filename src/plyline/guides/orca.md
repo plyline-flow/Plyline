@@ -11,7 +11,7 @@ Orca hides the worktrees Plyline makes. Find the repo's id with `orca-ide repo l
 ## When you are the lead
 
 - Use Orca's orchestration skill, one task per part. Start every worker with `--worktree current`: it opens its own worktree with `plyline start`. Make a part that needs another one depend on it with `--deps`.
-- The workers you start are your subagents in the Plyline rules, and you are "the person" to them. When one needs an approval for lost tests, show the person the tests it lists. Once they say yes, record it with `plyline approve <branch> --digest <digest>`.
+- The workers you start are your subagents in the Plyline rules. What those rules say to tell the person, a worker tells you, and you pass it on. Only the person's own yes approves lost tests: show them the tests the worker lists, and once they say yes, record it with `plyline approve <branch> --digest <digest>`.
 - Review each task before it merges: when a worker asks, run `git fetch <remote> <integration branch>`, read `git diff FETCH_HEAD...<commit>`, then reply with what to fix, or with `plyline wait --head <commit>`.
 - Leave Orca's pull request and merge buttons alone.
 - End each task spec with this text, with the integration branch filled in:

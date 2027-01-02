@@ -60,6 +60,7 @@ Have the lead run `plyline guide orca` ([read it on GitHub](https://github.com/p
 - The guide says that workers count as the lead's subagents. Without that, the lead passed on the list of lost tests but left the approval to you: at a terminal, or in the worker's own chat.
 - A check of 12 minutes ran in the background and merged, and Orca woke the lead only once the worker had reported.
 - Deleting a task's worktree in Orca leaves its branch and its record. To give a task up, have its agent run `plyline drop`.
+- Leave Orca's pull request and merge buttons alone: a task reaches the integration branch only through `plyline wait`.
 
 ### Workers in Gas Town
 

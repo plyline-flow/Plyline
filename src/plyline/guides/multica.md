@@ -9,7 +9,7 @@
    A repo linked by Git URL has none of those settings. There, have the project's description tell agents to run `plyline init` with `--base` and `--check` right after `multica repo checkout`. The text to use is in https://github.com/plyline-flow/Plyline/blob/main/docs/dispatch.md#by-git-url
 2. Add this line to the agent's instructions in Multica:
 
-       This repo merges through Plyline. Before anything else run `plyline rules` and `plyline guide multica`, and follow both.
+       If `git config plyline.check` prints anything in the repo, it merges through Plyline: before anything else there, run `plyline rules` and `plyline guide multica`, and follow both.
 
 ## When you hand out issues
 
